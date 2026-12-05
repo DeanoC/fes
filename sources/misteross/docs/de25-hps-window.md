@@ -9,8 +9,11 @@ in HPS DDR). The constants are generated from
 
 The kernel owner allocates one contiguous span of `WindowSpan` bytes
 (256 MiB), aligned to `GrantAlignment`, below 2^`DmaAddressBits`. The span
-is fixed rather than sized per launch: pc386's ATA region starts at window
-offset `0x08000000` and may run to `0x0fffffff`. The kernel owner, not the
+is fixed rather than sized per launch: on DE25 pc386 (`486sx` and `486dx`),
+`fes.fabric.de25-ata-paged` 1.0 uses an 8 KiB shared control and sector buffer
+at window offset `0x08000000..0x08001fff` to serve single-sector ATA reads and
+writes on demand from HPS-backed images up to 2 GiB instead of copying the full
+disk image into the upper 128 MiB of the window. The kernel owner, not the
 runtime, publishes the grant through the control block while the machine is
 held, because no CPU or DMA address reaches userspace (as for
 `fes.fabric.de25-scanout`). It writes:

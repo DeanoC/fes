@@ -149,10 +149,11 @@ type Options struct {
 	StorePath string
 	// Local is the kit-local control socket. Nil on a host launcher: kit
 	// is absent and inventory is unavailable.
-	Local  LocalCores
-	Budget Budget
-	Now    func() time.Time
-	Stderr io.Writer
+	Local   LocalCores
+	Catalog CatalogService
+	Budget  Budget
+	Now     func() time.Time
+	Stderr  io.Writer
 }
 
 // Instance is one running room. It is not safe for concurrent use: the
@@ -257,6 +258,7 @@ type asyncResult struct {
 	variantIndex int
 	queryEpoch   uint64
 	variants     []hostclient.Game
+	windowPage   *GameWindowPage
 	platforms    []hostclient.Platform
 	collections  []hostclient.Collection
 	game         *hostclient.Game
@@ -265,7 +267,14 @@ type asyncResult struct {
 	hardware     *hostclient.HardwareSnapshot
 	selection    *hostclient.CoreEntryExpansion
 	cores        []localcores.Core
-	hardwareRead bool
+	catalogSnap    *CatalogSnapshot
+	catalogJob     *CatalogJobItem
+	catalogFolders *[]CatalogFolderMatch
+	catalogAck     bool
+	foldersState   *foldersStatePayload
+	savedSettings  *hostclient.LibrarySettings
+	scanStatus     *hostclient.LibraryScanStatus
+	hardwareRead   bool
 	hardwareSave bool
 	// api is the room API whose result this is, such as library.platforms,
 	// named in callback errors. library.query results carry libraryQuery.

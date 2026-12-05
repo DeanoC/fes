@@ -29,6 +29,12 @@ func WithUpdate(service *applianceupdate.Service) Option {
 func updateError(w http.ResponseWriter, err error) {
 	status, code, message := http.StatusUnprocessableEntity, "UPDATE_INVALID", "UPDATE_INVALID"
 	switch {
+	case errors.Is(err, appliance.ErrImageNotFound):
+		status, code, message = http.StatusNotFound, "UPDATE_NOT_FOUND", "release image not found"
+	case errors.Is(err, appliance.ErrImageProtected):
+		status, code, message = http.StatusConflict, "UPDATE_IMAGE_PROTECTED", err.Error()
+	case errors.Is(err, appliance.ErrCorruptKeptImages):
+		status, code, message = http.StatusUnprocessableEntity, "UPDATE_INVALID", "kept release list is corrupt"
 	case errors.Is(err, applianceupdate.ErrBlocked), errors.Is(err, appliance.ErrBusy), errors.Is(err, applianceupdate.ErrIdentity):
 		status, code, message = http.StatusConflict, "UPDATE_CONFLICT", "UPDATE_CONFLICT"
 	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
@@ -79,6 +85,16 @@ func registerUpdateRoutes(mux *http.ServeMux, token string, s *applianceupdate.S
 		}
 		writeJSON(w, http.StatusOK, capacity)
 	})))
+	mux.Handle("GET /v1/update/images", authenticate(token, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+		defer cancel()
+		images, err := s.Images(ctx)
+		if err != nil {
+			updateError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, release.StoredImages{Images: images})
+	})))
 	mutation := func(h http.HandlerFunc) http.Handler {
 		return authenticate(token, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if !leased {
@@ -88,6 +104,35 @@ func registerUpdateRoutes(mux *http.ServeMux, token string, s *applianceupdate.S
 			h(w, r)
 		}))
 	}
+	imageMutation := func(path string, fn func(context.Context, string) error) {
+		mux.Handle(path, mutation(func(w http.ResponseWriter, r *http.Request) {
+			var req struct {
+				ImageSHA256 string `json:"image_sha256"`
+			}
+			if !decodeUpdateJSON(w, r, &req) {
+				return
+			}
+			if !release.ValidHash(req.ImageSHA256) {
+				writeBadRequest(w, r, "update request requires valid image_sha256")
+				return
+			}
+			if err := fn(r.Context(), req.ImageSHA256); err != nil {
+				updateError(w, err)
+				return
+			}
+			statusCtx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+			defer cancel()
+			status, err := s.Status(statusCtx)
+			if err != nil {
+				updateError(w, err)
+				return
+			}
+			writeJSON(w, http.StatusOK, status)
+		}))
+	}
+	imageMutation("POST /v1/update/keep", s.KeepImage)
+	imageMutation("POST /v1/update/unkeep", s.UnkeepImage)
+	imageMutation("POST /v1/update/delete", s.DeleteImage)
 	mux.Handle("POST /v1/update/stage", mutation(func(w http.ResponseWriter, r *http.Request) {
 		headers := r.Header.Values(ReleaseManifestHeader)
 		if !exactContentType(r, "application/octet-stream") || len(headers) != 1 || len(headers[0]) > 16<<10 || len(r.TransferEncoding) != 0 || r.ContentLength < 1 || r.ContentLength > release.MaxImageSize {
@@ -211,8 +256,9 @@ func guardUpdateAdmission(next http.Handler, token string, s *applianceupdate.Se
 		next.ServeHTTP(w, r.WithContext(ctx))
 	}))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if (r.Method == http.MethodPost && (r.URL.Path == "/v1/core-packages" || r.URL.Path == "/v1/kit/software/releases")) ||
-			(r.Method == http.MethodPut && strings.HasPrefix(r.URL.Path, "/v1/core-selections/")) {
+		if (r.Method == http.MethodPost && (r.URL.Path == "/v1/core-packages" || r.URL.Path == "/v1/core-packages/prune" || r.URL.Path == "/v1/kit/software/releases")) ||
+			(r.Method == http.MethodPut && strings.HasPrefix(r.URL.Path, "/v1/core-selections/")) ||
+			(r.Method == http.MethodDelete && (strings.HasPrefix(r.URL.Path, "/v1/core-selections/") || strings.HasPrefix(r.URL.Path, "/v1/core-packages/"))) {
 			guarded.ServeHTTP(w, r)
 			return
 		}

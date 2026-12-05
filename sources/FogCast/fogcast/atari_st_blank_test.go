@@ -132,9 +132,6 @@ func TestCreateBlankAtariStDiskRequiresWritableFormat3AtariFirmware(t *testing.T
 	}{
 		{name: "read-only floppy", pkg: atariLibraryPackage(t, true, false, false)},
 		{name: "format 2", pkg: atariLibraryPackage(t, false, true, false)},
-		{name: "different core", pkg: atariLibraryPackage(t, true, true, false, func(text string) string {
-			return strings.ReplaceAll(text, "fes.atari-st", "fes.other")
-		})},
 		{name: "non-firmware ROM", pkg: atariLibraryPackage(t, true, true, false, func(text string) string {
 			return strings.Replace(text, `role = "firmware"`, `role = "cartridge"`, 1)
 		})},
@@ -150,6 +147,19 @@ func TestCreateBlankAtariStDiskRequiresWritableFormat3AtariFirmware(t *testing.T
 				t.Fatalf("package admitted: %v", err)
 			}
 		})
+	}
+}
+
+// The writable ST floppy interfaces admit the disk, whatever the core id.
+func TestCreateBlankAtariStDiskFollowsInterfacesNotCoreID(t *testing.T) {
+	ctx := context.Background()
+	s, entry := newAtariDeskPackage(t, atariLibraryPackage(t, true, true, false, func(text string) string {
+		return strings.ReplaceAll(text, "fes.atari-st", "fes.other")
+	}))
+	if _, err := s.CreateBlankAtariStDisk(ctx, BlankAtariStRequest{
+		Name: "work", GameID: entry.GameID, ExpectedPackageID: entry.PackageID, Bind: true,
+	}); err != nil {
+		t.Fatalf("renamed core with writable ST floppy rejected: %v", err)
 	}
 }
 

@@ -276,13 +276,16 @@ def manifest(root: Path, record: bytes, evidence: dict, repository: str, revisio
     core = dict(CORE)
     core["name"] = f"{CORE['name']} (Quartus)"
     core["description"] = f"Quartus bring-up build. {CORE['description']}"
+    interfaces = [{"id": name, "major": 1, "minor": 0, "required": True} for name in INTERFACES]
+    # This producer enables the native VGA and PCM DDR publications on DE10.
+    interfaces.append({"id": "fes.capture.pc386-native", "major": 1, "minor": 0, "required": False})
     return encode_manifest({
         "format": 2,
         "core": core,
         "target": {"platform": "de10_nano", "device": board.TARGET, "programming_profile": "fes-gp-v1"},
         "payload": {"file": "core.rbf", **evidence["rbf"]},
         "abi": {"id": "fes.computer", "major": 1, "minor": 1},
-        "interfaces": [{"id": name, "major": 1, "minor": 0, "required": True} for name in INTERFACES],
+        "interfaces": interfaces,
         "build": {"id": build_identity(record), "repository": repository, "revision": revision,
                   "recipe_sha256": json.loads(record)["recipe_sha256"],
                   "toolchain": manifest_toolchain(record)},

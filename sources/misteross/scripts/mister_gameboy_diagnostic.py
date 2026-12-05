@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""Emit an original DMG ROM-only HDMI and joypad diagnostic.
+"""Emit original Game Boy diagnostics for video, audio, joypad and battery RAM.
 
 The MiSTer core's bundled fast boot ROM starts this cartridge. The cartridge
 contains its own test graphics, a stereo square wave and two rows that display
@@ -10,7 +10,7 @@ import argparse
 from pathlib import Path
 
 
-def diagnostic(battery=False):
+def diagnostic(battery=False, color=False):
     code = bytearray()
     labels = {}
     branches = []
@@ -44,6 +44,17 @@ def diagnostic(battery=False):
     ldh(0x42, 0)
     ldh(0x43, 0)
     ldh(0x47, 0xE4)
+    if color:
+        ldh(0x68, 0x80)  # BG palette 0, auto-increment on writes
+        for value in (0x7FFF, 0x001F, 0x03E0, 0x7C00):
+            ldh(0x69, value & 255)
+            ldh(0x69, value >> 8)
+        ldh(0x4F, 1)  # Force palette 0 and bank 0 for every map cell.
+        emit(0x21, 0x00, 0x98, 0x01, 0x00, 0x04)
+        mark("clear_attributes")
+        emit(0x36, 0, 0x23, 0x0B, 0x78, 0xB1)
+        jr(0x20, "clear_attributes")
+        ldh(0x4F, 0)
     emit(0x21, 0x00, 0x80)  # LD HL,$8000
     tiles = (
         bytes([0, 0] * 8),
@@ -51,6 +62,8 @@ def diagnostic(battery=False):
         bytes([0xFF, 0xFF] * 8),
         bytes([0x55, 0x00, 0xAA, 0xFF] * 4),
     )
+    if color:
+        tiles += (bytes([255, 0] * 8), bytes([0, 255] * 8), bytes([255, 255] * 8))
     for tile in tiles:
         for byte in tile:
             emit(0x36, byte, 0x23)  # LD (HL),byte; INC HL
@@ -63,7 +76,8 @@ def diagnostic(battery=False):
         address = 0x9800 + row * 32 + 2
         emit(0x21, address & 255, address >> 8)
         for column in range(16):
-            emit(0x36, 3 if (column ^ row) & 1 else 1, 0x23)
+            tile = 4 + min(column // 5, 2) if color else (3 if (column ^ row) & 1 else 1)
+            emit(0x36, tile, 0x23)
 
     ldh(0x40, 0x91)
     ldh(0x26, 0)
@@ -140,6 +154,9 @@ def diagnostic(battery=False):
         rom[0x134:0x13F] = b"FES MBC1 AV"
         rom[0x147:0x14A] = bytes([3, 1, 2])  # MBC1+RAM+battery, 64 KiB ROM, 8 KiB RAM
         rom[0x8000] = 0xA7
+    if color:
+        rom[0x134:0x13F] = b"FES CGB A/V"
+        rom[0x143] = 0xc0
     rom[0x14D] = (-sum(rom[0x134:0x14D]) - 25) & 255
     rom[0x150:0x150 + len(code)] = code
     checksum = sum(rom) & 65535
@@ -150,6 +167,8 @@ def diagnostic(battery=False):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path)
-    parser.add_argument("--battery", action="store_true", help="build the MBC1 battery RAM diagnostic")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--battery", action="store_true", help="build the MBC1 battery RAM diagnostic")
+    mode.add_argument("--color", action="store_true", help="build the CGB-only ROM diagnostic")
     args = parser.parse_args()
-    args.output.write_bytes(diagnostic(args.battery))
+    args.output.write_bytes(diagnostic(args.battery, args.color))

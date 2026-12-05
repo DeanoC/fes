@@ -121,7 +121,7 @@ s=s.replace(old_idle,new_idle,1)
 old_install = '    inst = cli("core-install", "core-install", str(PKG)); pid = inst.get("package_id"); R["package_id"] = pid'
 if old_install not in s: raise SystemExit('HIL smoke install declaration changed')
 s=s.replace(old_install, '    ramtest_deadline = time.monotonic() + 900\n' + old_install, 1)
-old_frames = '    s1 = grab("10-core", 1); s2 = grab("11-core", 10)'
+old_frames = '    s1 = grab("10-core", 1, settle_bad_shas=bad); s2 = grab("11-core", 10, settle_bad_shas=bad)'
 new_frames = old_frames + """
     tool = os.environ.get("C_BOOT_SCREEN_TOOL", "")
     core_id = os.environ.get("C_CORE_ID", "")
@@ -254,7 +254,14 @@ if ! /home/deano/lander-hilq/kits/kssh D25 "test \"\$(cat /sys/class/net/eth0/ad
 # Enable remote input: without it the host has no input bridge, so attach,
 # tap and event all fail and no typed key reaches the core (fes#2262).
 mkdir -p "$SWAP_HOME/.config/fogcast" "$SWAP_HOME/.local/share" "$SWAP_HOME/bin"
-cp -a /home/deano/.local/share/fogcast "$SWAP_HOME/.local/share/"
+# The disk-bearing pc386 smoke imports all of its own fixtures. A fresh
+# catalog keeps exact-head hosts independent of newer shared schemas.
+for core in "${CORE_IDS[@]}"; do
+  if [ "$core" != fes.pc386 ]; then
+    cp -a /home/deano/.local/share/fogcast "$SWAP_HOME/.local/share/"
+    break
+  fi
+done
 CHECKED_OUT_HEAD=$(git -C "$FES_SOURCE" rev-parse HEAD)
 [ "$CHECKED_OUT_HEAD" = "$HEAD" ] || { fail "private host source is not exact head ($CHECKED_OUT_HEAD)"; echo NOTSTARTED > "$D/verdict"; exit 3; }
 if ! (cd "$FES_SOURCE/sources/FogCast" && GOFLAGS='-mod=readonly -buildvcs=false' timeout 900 go build -buildvcs=false -o "$SWAP_HOME/bin/fogcast-api" ./cmd/fogcast-api && GOFLAGS='-mod=readonly -buildvcs=false' timeout 900 go build -buildvcs=false -o "$SWAP_HOME/bin/fogcast" ./cmd/fogcast) >"$D/logs/private-host-build.log" 2>&1; then
@@ -281,7 +288,9 @@ src += '\n[firmware]\nbundled_dir = ' + quote(os.environ['FOGCAST_BUNDLED_DIR'])
 p=Path(sys.argv[1]); p.write_text(src); p.chmod(0o600)
 PY
 unset AGENT_TOKEN
-env HOME="$SWAP_HOME" XDG_CONFIG_HOME="$SWAP_HOME/.config" XDG_DATA_HOME="$SWAP_HOME/.local/share" \
+mkdir -p "$D/out/recordings"
+env FOGCAST_RECORDING_DIR="$D/out/recordings" FOGCAST_RECORDING_ENCODER="$FES_SOURCE/scripts/pc386_native_capture.py" \
+  HOME="$SWAP_HOME" XDG_CONFIG_HOME="$SWAP_HOME/.config" XDG_DATA_HOME="$SWAP_HOME/.local/share" \
   "$PRIVATE_API" --config "$SWAP_HOME/.config/fogcast/config.toml" --listen "$API" --headless >"$D/logs/private-host.log" 2>&1 & HOSTPID=$!
 for i in $(seq 1 60); do curl --noproxy '*' -fsS "http://$API/api/v1/health" -o "$D/out/host-health-before.json" 2>/dev/null && break; sleep 1; done
 if ! test -s "$D/out/host-health-before.json"; then fail "private D25 host did not become ready"; echo FAIL > "$D/verdict"; exit 1; fi
@@ -353,13 +362,15 @@ for i in "${!PKGS[@]}"; do
     echo "smoke skipped because exact-head kit software was not verified" > "$SMOKE_LOG"
     SMOKE_RC=1
   elif [ "$CORE_ID" = fes.menu ]; then
+    MENU_SMOKE="$Q/hil-de25-menu.py"
+    if [ -n "${FES_NIGHTLY_CORE:-}" ]; then MENU_SMOKE="$POLICY_DIR/hil-de25-menu.py"; fi
     C_PR="$PR" C_HEAD="$HEAD" C_PKG="$PKG" C_OUT="$OUT" C_VID=/dev/v4l/by-id/fes-ms2109-hil C_FOGCAST="$PRIVATE_FOGCAST" C_API="http://$API" \
-      timeout 1800 python3 "$Q/hil-de25-menu.py" >"$SMOKE_LOG" 2>&1
+      timeout 1800 python3 "$MENU_SMOKE" >"$SMOKE_LOG" 2>&1
     SMOKE_RC=$?
   elif [ "$CORE_ID" = fes.pc386 ]; then
     OMP_THREAD_LIMIT=1 timeout --kill-after=15s 1200 python3 "$PC386_SMOKE" --api "http://$API" --fogcast "$PRIVATE_FOGCAST" \
       --target-id "$TARGET_ID" --head "$HEAD" --package "$PKG" --slug "$SLUG" \
-      --drives "$PC386_DRIVES" --out "$OUT" >"$SMOKE_LOG" 2>&1
+      --drives "$PC386_DRIVES" --out "$OUT" --recordings "$D/out/recordings" >"$SMOKE_LOG" 2>&1
     SMOKE_RC=$?
   else
     C_CORE_ID="$CORE_ID" C_BOOT_SCREEN_TOOL="$FES_SOURCE/scripts/de25_boot_screen.py" C_CONFORMANCE_TOOL="$FES_SOURCE/scripts/de25_conformance.py" C_KIT=D25 C_PR="$PR" C_TARGET=de25 C_TARGET_ID="$TARGET_ID" C_HEAD="$HEAD" C_PKG="$PKG" C_OUT="$OUT" C_VID=/dev/v4l/by-id/fes-ms2109-hil C_FOGCAST="$PRIVATE_FOGCAST" C_API="http://$API" \
@@ -406,7 +417,7 @@ PY
   # baseline software or releasing D25. Ordinary exact-head HIL leaves this
   # hook unset and follows the same smoke and restore path as before.
   if [ -n "${FES_NIGHTLY_CORE:-}" ]; then
-    if ! C_KIT=D25 C_HEAD="$HEAD" C_PKG="$PKG" C_OUT="$OUT" \
+    if ! C_KIT=D25 C_HEAD="$HEAD" C_PKG="$PKG" C_PKG_SHA256="${PKG_SHAS[$i]}" C_OUT="$OUT" \
       C_VID=/dev/v4l/by-id/fes-ms2109-hil C_API="http://$API" \
       python3 "$POLICY_DIR/nightly-de25-smoke.py" \
       >"$D/logs/nightly-adapter-${SLUG}.log" 2>&1; then

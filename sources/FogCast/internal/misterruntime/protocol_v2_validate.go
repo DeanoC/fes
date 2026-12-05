@@ -170,6 +170,9 @@ func validMediaUnits(response Protocol2Response) bool {
 		if unit.Interface == protocol.Zx81TapeInterface() && int64(unit.MaxBytes) != protocol.Zx81TapeMaxBytesFor(active.Descriptor) {
 			return false
 		}
+		if unit.Interface == protocol.AtaDiskInterface() && int64(unit.MaxBytes) != protocol.AtaDiskMaxBytesFor(active.Descriptor) {
+			return false
+		}
 		if unit.Interface == protocol.PcxtFloppyInterface() && active.Descriptor.ABI.Minor < protocol.ComputerExtendedMinor {
 			return false
 		}
@@ -333,6 +336,26 @@ func validActivePackage(active Protocol2ActivePackage, capabilities Protocol2Cap
 		return false
 	}
 	switch active.Descriptor.Target.ProgrammingProfile {
+	case "mister-gba-v1":
+		return active.Observed.ABI == nil && active.Descriptor.Target.Platform == "de10_nano" &&
+			active.Descriptor.Core.ID == "mister.gba" && active.Descriptor.Payload.Size == 4283264 &&
+			active.Descriptor.Payload.SHA256 == "401d070cc9c0076998fbc66acd5cb7b0c1178ded573bc44b4c35b76a00181820"
+	case protocol.MegaCDProfile:
+		return active.Observed.ABI == nil && active.Descriptor.Target.Platform == "de10_nano" &&
+			active.Descriptor.Core.ID == "mister.megacd" && active.Descriptor.Payload.Size == 4185148 &&
+			active.Descriptor.Payload.SHA256 == "520967fd70297bc05a440e82ef2fbe5e079ba4be7a69aae109e9e72e0029d15c"
+	case "mister-pce-v1":
+		return active.Observed.ABI == nil && active.Descriptor.Target.Platform == "de10_nano" &&
+			active.Descriptor.Core.ID == "mister.pce" && active.Descriptor.Payload.Size == 4226552 &&
+			active.Descriptor.Payload.SHA256 == "06e07d5a73737d2b7a37c8b9a9fb95f6fe25acfde2a2a0e03b9936df66067988"
+	case "mister-nes-v1":
+		return active.Observed.ABI == nil && active.Descriptor.Target.Platform == "de10_nano" &&
+			active.Descriptor.Core.ID == "mister.nes" &&
+			active.Descriptor.Payload.SHA256 == "a4c023defa4f7856585e5dba429a3b61aee3e01eb3de2c731bb0036c12f11701"
+	case "mister-snes-v1":
+		return active.Observed.ABI == nil && active.Descriptor.Target.Platform == "de10_nano" &&
+			active.Descriptor.Core.ID == "mister.snes" &&
+			active.Descriptor.Payload.SHA256 == "0c13347c0939f597ead5f1f835532d4508b10613e82e7316e902eabe712a9c83"
 	case "mister-gameboy-v1":
 		return active.Observed.ABI == nil && active.Descriptor.Target.Platform == "de10_nano" &&
 			active.Descriptor.Core.ID == "mister.gameboy" &&

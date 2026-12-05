@@ -321,6 +321,11 @@ def pack_update(base_root, payload, output, version, fogcast, runtime_revision):
     expected = json.loads(base_path.read_text())
     requires = expected.pop('requires', {})
     executables = [payload / 'bin' / name for name in BINARIES]
+    capture = payload / 'bin/pc386-native-capture-reader'
+    if capture.exists() or capture.is_symlink():
+        # Both Linux kits can ship the helper. Validate its ELF against the
+        # retained base's exact board in the same pass as the runtime.
+        executables.append(capture)
     for p in executables:
         if p.is_symlink() or not p.is_file():
             raise ValueError(f'regular payload executable required: {p}')

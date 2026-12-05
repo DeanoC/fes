@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"syscall"
@@ -16,6 +17,30 @@ import (
 	"github.com/DeanoC/FogCast/protocol"
 )
 
+// GameWindowQuery requests a bounded slice plus A–Z jump buckets for large libraries.
+type GameWindowQuery struct {
+	Query         hostclient.GameListQuery
+	Offset        int
+	Limit         int
+	Letter        string
+	FavoritesOnly bool
+	PlayedOnly    bool
+}
+
+// GameWindowPage is the host response returned by WindowedServices.QueryWindow.
+type GameWindowPage struct {
+	Games         []hostclient.Game
+	Total         int
+	Offset        int
+	LetterOffsets map[string]int
+}
+
+// WindowedServices may be implemented by a Services backend that supports fast
+// server/SQLite-backed random-access paging and A–Z letter bucket counts.
+type WindowedServices interface {
+	QueryWindow(ctx context.Context, q GameWindowQuery) (GameWindowPage, error)
+}
+
 var errNoServices = errors.New("library is not available in this launcher")
 
 func (r *Instance) installLibrary() *lua.LTable {
@@ -23,10 +48,12 @@ func (r *Instance) installLibrary() *lua.LTable {
 	t := L.NewTable()
 	L.SetFuncs(t, map[string]lua.LGFunction{
 		"query":       r.libraryQuery,
+		"window":      r.libraryWindow,
 		"platforms":   r.libraryPlatforms,
 		"collections": r.libraryCollections,
 		"game":        r.libraryGame,
 	})
+	r.installFolderLibraryAPI(t)
 	return t
 }
 
@@ -110,6 +137,186 @@ func (r *Instance) libraryQuery(L *lua.LState) int {
 			cancelled: cancelled, queryEpoch: queryEpoch, transient: transientLibraryError(err), more: more})
 	}()
 	return 1
+}
+
+// library.window({platform, core_ids, q, sort, genre, year, region, hide_prerelease,
+// hide_hacks, offset, limit, letter, favorites_only, played_only},
+// function(page, err, transient) end) returns a cancellation function.
+func (r *Instance) libraryWindow(L *lua.LState) int {
+	opts := L.OptTable(1, nil)
+	cb := L.CheckFunction(2)
+	limit := optInt(opts, "limit", 24)
+	if limit > 60 {
+		limit = 60
+	}
+	offset := int(optInt64(opts, "offset"))
+	if offset < 0 {
+		offset = 0
+	}
+	wq := GameWindowQuery{
+		Query: hostclient.GameListQuery{
+			Platform:       optString(opts, "platform"),
+			CoreIDs:        optStrings(opts, "core_ids"),
+			Collection:     optString(opts, "collection"),
+			Q:              optString(opts, "q"),
+			Sort:           optString(opts, "sort"),
+			Genre:          optString(opts, "genre"),
+			Year:           optString(opts, "year"),
+			Region:         optString(opts, "region"),
+			HidePrerelease: optBool(opts, "hide_prerelease"),
+			HideHacks:      optBool(opts, "hide_hacks"),
+			Limit:          limit,
+		},
+		Offset:        offset,
+		Limit:         limit,
+		Letter:        optString(opts, "letter"),
+		FavoritesOnly: optBool(opts, "favorites_only"),
+		PlayedOnly:    optBool(opts, "played_only"),
+	}
+	if r.opts.Services == nil {
+		r.deliver(asyncResult{api: "library.window", cb: cb, err: errNoServices})
+		L.Push(L.NewFunction(func(*lua.LState) int { return 0 }))
+		return 1
+	}
+	ctx, cancel := context.WithCancel(r.ctx)
+	queryEpoch := r.gameEpoch
+	cancelled := new(atomic.Bool)
+	L.Push(L.NewFunction(func(*lua.LState) int { cancelled.Store(true); cancel(); return 0 }))
+	go func() {
+		defer cancel()
+		var (
+			page GameWindowPage
+			err  error
+		)
+		if ws, ok := r.opts.Services.(WindowedServices); ok {
+			page, err = ws.QueryWindow(ctx, wq)
+		} else {
+			page, err = fallbackQueryWindow(ctx, r.opts.Services, wq, r.budget.MaxQueryGames)
+		}
+		if page.Games == nil && err == nil {
+			page.Games = []hostclient.Game{}
+		}
+		if page.LetterOffsets == nil && err == nil {
+			page.LetterOffsets = map[string]int{}
+		}
+		r.deliver(asyncResult{
+			api:        "library.window",
+			cb:         cb,
+			windowPage: &page,
+			err:        err,
+			cancelled:  cancelled,
+			queryEpoch: queryEpoch,
+			transient:  transientLibraryError(err),
+		})
+	}()
+	return 1
+}
+
+func fallbackQueryWindow(ctx context.Context, svc Services, wq GameWindowQuery, maxFetch int) (GameWindowPage, error) {
+	if maxFetch <= 0 {
+		maxFetch = 2000
+	}
+	query := wq.Query
+	query.Limit = 0
+	games, _, err := svc.QueryGames(ctx, query, maxFetch)
+	if err != nil {
+		return GameWindowPage{}, err
+	}
+	needle := strings.ToLower(strings.TrimSpace(wq.Query.Q))
+	filtered := make([]hostclient.Game, 0, len(games))
+	for _, g := range games {
+		if wq.FavoritesOnly && !g.Favorite {
+			continue
+		}
+		if wq.PlayedOnly && !GameHistory(g).Played {
+			continue
+		}
+		if needle != "" && !strings.Contains(strings.ToLower(g.Title), needle) {
+			continue
+		}
+		if wq.Query.Region != "" && !strings.EqualFold(strings.TrimSpace(g.Region), wq.Query.Region) {
+			continue
+		}
+		if wq.Query.Genre != "" && !strings.EqualFold(strings.TrimSpace(g.Genre), wq.Query.Genre) {
+			continue
+		}
+		if wq.Query.Year != "" && strings.TrimSpace(g.Year) != wq.Query.Year {
+			continue
+		}
+		filtered = append(filtered, g)
+	}
+	slices.SortStableFunc(filtered, func(a, b hostclient.Game) int {
+		if c := strings.Compare(strings.ToLower(a.Title), strings.ToLower(b.Title)); c != 0 {
+			return c
+		}
+		return strings.Compare(a.ID, b.ID)
+	})
+	letterOffsets := make(map[string]int, 27)
+	for idx, g := range filtered {
+		bucket := letterBucket(g.Title)
+		if _, exists := letterOffsets[bucket]; !exists {
+			letterOffsets[bucket] = idx
+		}
+	}
+	offset := wq.Offset
+	if offset < 0 {
+		offset = 0
+	}
+	if letter := strings.TrimSpace(wq.Letter); letter != "" {
+		if idx, ok := letterOffsets[letterBucket(letter)]; ok {
+			offset = idx
+		} else {
+			offset = 0
+		}
+	}
+	total := len(filtered)
+	if offset >= total {
+		return GameWindowPage{
+			Games:         []hostclient.Game{},
+			Total:         total,
+			Offset:        offset,
+			LetterOffsets: letterOffsets,
+		}, nil
+	}
+	end := offset + wq.Limit
+	if end > total {
+		end = total
+	}
+	return GameWindowPage{
+		Games:         filtered[offset:end],
+		Total:         total,
+		Offset:        offset,
+		LetterOffsets: letterOffsets,
+	}, nil
+}
+
+func letterBucket(title string) string {
+	trimmed := strings.TrimSpace(title)
+	if trimmed == "" {
+		return "#"
+	}
+	c := trimmed[0]
+	if c >= 'a' && c <= 'z' {
+		c -= 'a' - 'A'
+	}
+	if c >= 'A' && c <= 'Z' {
+		return string(c)
+	}
+	return "#"
+}
+
+func (r *Instance) windowPageTable(page GameWindowPage) *lua.LTable {
+	L := r.L
+	t := L.NewTable()
+	t.RawSetString("games", r.gamesTable(page.Games))
+	t.RawSetString("total", lua.LNumber(page.Total))
+	t.RawSetString("offset", lua.LNumber(page.Offset))
+	letters := L.NewTable()
+	for k, v := range page.LetterOffsets {
+		letters.RawSetString(k, lua.LNumber(v))
+	}
+	t.RawSetString("letter_offsets", letters)
+	return t
 }
 
 // Retry transport failures and temporary server responses, not invalid

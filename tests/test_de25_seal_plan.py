@@ -2,6 +2,8 @@ import dataclasses
 import importlib.util
 import json
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
 import unittest
 from unittest import mock
@@ -45,7 +47,12 @@ class RegistryTests(unittest.TestCase):
         self.assertIn('module.MACHINE.tool_set', sp.PROBE)
         sealer = (ROOT / 'scripts/powerboat/de25-seal-auto.sh').read_text()
         self.assertIn('build_pc386_firmware.py', sealer)
-        self.assertIn('--gpu-router', sealer)
+        self.assertIn('FES_HOST_ROOT=${FES_HOST_ROOT:-$HOME}', sealer)
+        producer_loop = sealer.index('while IFS=$', sealer.index('RESULTS=()'))
+        self.assertLess(sealer.index("grep -q 'build_pc386_package'"), producer_loop)
+        self.assertIn('ROUTER=${FES_GPU_ROUTER:-OFF}', sealer)
+        self.assertNotIn('ROUTER=HIP', sealer)
+        self.assertNotIn('command -v nvcc', sealer)
 
     def test_a_non_pro_recipe_is_refused(self):
         recipe = sp.registered()['fes.menu']
@@ -137,6 +144,49 @@ class SelectionTests(unittest.TestCase):
         with self.assertRaisesRegex(sp.PlanError, 'has no model pentagon'):
             sp.plan(recipes, head, [('fes.spectrum', 'pentagon')])
 
+    def test_plan_carries_the_per_model_package_core_id(self):
+        head = probed(**{'fes.zx81': {'zx81': ids(), 'zx80': ids(), 'ts1000': ids(), 'ts1500': ids()},
+                         'fes.spectrum': {'48': ids(), '128': ids()}, 'fes.menu': {None: ids()}})
+        head['fes.zx81']['package_core_ids'] = {
+            'zx81': 'fes.zx81', 'zx80': 'fes.zx80', 'ts1000': 'fes.ts1000', 'ts1500': 'fes.ts1500'}
+        head['fes.spectrum']['package_core_ids'] = {'48': 'fes.spectrum', '128': 'fes.spectrum128'}
+        recipes = {k: self.recipes[k] for k in head}
+        jobs = sp.plan(recipes, head, [('fes.zx81', None), ('fes.spectrum', '128'), ('fes.menu', None)])
+        self.assertEqual([(j['slug'], j['core_id'], j['package_core_id']) for j in jobs], [
+            ('fes.zx81-zx81', 'fes.zx81', 'fes.zx81'),
+            ('fes.zx81-zx80', 'fes.zx81', 'fes.zx80'),
+            ('fes.zx81-ts1000', 'fes.zx81', 'fes.ts1000'),
+            ('fes.zx81-ts1500', 'fes.zx81', 'fes.ts1500'),
+            ('fes.spectrum-128', 'fes.spectrum', 'fes.spectrum128'),
+            ('fes.menu', 'fes.menu', 'fes.menu')])
+
+    def test_package_core_id_follows_producer_mappings(self):
+        producer_check = '''
+import json
+import sys
+
+sys.path.insert(0, sys.argv[1])
+from boards.de25nano.producers import build_zx81_package as zx81
+from boards.de25nano.producers import build_spectrum_package as spectrum
+from boards.de25nano.producers import build_menu_package as menu
+from scripts import de25_seal_plan as sp
+
+print(json.dumps([
+    sp.package_core_id(zx81, 'fes.zx81', 'ts1000'),
+    sp.package_core_id(zx81, 'fes.zx81', 'zx80'),
+    sp.package_core_id(spectrum, 'fes.spectrum', '48'),
+    sp.package_core_id(spectrum, 'fes.spectrum', '128'),
+    sp.package_core_id(spectrum, 'fes.spectrum', 'plus3'),
+    sp.package_core_id(menu, 'fes.menu', None),
+]))
+'''
+        result = subprocess.run(
+            [sys.executable, '-c', producer_check, str(ROOT / 'sources/misteross')],
+            cwd=ROOT, capture_output=True, text=True, check=True, timeout=30)
+        self.assertEqual(json.loads(result.stdout), [
+            'fes.ts1000', 'fes.zx80', 'fes.spectrum', 'fes.spectrum128',
+            'fes.spectrum-plus3', 'fes.menu'])
+
     def test_auto_requires_a_base(self):
         head = probed(**{'fes.menu': {None: ids()}})
         with self.assertRaisesRegex(sp.PlanError, 'merge-base'):
@@ -195,6 +245,17 @@ class PowerboatScriptTests(unittest.TestCase):
         self.assertNotIn('build_menu_package.py', sealer)
         self.assertIn('build-summary.json', sealer)
         self.assertIn('git -C "$R" merge-base', sealer)
+
+    def test_sealer_admits_the_planned_per_model_core_id(self):
+        sealer = (self.dir / 'de25-seal-auto.sh').read_text()
+        self.assertIn('read -r SLUG SRC MODEL CORE PACKAGE_CORE', sealer)
+        self.assertIn('"$OUT/manifest.toml"', sealer)
+        self.assertIn("summary.get('core_id') == package_core", sealer)
+        self.assertIn("exported manifest core id differs from plan", sealer)
+        self.assertIn("exported package core id differs from plan", sealer)
+        self.assertIn('MODEL_CORE_IDS', sp.PROBE)
+        self.assertIn('core_id_for', sp.PROBE)
+        self.assertIn('package_core_ids', sp.PROBE)
 
     def test_runner_checks_and_smokes_every_package(self):
         runner = (self.dir / 'hil-de25-core.sh').read_text()

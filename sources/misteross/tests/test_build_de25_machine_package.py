@@ -31,12 +31,16 @@ SHELL = {'fes.video.fixed-720p60', 'fes.keyboard.hid', 'fes.gamepad.ports', 'fes
          'fes.video.session-display', 'fes.fabric.video.display-plane', 'fes.fabric.de25-scanout',
          'fes.fabric.firmware-upload'}
 CASES = (
-    (spectrum, '48', 16384, 'fes.spectrum', 'spectrum-firmware', {'fes.media.spectrum-tape'}),
-    (spectrum, '128', 32768, 'fes.spectrum128', 'spectrum128-firmware', {'fes.media.spectrum-tape'}),
+    (spectrum, '48', 16384, 'fes.spectrum', 'spectrum-firmware',
+     {'fes.media.spectrum-tape', 'fes.media.spectrum-snapshot'}),
+    (spectrum, '128', 32768, 'fes.spectrum128', 'spectrum128-firmware',
+     {'fes.media.spectrum-tape', 'fes.media.spectrum-snapshot', 'fes.media.spectrum-snapshot-128'}),
     (spectrum, 'plus3', 65536, 'fes.spectrum-plus3', 'spectrum-plus3-firmware',
-     {'fes.media.spectrum-tape', 'fes.media.spectrum-disk', 'fes.media.spectrum-disk-plus3'}),
+     {'fes.media.spectrum-tape', 'fes.media.spectrum-disk', 'fes.media.spectrum-disk-plus3',
+      'fes.media.spectrum-snapshot', 'fes.media.spectrum-snapshot-128', 'fes.media.spectrum-snapshot-plus3'}),
     (spectrum, 'pentagon', 49152, 'fes.pentagon', 'pentagon-firmware',
-     {'fes.media.spectrum-tape', 'fes.media.spectrum-disk', 'fes.media.spectrum-disk-trdos'}),
+     {'fes.media.spectrum-tape', 'fes.media.spectrum-disk', 'fes.media.spectrum-disk-trdos',
+      'fes.media.spectrum-snapshot', 'fes.media.spectrum-snapshot-128'}),
     (atari_st, '520st', 196608, 'fes.atari-st', 'atari-st-firmware', {'fes.mouse.relative', 'fes.media.atari-st-floppy',
                                  'fes.media.atari-st-floppy-write', 'fes.media.atari-st-floppy-geometry'}),
     (c64, 'pal', 36864, 'fes.c64', 'c64-firmware', {'fes.media.c64-disk'}),
@@ -136,9 +140,12 @@ class MachineProducerTests(unittest.TestCase):
                                                       'programming_profile': 'de25-linux-computer-v1'})
                 self.assertEqual(manifest['abi'], {'id': 'fes.computer', 'major': 1, 'minor': ABI_MINOR[producer]})
                 self.assertEqual({i['id'] for i in manifest['interfaces']}, SHELL | media)
-                # Only a disk controller is optional, and it is declared beside its disk unit.
+                # Only a disk controller, declared beside its disk unit, and the
+                # snapshot classes the cassette unit runs are optional.
                 self.assertEqual({i['id'] for i in manifest['interfaces'] if not i['required']},
-                                 media & {'fes.media.spectrum-disk-plus3', 'fes.media.spectrum-disk-trdos'})
+                                 media & {'fes.media.spectrum-disk-plus3', 'fes.media.spectrum-disk-trdos',
+                                          'fes.media.spectrum-snapshot', 'fes.media.spectrum-snapshot-128',
+                                          'fes.media.spectrum-snapshot-plus3'})
                 versions = {i['id']: (i['major'], i['minor']) for i in manifest['interfaces']}
                 self.assertEqual(versions['fes.fabric.de25-scanout'], (1, 3))
                 self.assertEqual(versions['fes.fabric.firmware-upload'], (1, 0))
@@ -322,6 +329,10 @@ class MachineProducerTests(unittest.TestCase):
         spec = pc386.MACHINE.spec(ROOT)
         self.assertEqual(json.loads(parameters['guest_rates'])['AUDIO_D'], 32640)
         self.assertEqual(json.loads(parameters['guest_rates']), spec.guest_rates())
+        capture = json.loads(parameters['native_capture'])
+        self.assertEqual(capture, {'NATIVE_CAPTURE': 1, 'CAPTURE_AUDIO_N': 117, 'CAPTURE_AUDIO_D': 293750})
+        self.assertEqual(spec.model_clock('486sx')['clock'] * capture['CAPTURE_AUDIO_N'] /
+                         capture['CAPTURE_AUDIO_D'], 48000)
         self.assertEqual(json.loads(parameters['firmware']),
                          {**sealer.firmware_digests(ROOT), 'rom_hex': sealer.pinned_rom_digest(ROOT)})
         self.assertIs(parameters['x87_present'], False)
@@ -346,8 +357,11 @@ class MachineProducerTests(unittest.TestCase):
         self.assertNotIn('fes.media.pc-floppy', versions)
         shared_interfaces = set(sealer.INTERFACES) - {'fes.media.pc-floppy'}
         self.assertEqual(versions, {**{name: (1, 0) for name in shared_interfaces},
-                                    'fes.fabric.de25-hps-window': (1, 0), 'fes.fabric.de25-scanout': (1, 3)})
-        self.assertTrue(all(i['required'] for i in manifest['interfaces']))
+                                    'fes.fabric.de25-ata-paged': (1, 0),
+                                    'fes.fabric.de25-hps-window': (1, 0), 'fes.fabric.de25-scanout': (1, 3),
+                                    'fes.capture.pc386-native': (1, 0)})
+        self.assertEqual([i['id'] for i in manifest['interfaces'] if not i['required']],
+                         ['fes.capture.pc386-native'])
         # Format 2: no ROM map, and no ROM metadata.
         store = Path(tempfile.mkdtemp(prefix='de25-pc386-store-'))
         def discard():
@@ -421,6 +435,7 @@ class MachineProducerTests(unittest.TestCase):
                                                                self.captured[pc386], model=model))['parameters']
                    for model in ('486sx', '486dx')}
         dx = records['486dx']
+        self.assertNotIn('native_capture', dx)
         self.assertEqual((dx['model'], dx['machine_clock_hz'], dx['cpu'], dx['x87_present'], dx['i486']),
                          ('486dx', clock['hz'], 'fes_i486dx_cpu', True, 1))
         rates = json.loads(dx['guest_rates'])

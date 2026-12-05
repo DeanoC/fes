@@ -45,6 +45,11 @@ def load_parts(path=PARTS):
         merged['refi_ps'] = min(member['refi_ps'] for member in members)
         merged['tck_min_ps'] = {cl: max(member['tck_min_ps'][cl] for member in members)
                                 for cl in members[0]['tck_min_ps']}
+        # Read-data validity: the latest access and the shortest hold.
+        if all('t_ac_ps' in member for member in members):
+            merged['t_ac_ps'] = {cl: max(member['t_ac_ps'][cl] for member in members)
+                                 for cl in members[0]['t_ac_ps']}
+            merged['t_oh_ps'] = min(member['t_oh_ps'] for member in members)
         for key in ('geometry', 'init_cke_low', 'init_order', 'emrs', 'refresh_period_ps',
                     'refresh_count'):
             values = {json.dumps(member.get(key), sort_keys=True) for member in members}
@@ -62,12 +67,13 @@ def cas_for(part, clk_ps):
 
 
 def case(name, board, part, clk_ps, burst=1, open_row=1, out_regs=0, in_regs=0, expect='pass',
-         fault=0, fault_chip=0, override=None, ops=None):
+         fault=0, fault_chip=0, override=None, ops=None, mutate=None, de25_phy=0):
     # Rates are named by their period in picoseconds, so a datasheet minimum
     # period is reached exactly rather than through rounding.
     return dict(name=name, board=board, part=part, clk_ps=clk_ps, burst=burst,
                 open_row=open_row, out_regs=out_regs, in_regs=in_regs, expect=expect,
-                fault=fault, fault_chip=fault_chip, override=override or {}, ops=ops)
+                fault=fault, fault_chip=fault_chip, override=override or {}, ops=ops,
+                mutate=mutate, de25_phy=de25_phy)
 
 
 def cases(tier):
@@ -92,6 +98,16 @@ def cases(tier):
                 if tier == 'full':
                     out.append(case(tag + '-bl4', board, part, clk_ps, burst=4,
                                     open_row=open_row, out_regs=1, in_regs=2, override=policy))
+    # The real DE25 board PHY (fes_sdram_de25) at the managed RAM tester's
+    # 52.222 MHz machine clock: the chips run on its inverted forwarded clock
+    # and it captures on the falling edge itself.
+    for open_row in (1, 0):
+        for burst in (1, 4):
+            if tier == 'smoke' and (open_row == 0 or burst != 1):
+                continue
+            out.append(case(f'de25-phy-52.2mhz-{"open" if open_row else "close"}-bl{burst}',
+                            'de25-board', 'de25-board', 19148, burst=burst, open_row=open_row,
+                            de25_phy=1, override={'BANK_LOW': 0 if open_row else 1}))
     # PHY depth and burst corners at the common DE10 rate.
     for burst, out_regs, in_regs in ((1, 0, 0), (2, 0, 1), (8, 2, 1)):
         if tier == 'smoke' and burst != 8:
@@ -111,15 +127,37 @@ def cases(tier):
     for tag, override in checker:
         if tier == 'smoke' and tag not in ('trcd', 'refi', 'broadcast'):
             continue
-        out.append(case(f'checker-{tag}', 'de10-addon', 'de10-addon', 7000, out_regs=1,
+        # tWR binds after a burst's last beat. At BL1 the scheduler's
+        # two-clock command spacing already puts a write's precharge two
+        # clocks after it, the part's tWR at this rate, so a short tWR could
+        # not show there.
+        out.append(case(f'checker-{tag}', 'de10-addon', 'de10-addon', 7000,
+                        burst=4 if tag == 'twr' else 1, out_regs=1,
                         in_regs=1, expect='violation', override=override, ops=4000))
     # The addon's shared DQM pins corrupt data unless the controller knows.
     out.append(case('checker-shared-dqm', 'de10-addon', 'de10-addon', 7000, burst=4, out_regs=1,
                     in_regs=1, expect='mismatch', override={'DQM_ON_ADDR': 0}, ops=4000))
+    # A head row compare taken from the wrong row, when q0 takes q1 or when a
+    # request fills the empty head, reads or writes another row of the bank:
+    # the bench must reach both.
+    take_q1 = 'col_apply && q1_v ? q1_a[COLB + BANK_W +: ROW_W] :'
+    fill = 'col_apply || !q0_v ? req_addr[COLB + BANK_W +: ROW_W] : q0_row;'
+    # The traffic fills an empty head on a row miss rarely, so that case runs
+    # longer.
+    for tag, mutate, ops in (('q1', (take_q1, 'col_apply && q1_v ? q0_row :', 1), 4000),
+                             ('fill', (fill, 'col_apply ? req_addr[COLB + BANK_W +: ROW_W] : q0_row;', 1),
+                              40000)):
+        out.append(case(f'checker-stale-row-{tag}', 'de10-addon', 'de10-addon', 10000, out_regs=1,
+                        in_regs=1, expect='mismatch', ops=ops, mutate=mutate))
     out.append(case('checker-phy-depth', 'de25-board', 'de25-board', 10000, out_regs=1, in_regs=1,
                     expect='mismatch', override={'PHY_ERR': 1}, ops=2000))
+    # The DE25 PHY told it takes read data a clock late.
+    out.append(case('checker-de25-phy-depth', 'de25-board', 'de25-board', 19148, de25_phy=1,
+                    expect='mismatch', ops=2000,
+                    mutate=('localparam integer PHY_READ_EXTRA = 0;',
+                            'localparam integer PHY_READ_EXTRA = 1;', 1, 'fes_sdram_de25.v')))
     # Chip faults are seen as data errors.
-    for fault in (1, 2, 3, 4, 5):
+    for fault in range(1, 10):
         if tier == 'smoke' and fault not in (2, 3):
             continue
         out.append(case(f'fault-{fault}', 'de10-addon', 'de10-addon', 10000, out_regs=1, in_regs=1,
@@ -140,7 +178,7 @@ def parameters(spec, parts, boards):
         'CS_COUNT': board['cs_count'], 'CS_BROADCAST': board['cs_broadcast'],
         'ENCODED_CS': board['encoded_cs'], 'DQM_ON_ADDR': board['dqm_on_addr'],
         'SHARED_DQM': board['dqm_on_addr'], 'OUT_REGS': spec['out_regs'],
-        'IN_REGS': spec['in_regs'],
+        'IN_REGS': spec['in_regs'], 'DE25_PHY': spec['de25_phy'],
         'T_RCD_PS': part['t_rcd_ps'], 'T_RP_PS': part['t_rp_ps'], 'T_RAS_PS': part['t_ras_ps'],
         'T_RC_PS': part['t_rc_ps'], 'T_RRD_PS': part['t_rrd_ps'], 'T_WR_PS': part['t_wr_ps'],
         'T_RFC_PS': part['t_rfc_ps'], 'T_MRD_PS': part['t_mrd_ps'], 'T_MRD_CK': part['t_mrd_ck'],
@@ -163,6 +201,7 @@ def parameters(spec, parts, boards):
         geometry['col_w'] - burst_w
     refi_cycles = part['refi_ps'] // clk
     defines = {'BURST': spec['burst'], 'ADDR_W': addr_w, 'CS_COUNT': board['cs_count'],
+               'DE25_PHY': spec['de25_phy'],
                'REFI_CYCLES': refi_cycles, 'CLK_KHZ': 10**9 // clk}
     return params, defines
 
@@ -175,6 +214,18 @@ def run(spec, verilator, parts, boards, output_root):
     output = output_root / spec['name']
     output.mkdir(parents=True, exist_ok=True)
     cflags = '-std=c++17 -O2 ' + ' '.join(f'-D{k}={v}' for k, v in defines.items())
+    rtl = {name: RTL / name for name in ('fes_sdram.v', 'fes_sdram_de25.v')}
+    if spec['mutate']:
+        old, new, count, *target = spec['mutate']
+        target = target[0] if target else 'fes_sdram.v'
+        text = rtl[target].read_text()
+        if text.count(old) != count:
+            return spec, False, f'cannot construct the negative control: {old!r}', {}
+        # Keep the copy's path ending fes-common/rtl/sdram/<name>, so the lint
+        # waivers that name the controller apply to it.
+        rtl[target] = output / 'fes-common' / 'rtl' / 'sdram' / target
+        rtl[target].parent.mkdir(parents=True, exist_ok=True)
+        rtl[target].write_text(text.replace(old, new))
     build = subprocess.run([
         verilator, *lint_config(verilator),
         *((str(SIM / 'verilator.vlt'),) if lint_config(verilator) else ()),
@@ -184,7 +235,7 @@ def run(spec, verilator, parts, boards, output_root):
         '-Wno-VARHIDDEN',
         '--Mdir', str(output), '-CFLAGS', cflags,
         *(f'-G{k}={v}' for k, v in params.items()),
-        str(RTL / 'fes_sdram.v'), str(SIM / 'fes_sdram_chip.v'), str(SIM / 'fes_sdram_bench.v'),
+        *map(str, rtl.values()), str(SIM / 'fes_sdram_chip.v'), str(SIM / 'fes_sdram_bench.v'),
         str(SIM / 'fes_sdram_tb.cpp'),
     ], cwd=ROOT, capture_output=True, text=True)
     if build.returncode:
@@ -193,9 +244,18 @@ def run(spec, verilator, parts, boards, output_root):
             f'+fault_chip={spec["fault_chip"]}']
     if spec['ops']:
         plus.append(f'+ops={spec["ops"]}')
-    result = subprocess.run([str(output / 'Vfes_sdram_bench'), *plus], cwd=output,
-                            capture_output=True, text=True)
-    text = result.stdout + result.stderr
+    executable = str(output / 'Vfes_sdram_bench')
+    reset_text = ''
+    if spec['de25_phy'] and spec['expect'] == 'pass':
+        for phase in ('high', 'low'):
+            reset_result = subprocess.run([executable, *plus, f'+reset_test={phase}'], cwd=output,
+                                          capture_output=True, text=True)
+            phase_text = reset_result.stdout + reset_result.stderr
+            reset_text += f'RESET TEST phase={phase}\n{phase_text}'
+            if reset_result.returncode:
+                return spec, False, reset_text, {}
+    result = subprocess.run([executable, *plus], cwd=output, capture_output=True, text=True)
+    text = reset_text + result.stdout + result.stderr
     match = re.search(r'^RESULT (.*)$', text, re.M)
     fields = dict(item.split('=', 1) for item in match.group(1).split()) if match else {}
     fields.update(cas=params['CAS'], clk_ps=params['CLK_PS'])

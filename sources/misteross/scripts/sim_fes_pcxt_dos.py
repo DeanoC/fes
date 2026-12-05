@@ -16,6 +16,7 @@ import sim_fes_pcxt as sim
 import build_pcxt_freedos_image as freedos
 import pcxt_bios as bios
 import pcxt_acceptance_media as acceptance
+import verilator_config as lint
 
 ROOT = sim.ROOT
 PR_SET_PDEATHSIG = 1
@@ -192,7 +193,7 @@ def run(args):
         sim.MEMORY_SOURCES[-1], 'cores/fes-pcxt/sim/bios_top.sv', bench)
     subprocess.run([args.verilator, '--cc', '--exe', '--build', '-j', '4', '-Wall',
         '--timescale-override', '1ns/1ps',
-        str(ROOT / 'cores/fes-pcxt/sim/cpu.vlt'), str(ROOT / 'cores/fes-pcxt/sim/chipset.vlt'),
+        lint.config(args.verilator, ROOT / 'cores/fes-pcxt/sim/cpu.vlt', build), lint.config(args.verilator, ROOT / 'cores/fes-pcxt/sim/chipset.vlt', build),
         "-GWITH_FLOPPY=1'b1", "-GWITH_RUNTIME_MEDIA=1'b1", "-GWAIT_FOR_MEDIA=1'b1",
         "-GWITH_RUNTIME_KEYBOARD=1'b1", *(["-GWITH_WRITABLE=1'b1"] if args.writable_test else []), '--top-module', 'bios_top', '--Mdir', str(build), '-I' + str(build),
         '-I' + str(ROOT / 'cores/fes-common/generated'),

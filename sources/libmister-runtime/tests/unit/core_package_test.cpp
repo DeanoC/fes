@@ -1172,8 +1172,7 @@ void TestDe25StandardProfileAdmitsSpectrumModelsAtariStC64AndPcxt()
  using namespace mister;using namespace mister::native;
  ContainedCoreDriver shared,contained,bram;
  CoreDriverRegistry registry(&shared,contained,&bram,NativePlatform::de25_nano);
- auto spectrum128=mister_test::De25SpectrumDescriptor(32768);
- spectrum128.core.id="fes.spectrum128";
+ auto spectrum128=mister_test::De25SpectrumDescriptor(32768,"fes.spectrum128");
  const CoreDescriptor machines[]={mister_test::De25SpectrumDescriptor(16384),
   mister_test::De25SpectrumDescriptor(32768),spectrum128,
   mister_test::De25SpectrumDiskDescriptor("fes.spectrum-plus3",65536),
@@ -1183,7 +1182,10 @@ void TestDe25StandardProfileAdmitsSpectrumModelsAtariStC64AndPcxt()
   const bool st=d.core.id=="fes.atari-st", pcxt=d.core.id=="fes.pcxt-dos";
   const bool disk=d.core.id=="fes.spectrum-plus3"||d.core.id=="fes.pentagon";
   const bool c64=d.core.id=="fes.c64";
-  assert(d.interfaces.size()==(st||pcxt?12u:disk?11u:9u));
+  const bool spectrum=d.core.id.rfind("fes.spectrum",0)==0||d.core.id=="fes.pentagon";
+  const bool plus3=d.core.id=="fes.spectrum-plus3", paged=spectrum&&d.core.id!="fes.spectrum";
+  const unsigned snapshots=spectrum?1u+paged+plus3:0u;
+  assert(d.interfaces.size()==(st||pcxt?12u:disk?11u:9u)+snapshots);
   assert(CheckDe25StandardComputerContract(d).ok());
   assert(CheckCoreCompatibility(d,NativePlatform::de25_nano).ok());
   // Neither machine exists for the Cyclone V runtime under this target.
@@ -1191,7 +1193,7 @@ void TestDe25StandardProfileAdmitsSpectrumModelsAtariStC64AndPcxt()
   ProgrammingProfile profile;CoreDriver* driver=nullptr;
   assert(registry.Resolve(d,&profile,&driver).ok()&&
    profile==ProgrammingProfile::de25_linux_computer_v1&&driver==&shared);
-  for(unsigned failure=0;failure<19;++failure) {
+  for(unsigned failure=0;failure<21;++failure) {
    auto bad=d;
    if(failure==0)bad.interfaces.pop_back();                       // no firmware interface
    if(failure==1)bad.interfaces.back().required=false;
@@ -1231,6 +1233,16 @@ void TestDe25StandardProfileAdmitsSpectrumModelsAtariStC64AndPcxt()
      bad.interfaces.insert(bad.interfaces.end()-1,{"fes.media.spectrum-disk-plus3",1,0,false});
     }
    }
+   // The snapshot formats stay optional and belong to their models: the
+   // first follows the cassette, and only the +3 restores +2A/+3 snapshots.
+   if(failure==19) {
+    if(spectrum)bad.interfaces[8].required=true;
+    else bad.interfaces.insert(bad.interfaces.end()-1,{"fes.media.spectrum-snapshot",1,0,false});
+   }
+   if(failure==20) {
+    if(plus3)bad.interfaces.erase(bad.interfaces.begin()+10);
+    else bad.interfaces.insert(bad.interfaces.end()-1,{"fes.media.spectrum-snapshot-plus3",1,0,false});
+   }
    const Error error=CheckCoreCompatibility(bad,NativePlatform::de25_nano);
    if(error.ok())fprintf(stderr,"%s failure %u admitted\n",d.core.id.c_str(),failure);
    assert(!error.ok()&&!CheckDe25StandardComputerContract(bad).ok());
@@ -1243,6 +1255,26 @@ void TestDe25StandardProfileAdmitsSpectrumModelsAtariStC64AndPcxt()
  assert(!CheckCoreCompatibility(with_upload,NativePlatform::de25_nano).ok());
  auto format3=zx81;format3.format=3;format3.rom=with_upload.rom;
  assert(!CheckCoreCompatibility(format3,NativePlatform::de25_nano).ok());
+ // Its models share the shell and cassette; only the ZX81 has the static bus,
+ // and the ZX80 has no tape write.
+ for(const char* id:{"fes.zx80","fes.ts1000","fes.ts1500"}) {
+  const bool zx80=std::string(id)=="fes.zx80";
+  auto model=mister_test::De25StandardDescriptor(id);
+  assert(model.interfaces.size()==(zx80?8u:9u));
+  assert(CheckDe25StandardComputerContract(model).ok());
+  assert(CheckCoreCompatibility(model,NativePlatform::de25_nano).ok());
+  ProgrammingProfile profile;CoreDriver* driver=nullptr;
+  assert(registry.Resolve(model,&profile,&driver).ok()&&
+   profile==ProgrammingProfile::de25_linux_computer_v1&&driver==&shared);
+  auto other=mister_test::De25StandardDescriptor(zx80?"fes.zx81":"fes.zx80");other.core.id=id;
+  assert(!CheckDe25StandardComputerContract(other).ok());
+  auto upload=model;mister_test::De25FirmwareRequirement(&upload,zx80?4096:8192);
+  assert(!CheckDe25StandardComputerContract(upload).ok());
+  auto static_model=model;static_model.format=5;
+  static_model.target.programming_profile="de25-linux-static-computer-v1";
+  static_model.interfaces.push_back({"fes.expansion.zx81-bus",2,0,false});
+  assert(!CheckDe25StandardComputerContract(static_model).ok());
+ }
 }
 
 std::string MapDigest(const std::string& bytes)
@@ -1276,16 +1308,17 @@ void TestDe25StandardProfileAdmitsPc386Contract()
  ContainedCoreDriver shared,contained,bram;
  CoreDriverRegistry registry(&shared,contained,&bram,NativePlatform::de25_nano);
  const auto d=mister_test::De25Pc386Descriptor();
- assert(d.interfaces.size()==13);
+ assert(d.interfaces.size()==14);
  assert(CheckDe25StandardComputerContract(d).ok());
  assert(CheckCoreCompatibility(d,NativePlatform::de25_nano).ok());
  assert(CheckCoreCompatibility(d).code==ErrorCode::unsupported_target);
  ProgrammingProfile profile;CoreDriver* driver=nullptr;
  assert(registry.Resolve(d,&profile,&driver).ok()&&
   profile==ProgrammingProfile::de25_linux_computer_v1&&driver==&shared);
- const std::size_t window=11;
+ const std::size_t window=11,paged=12,scanout=13;
  assert(d.interfaces[window].id=="fes.fabric.de25-hps-window");
- for(unsigned failure=0;failure<12;++failure) {
+ assert(d.interfaces[paged].id=="fes.fabric.de25-ata-paged");
+ for(unsigned failure=0;failure<15;++failure) {
   auto bad=d;
   if(failure==0)bad.abi.minor=0;                                         // the 1.0 ABI lacks its interfaces
   if(failure==1)bad.interfaces.push_back({"fes.gamepad.ports",1,0,true});  // not in its shell
@@ -1294,17 +1327,36 @@ void TestDe25StandardProfileAdmitsPc386Contract()
   if(failure==4)bad.interfaces[window].required=false;
   if(failure==5)bad.interfaces.erase(bad.interfaces.begin()+7);          // no ATA disk
   if(failure==6)bad.interfaces.push_back({"fes.media.pc-floppy",1,0,true});
-  if(failure==7)bad.interfaces[12].minor=2;                              // scanout 1.2
+  if(failure==7)bad.interfaces[scanout].minor=2;                         // scanout 1.2
   if(failure==8)bad.format=3;
   if(failure==9)bad.core.id="fes.atari-st";                              // another machine's set
   if(failure==10)bad.interfaces[8]=bad.interfaces[0];                    // a repeat for a missing one
   if(failure==11)bad.target.programming_profile="de25-linux-static-computer-v1";
+  if(failure==12)bad.interfaces.erase(bad.interfaces.begin()+paged);     // no paged ATA
+  if(failure==13)bad.interfaces[paged].minor=1;
+  if(failure==14)bad.interfaces[paged].required=false;
   const Error error=CheckCoreCompatibility(bad,NativePlatform::de25_nano);
   if(error.ok())fprintf(stderr,"pc386 failure %u admitted\n",failure);
   assert(!error.ok()&&!CheckDe25StandardComputerContract(bad).ok());
  }
- // The window belongs to pc386: no other machine may declare it or drop its gamepad.
+ auto capture=d;
+ capture.interfaces.push_back({"fes.capture.pc386-native",1,0,false});
+ assert(CheckDe25StandardComputerContract(capture).ok());
+ assert(CheckCoreCompatibility(capture,NativePlatform::de25_nano).ok());
+ assert(registry.Resolve(capture,&profile,&driver).ok()&&driver==&shared);
+ for(unsigned fault=0;fault<5;++fault) {
+  auto bad=capture;
+  if(fault==0)bad.interfaces.back().required=true;
+  if(fault==1)bad.interfaces.back().major=2;
+  if(fault==2)bad.interfaces.back().minor=1;
+  if(fault==3)bad.interfaces.push_back(bad.interfaces.back());
+  if(fault==4)bad.interfaces.erase(bad.interfaces.begin()+window);
+  assert(!CheckDe25StandardComputerContract(bad).ok());
+ }
+ // The pc386 window and recording marker cannot be borrowed by another machine.
  auto st=mister_test::De25AtariStDescriptor();
+ auto with_capture=st;with_capture.interfaces.push_back(capture.interfaces.back());
+ assert(!CheckDe25StandardComputerContract(with_capture).ok());
  auto windowed=st;windowed.interfaces.push_back({"fes.fabric.de25-hps-window",1,0,true});
  assert(!CheckDe25StandardComputerContract(windowed).ok());
  auto padless=st;

@@ -19,6 +19,7 @@ func de25Pc386Status(t *testing.T, coreID string) string {
 		t.Fatal(err)
 	}
 	fabric := []map[string]any{
+		{"id": "fes.fabric.de25-ata-paged", "major": 1, "minor": 0},
 		{"id": "fes.fabric.de25-hps-window", "major": 1, "minor": 0},
 		{"id": "fes.fabric.de25-scanout", "major": 1, "minor": 3},
 	}
@@ -59,6 +60,12 @@ func de25Pc386Status(t *testing.T, coreID string) string {
 		return live[i].(map[string]any)["id"].(string) < live[j].(map[string]any)["id"].(string)
 	})
 	capabilities["active_interfaces"] = live
+	for _, raw := range capabilities["media_units"].([]any) {
+		unit := raw.(map[string]any)
+		if unit["interface"].(map[string]any)["id"] == "fes.media.ata-disk" {
+			unit["max_bytes"] = float64(2 << 30)
+		}
+	}
 	encoded, err := json.Marshal(response)
 	if err != nil {
 		t.Fatal(err)

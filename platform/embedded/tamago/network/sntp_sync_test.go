@@ -702,3 +702,110 @@ func TestSNTPSyncerEnforcesMaxStepOnPreSyncedSinkAndReentrantWallTime(t *testing
 		t.Fatalf("unexpected sawStatus inside WallTime: %+v", sawStatus)
 	}
 }
+
+func TestSNTPSyncerDeferInitialSync(t *testing.T) {
+	t0 := time.Date(2026, time.November, 30, 8, 0, 0, 0, time.UTC)
+
+	// 1. After an initial SyncOnce succeeds, Start waits PollInterval before re-querying.
+	var syncedCalls atomic.Int32
+	clk1 := rtc.NewUnsyncedClock(nil)
+	s1, err := NewSNTPSyncer(nil, SNTPSyncConfig{
+		Sink:             clk1,
+		PollInterval:     80 * time.Millisecond,
+		RetryInterval:    20 * time.Millisecond,
+		DeferInitialSync: true,
+		Query: func(context.Context, SNTPConfig) (SNTPResult, error) {
+			n := syncedCalls.Add(1)
+			return SNTPResult{Time: t0.Add(time.Duration(n) * 10 * time.Millisecond), Stratum: 1, Server: "10.0.2.2"}, nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("NewSNTPSyncer(synced): %v", err)
+	}
+	if _, err := s1.SyncOnce(context.Background()); err != nil {
+		t.Fatalf("initial SyncOnce: %v", err)
+	}
+	ctx1, cancel1 := context.WithCancel(context.Background())
+	defer cancel1()
+	if err := s1.Start(ctx1); err != nil {
+		t.Fatalf("Start(synced): %v", err)
+	}
+	time.Sleep(30 * time.Millisecond)
+	if got := syncedCalls.Load(); got != 1 {
+		s1.Stop()
+		t.Fatalf("queries during deferred poll window = %d, want 1", got)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for syncedCalls.Load() < 2 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	s1.Stop()
+	if syncedCalls.Load() < 2 {
+		t.Fatalf("expected deferred poll after PollInterval, calls=%d", syncedCalls.Load())
+	}
+
+	// 2. When initial SyncOnce fails, Start waits RetryInterval before retrying.
+	var retryCalls atomic.Int32
+	clk2 := rtc.NewUnsyncedClock(nil)
+	s2, err := NewSNTPSyncer(nil, SNTPSyncConfig{
+		Sink:             clk2,
+		PollInterval:     120 * time.Millisecond,
+		RetryInterval:    60 * time.Millisecond,
+		DeferInitialSync: true,
+		Query: func(context.Context, SNTPConfig) (SNTPResult, error) {
+			n := retryCalls.Add(1)
+			if n == 1 {
+				return SNTPResult{}, ErrSNTPInvalidReply
+			}
+			return SNTPResult{Time: t0, Stratum: 1, Server: "10.0.2.2"}, nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("NewSNTPSyncer(retry): %v", err)
+	}
+	if _, err := s2.SyncOnce(context.Background()); err == nil {
+		t.Fatal("expected initial SyncOnce error")
+	}
+	ctx2, cancel2 := context.WithCancel(context.Background())
+	defer cancel2()
+	if err := s2.Start(ctx2); err != nil {
+		t.Fatalf("Start(retry): %v", err)
+	}
+	time.Sleep(20 * time.Millisecond)
+	if got := retryCalls.Load(); got != 1 {
+		s2.Stop()
+		t.Fatalf("queries during deferred retry window = %d, want 1", got)
+	}
+	deadline = time.Now().Add(2 * time.Second)
+	for !s2.Status().Synced && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	s2.Stop()
+	if !s2.Status().Synced {
+		t.Fatalf("expected deferred retry to sync clock: %+v", s2.Status())
+	}
+
+	// 3. Stop during deferred initial wait exits promptly without issuing a query.
+	var stopCalls atomic.Int32
+	s3, err := NewSNTPSyncer(nil, SNTPSyncConfig{
+		PollInterval:     5 * time.Second,
+		RetryInterval:    5 * time.Second,
+		DeferInitialSync: true,
+		Query: func(context.Context, SNTPConfig) (SNTPResult, error) {
+			stopCalls.Add(1)
+			return SNTPResult{Time: t0, Stratum: 1}, nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("NewSNTPSyncer(stop): %v", err)
+	}
+	ctx3, cancel3 := context.WithCancel(context.Background())
+	defer cancel3()
+	if err := s3.Start(ctx3); err != nil {
+		t.Fatalf("Start(stop): %v", err)
+	}
+	s3.Stop()
+	if stopCalls.Load() != 0 {
+		t.Fatalf("expected 0 queries when stopped before deferred wait, got %d", stopCalls.Load())
+	}
+}

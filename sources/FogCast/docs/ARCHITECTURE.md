@@ -11,7 +11,7 @@ and `corepackage` packages reused by the Linux-free TamaGo base under
 flowchart LR
   subgraph Clients["Clients (Loopback on Kit or LAN Desktop)"]
     TF["fogcast-tenfoot\n(ui/tenfoot + ui/gfx)"]
-    Web["Browser UI / CLI\n(cmd/fogcast)"]
+    CLI["fogcast CLI / HTTP API\n(cmd/fogcast)"]
   end
 
   subgraph Host["FogCast Host (fogcast-api / fogcast-kit host)"]
@@ -32,7 +32,7 @@ flowchart LR
 
   TF <-->|"HTTP"| HAPI
   TF -->|"ui/localfeed\n(/run/fogcast/local-input.sock)"| Input
-  Web <-->|"HTTP"| HAPI
+  CLI <-->|"HTTP"| HAPI
   HAPI --> Svc
   Svc --> Pkg
   Svc -->|"Index & fetch"| Source
@@ -43,10 +43,10 @@ flowchart LR
 
 | Area | Primary packages | Responsibility |
 | --- | --- | --- |
-| Entrypoints | `cmd/fogcast-api`, `cmd/fogcast-tenfoot`, `cmd/mister-agent`, `cmd/fogcast`, `cmd/fes-update`, `cmd/fes-software`, `cmd/fes-kit-bundle` | Host server, 10-foot UI, target agent, operator CLI, appliance/software update tools, and bundle packer. |
-| Tenfoot UI & renderer | `ui/tenfoot`, `ui/rooms`, `ui/gfx`, `ui/localfeed`, `ui/controller` | Portable `RunPlatform` UI loop, Home/Systems/Settings views, software/SDL3/linuxfb renderers, and local pad/keyboard input. |
-| Host API & service | `internal/hostapi`, `fogcast`, `catalog`, `protocol`, `targethttp` | HTTP/launcher/source listeners, catalog/library indexing, launch composition, remote library sources, and session coordination. |
-| Core packages & media | `corepackage`, `internal/bundledfirmware`, `internal/mediasession`, `internal/zx81tapes`, `internal/spectrumdisks`, `internal/spectrumtapes` | Format-2/3/4/5 archive validation, spooled ROM/part staging, firmware bundling, and live media conversion/delivery. |
+| Entrypoints | `cmd/fogcast-api`, `cmd/fogcast-tenfoot`, `cmd/mister-agent`, `cmd/fogcast`, `cmd/fes-catalog-publish`, `cmd/fes-update`, `cmd/fes-software`, `cmd/fes-kit-bundle` | Host server, 10-foot UI, target agent, operator CLI, Catalog v2 publisher & Ed25519 signing CLI, appliance/software update tools, and bundle packer. |
+| Tenfoot UI & renderer | `ui/tenfoot`, `ui/rooms`, `ui/gfx`, `ui/localfeed`, `ui/controller` | Portable `RunPlatform` UI loop, Home/Systems/Settings views, `ThumbnailCache` & game-folder onboarding, target core deselect/delete/prune, software/SDL3/linuxfb renderers, and local pad/keyboard input. |
+| Host API & service | `internal/hostapi`, `fogcast`, `catalog`, `internal/catalogmanager`, `internal/catalogpublish`, `internal/discovery`, `protocol`, `targethttp` | HTTP/launcher/source listeners, Catalog v2 core/theme distribution & library indexing, LAN & native DE25 target discovery, launch composition, remote library sources, and session coordination. |
+| Core packages & media | `corepackage`, `internal/bundledfirmware`, `internal/mediasession`, `internal/zx81tapes`, `internal/spectrumdisks`, `internal/spectrumtapes` | Format-2/3/4/5 archive validation, spooled ROM/part staging, firmware bundling, live media conversion/delivery (including PC Engine CD BIN/CUE & CHD disc streaming and upstream MiSTer core launch/save support). |
 | Target agent & runtime client | `internal/httpapi`, `internal/agent`, `internal/input`, `internal/misterruntime`, `internal/kitlease`, `internal/kitpackages` | Target HTTP API, execution lease & grace-window ownership, local/remote input delivery, staged package/media storage, and local protocol-2 RPC to `mister-runtime`. |
 | Updates & appliance store | `appliance`, `internal/applianceupdate`, `internal/softwareagent` | Immutable kit-software bundle verification/activation (`fes-kit-software`) and OS appliance release/rollback metadata. |
 
@@ -117,8 +117,8 @@ and reports the missing part as an admission error. Library compositions report
 the current profile and its Direct fallback, verifies the selected stored part
 against the exact shell, and checks each part once per listing without composing
 the shell. Built-in Direct remains the final fallback for raster shells; an
-installed selected part that fails verification is not silently bypassed. The
-browser and kit block Play with the same missing-video reason. When the shell
+installed selected part that fails verification is not silently bypassed. Tenfoot
+blocks Play with the same missing-video reason. When the shell
 cannot be inspected, its requirements are unknown, so the row instead blocks
 Play with a missing-package reason. This is host
 catalog readiness, not proof of target readiness or of compatibility with every
@@ -274,7 +274,7 @@ preemptive behavior.
 ## Normal FPGA game launch
 
 ```text
-Browser UI, kit launcher, or `fogcast launch|status|stop`
+Tenfoot (`fogcast-tenfoot`), kit launcher, or `fogcast launch|status|stop`
   -> GET /api/v1/session, POST /api/v1/session/launch, POST /api/v1/session/stop
   -> host session service
   -> target described-package library endpoints
@@ -288,8 +288,32 @@ The entry points are `internal/hostapi`, `fogcast`, `internal/agent`,
 `internal/httpapi`, and `internal/misterruntime`. `internal/systems/table.go`
 retains library platform metadata; it does not describe raw-core launch recipes.
 
-Writable PC/XT library floppy launches send the exact immutable 360 KiB start
-disk with the package: a format-2 package on its own, or a format-3 package
+For a `pcecd` library, the scanner lists CUE and CHD disc images as raw catalog
+games and omits BIN files referenced by CUE sheets. Tenfoot sends the disc's
+game ID through the ordinary session launch API. The host resolves a
+transient library entry against the single installed format-2 `mister.pce`
+package. The entry carries the raw game's ID and uses the installed package's
+normal compatibility and launch checks.
+
+`catalog.OpenPceCD` opens the disc within the configured library root.
+On the Linux host, `chdman` decodes a standalone CD CHD to private temporary
+files under a file-size limit. Both formats use the same CUE track parser.
+The host combines the track table with the configured Japanese
+System Card, and hashes the streamed disc envelope. The host sends this
+stream with the game ID and media digest after the package is active.
+The DE10 target checks the active profile and uses mounted FESDATA3 storage
+for images above the ordinary stream limit. The runtime verifies the digest
+and retains the staged file while its drive worker serves data and audio.
+See the [library and System Card setup](core-package-library.md#pc-engine-cd-bincue-and-chd).
+
+The `segacd` library shares disc preparation and streaming. It resolves
+the installed `mister.megacd` package and combines its disc with the
+configured `firmware.mega_cd_bios` before sending it to the target.
+The runtime selects the Mega-CD drive and backup protocol for this package.
+
+Writable PC/XT library floppy launches (any package requiring
+`fes.media.pcxt-floppy` and `fes.media.pcxt-floppy-write` 1.0; the core ID is
+not checked) send the exact immutable 360 KiB start disk with the package: a format-2 package on its own, or a format-3 package
 (the DE25 PC/XT) as a firmware upload with the start disk alongside the linked
 firmware ROM in the same ROM input. The start disk is the entry's selected disk
 or, without one, the FreeDOS boot disk the host bundles. The target seals and validates both
@@ -297,35 +321,27 @@ before asking the runtime to restore the bound revision and load the disk while
 the CPU is held. It accepts launch only after the runtime reports the requested ready,
 persistent game and base identity. Raw development inserts are volatile.
 
-The browser, kit launcher, and ordinary CLI send a game ID to the same
+Tenfoot, the kit launcher, and the CLI send a game ID to the same
 persistent host session. `hostclient` owns the UI-independent GET
 `/api/v1/session` response model and decoder, and catalog launch
 eligibility (`Game.LaunchEligible`) so `ListGames` variant selection and
-sofa and kit catalog admission share one predicate. Browser display and launch
-dispatch use the same catalog check, matched against the Go rule by
+sofa and kit catalog admission share one predicate, matched against the Go rule by
 `hostclient/testdata/launch-eligibility.json`. Available state and explicit
 `launchable` and `root_online` true are required; missing flags do not grant
 eligibility. Catalog eligibility does not replace session or target readiness
 gates, nor the host's authoritative launch validation. Tenfoot maps those block codes to
 sofa copy. Artwork handles use `hostclient.NormalizeHandle` so host
 transport, kit disk cache, and UI retain share one 64-hex rule.
-The browser play pane resolves every listed option before enabling Play. A
-malformed option in the selected title blocks Play. A backend picked in the
-current browser session stays authoritative across an older preference read;
-confirmed choices come only from preference reads or successful saves. Saves
-for one title run in selection order. A failed save restores the latest
-confirmed choice, or leaves the title needing a choice, and Play remains
-blocked until detail is retried. Preference reads cannot replace a locally
-confirmed choice with an older response.
+Tenfoot resolves required title options before enabling Play.
 
 Shared session decoding and Kit capability checks use
 `hostclient.SessionCoreInterface.IsKeyboard` for exact `fes.keyboard` 1.0
 recognition. Unsupported versions remain ineligible; input readiness,
 generation and session ownership checks still apply separately.
-Tenfoot and the kit launcher consume that package for session
-polling; the browser keeps its own `parseSession` and shares the common
-success/rejection matrix in `hostclient/testdata/session-contract.json`.
-That fixture is not a claim of full decoder equivalence. In paired tenfoot
+Tenfoot and the kit launcher consume `hostclient` for session
+polling against `hostclient/testdata/session-contract.json` (`fogcast-api` `/`
+serves only a minimal zero-JS status HTML page; the browser SPA has been retired).
+In paired tenfoot
 mode, launch and kit mutations require a known, non-foreign scoped kit lease;
 an unavailable status is shown as `Can't tell if this machine is free.` while room browsing
 continues. Launch, stop,
@@ -351,7 +367,8 @@ and routes raw SMS cartridges through the same generation-bound library stream.
 The runtime uses the upstream byte-wide file port and maps Fire 1, Fire 2 and
 Pause to A, B and Start.
 The experimental MiSTer Game Boy package accepts monochrome 64 KiB MBC1
-battery cartridges or 32 KiB ROM-only cartridges through the library stream.
+battery cartridges or 32 KiB DMG and CGB-only ROM-only cartridges through
+the library stream.
 It uses the upstream core’s bundled boot ROM.
 The kit host uses an agent-held local grant, available only to authenticated
 loopback requests. The agent gives that grant a ten-minute expiry window, so
@@ -482,8 +499,7 @@ with two kits and no preference the first play after a host start may go to a ki
 target, and the last sink then keeps later placements there. An
 override that names no eligible node is the only unresolved result.
 A launch that names `target` is the caller's executor choice,
-so placement does not run for it. Sofa rooms, tenfoot, the browser
-UI, and the CLI launch without `target`.
+so placement does not run for it. Sofa rooms, tenfoot, and the CLI launch without `target`.
 
 Production placement does not need the ensure seam. When no mesh
 session is installed, the host projects the title itself
@@ -575,6 +591,13 @@ installs no resources.
 The host owns the catalog, UI, user intent, content selection, and host-side
 media. The target agent owns its HTTP API, transfers and session requests.
 libmister-runtime owns FPGA programming, media/input delivery and recovery.
+
+On embedded targets, FogCast's portable `targethttp` handler can expose a
+read-only service. A paired host reads the stable target ID and the current
+boot ID from `GET /v1/health`, then calls `GET /v1/kit/lease` with the same
+bearer to read the target's ownership state. The target supplies that state.
+A missing ownership provider returns HTTP 503. The read-only service omits
+the stop, launch, package upload and package selection routes.
 
 The target agent also exposes an authenticated, read-mostly diagnostic surface
 on the existing kit listener: `GET /v1/kit/debug/events` returns the bounded
@@ -1399,8 +1422,12 @@ and transitions reserve admission first and wait up to 2 s (bounded by caller
 context) for any single in-flight read to finish so shelf polling does not
 reject a concurrent Stop or Launch with `BUSY`.
 
-The `fes.computer` 1.1 pc386 `fes.media.ata-disk` unit is a fixed 1..128 MiB
-unit with 65,536-byte chunks and always reports `saveable:false`. Its package
+The `fes.computer` 1.1 pc386 `fes.media.ata-disk` unit is a fixed unit with
+65,536-byte chunks and always reports `saveable:false`: 1..128 MiB in DDR on
+DE10, or 1..2048 MiB (2 GiB) on DE25 cores that also declare
+`fes.fabric.de25-ata-paged` 1.0 (served on demand over an 8 KiB shared window
+region, with optional BIOS CMOS `39h` LBA/LARGE/RECHS translation carried in
+`DiskGeometry.Translation` and `X-FogCast-Disk-Geometry`). Its package
 remains persistent when the unit is empty, and a loaded disk keeps its
 game/base/revision binding in status. FogCast validates that binding and gives
 Stop the persistent-data deadline, while keeping the unit outside the Atari ST
@@ -1512,7 +1539,7 @@ single-kit form (one top-level token for one target) is unchanged.
 Each enabled paired kit has its own foreground session, input binding, media
 handle, and scoped `POST /api/v1/session/stop`. Kit-menu launches replace only
 that kit's play; its launcher input stream claims that kit's per-target input
-bridge. Scoped Stop does not move the host foreground, and unscoped browser
+bridge. Scoped Stop does not move the host foreground, and unscoped
 Stop continues to use the active target, then the selected target. Paired
 session and status reads are target-scoped.
 On the paired listener, health, `rom_cached`, and `/api/v1/library/cache`
@@ -1831,8 +1858,7 @@ orphaned stop. Related events in that flight (launch through active through
 stop of that session) repeat the same id. User stop of an active session
 reuses the launch id. A failed launch leaves the previous id in place. The
 field is omitted until a flight has been allocated. Every event also carries
-host `ts_utc` and `mono_ms`. When tenfoot or the sofa browser stamps a
-launch/stop, the matching event repeats `client_ts_utc` and `client_mono_ms`.
+host `ts_utc` and `mono_ms`. When tenfoot stamps a launch/stop, the matching event repeats `client_ts_utc` and `client_mono_ms`.
 Invalid client clocks are ignored and do not fail the mutation. The current
 `flight_id` is also additive on `GET /api/v1/session` and on launch/stop
 responses. Focus and nav stamps, plus a copy of launch/stop actions, go to
@@ -2184,7 +2210,8 @@ the matching `*_bold` token is set. Incomplete files inherit those defaults.
 `tenfoot.json` `theme`, then `FOGCAST_THEME`). There is no scripted theme VM
 or font-family picker; derived colours stay in Go.
 
-The browser shell remains the default UI. Mac is the primary sofa target; Linux builds
+Tenfoot is the sole interactive UI (`fogcast-api` `/` serves only a minimal
+zero-JS status HTML page). Mac is the primary sofa target; Linux builds
 with the same `make build-fogcast-tenfoot` target (`CGO_ENABLED=1` and
 pkg-config `sdl3`). Build and run notes are in
 [native-tenfoot-launcher/README.md](native-tenfoot-launcher/README.md).
@@ -2381,7 +2408,9 @@ removal of unreferenced images after an upload has been verified. When the
 release volume is short, the upload is verified on the mounted FESDATA3
 volume, or a directory bind-mounted from it, before any image is deleted.
 tmpfs and ramfs are not used. Factory, known-good, previous, pending, trial,
-the `boot.json` image, and loop-backed images in the release store stay. A
+confirmed, the `boot.json` image and its fallback sidecar, images pinned in the
+checksummed `kept.json` sidecar, and loop-backed images in the release store stay;
+`POST /v1/update/delete` only removes unprotected stored images. A
 volume that is still too small, or that has nowhere outside itself to verify
 the upload, fails the stage with HTTP 507 `UPDATE_NO_SPACE`
 (`insufficient release storage`). Without a qualifying spill no images are
@@ -2589,9 +2618,19 @@ ownership and drops a stale local grant, so the kit stays busy or
 recovery-required instead of looking disconnected.
 Maintenance status returns unavailable until its persisted marker loads; it
 never reports absent ownership during startup. A surviving active marker is
-blocked before replacement-agent startup cleanup,
-so startup never temporarily reopens execution. Failed/corrupt state remains
-blocked rather than granting an automatic takeover.
+fenced before replacement-agent startup cleanup,
+so startup never temporarily reopens execution. When `mister-agent` is started
+by the base software supervisor for a planned bundle replacement
+(`FES_SOFTWARE_REQUEST` matching the active same-boot `ready` marker's
+operation, owner, purpose, and start credential), startup moves the on-disk
+marker to `preparing` while keeping the lease in `maintenance`, and returns it
+to `ready` once idle cleanup succeeds; any mismatch, non-`ready` marker,
+unexpected restart, or cleanup failure still fences the marker to `blocked`
+(`recovery-required`). When the supervisor exhausts activation recovery and
+transitions an operation to `blocked`, it explicitly calls `POST /block`
+(`BlockMaintenance`) on the local admission socket (retrying on subsequent
+ticks if transient) to fence the reservation to `blocked` / `recovery-required`.
+Failed/corrupt state remains blocked rather than granting an automatic takeover.
 
 `POST /v1/kit/maintenance/resume` and `/v1/kit/maintenance/end` carry the reservation
 credential plus `operation_id`/`expected_generation`. Resume explicitly rechecks
@@ -2695,7 +2734,7 @@ settings expose the ID without exposing the bearer credential. An explicit
 `PATCH /api/v1/library/settings` with `{"prepare_target":"dev"}` creates and
 atomically saves an ID only when that named target has none. Normal settings
 updates and target renames preserve it. Preparing an ID requires a writable
-private canonical config. The existing browser target settings provide this action.
+private canonical config via `PATCH /api/v1/library/settings` (`prepare_target`).
 
 The agent uses the configured identity, or persists one in
 `/media/fat/fogcast/target-id` when no identity is configured. Authenticated
@@ -3091,7 +3130,7 @@ kit. A launch aimed at a different target can still proceed. That named target
 is the client used for the load. The shell that holds the grant,
 including after Soft-stop, stays ready and keeps Phase 0 Play. Generation
 takeover remains `POST /v1/kit/takeover`.
-The browser and tenfoot target views show this state. Manual addresses remain
+Tenfoot target views show this state. Manual addresses remain
 usable where multicast is unavailable. This path has host/fake-peer regression
 coverage; physical reboot and DHCP acceptance belongs to the selected FES image.
 
@@ -3177,8 +3216,8 @@ that axis until it returns to centre. Logical codes are then remapped with the
 profile `tenfoot.json` saves under the pad's GUID (`ui/inputmap`).
 
 See [kit launcher](kit-launcher.md) and [host connection contract](launcher-host.md)
-for setup, controls, exact routes, timeouts and ownership. The existing browser
-listener remains loopback-only.
+for setup, controls, exact routes, timeouts and ownership. The loopback API
+listener (`:8787`) continues to serve `/api/v1/*` for Tenfoot and CLI callers.
 
 ## Remote library sources
 
@@ -3704,7 +3743,11 @@ launch. If preparation fails with selected slot cards, launch reports the slot
 expansion as unavailable. If selected video assets are present, it checks
 `ComposePartsArchive` only to classify the failure: a failed check reports the
 video part as unavailable, while a successful check leaves the preparation
-failure classified as a ROM admission error. A ROM-less shell sends
+failure classified as a ROM admission error. `SafeTargetDiagnostic` allowlists
+`romAdmissionMessage` (`CodeBadRequest` with phase `"request"` or
+`"admission"`) and exposes the fixed host-owned wording `"Select a matching
+firmware or ROM file for this core package before launch."` with phase
+`"admission"` through `writeSessionError`. A ROM-less shell sends
 `corepackage.SlotCompositionBundle` (`slot-composition.json`, `package.tar`,
 `slot-N.tar`, `linked.rbf`) through the existing compose route. The target agent
 streams each bounded launch body once into a private file in the core-package
@@ -3792,7 +3835,7 @@ general keyboard/mouse support. Shared controller ports are described below.
 An active `fes.computer` 1.0 or 1.1 generation with `fes.keyboard.hid` 1.0
 takes USB HID key state, not a machine-shaped matrix. Clients send physical keys as keyboard
 events whose code is `0x1000 + usage` (`internal/hidkeys`; usages 0x04..0x7f and
-the modifiers 0xe0..0xe7): the browser maps `KeyboardEvent.code`, tenfoot uses
+the modifiers 0xe0..0xe7): tenfoot uses
 SDL scancodes, and the kit maps evdev `KEY_*`. There is no per-core character
 map; the core owns characters, shifted symbols, repeat and reset chords. The host
 attaches input for these sessions even without controller ports and passes the
@@ -3815,11 +3858,6 @@ already-admitted key can still send its neutral release; new presses stay fenced
 The 1.1 ABI retains its 1.0 keyboard and relative-mouse capabilities; an active
 `fes.mouse.relative` 1.0 interface receives the same supported-generation
 binding.
-The browser's **Capture keyboard** session action forwards every key, including
-Escape and Backspace, until **Release keyboard**; Stop stays the Stop button.
-The browser posts these events one at a time in event order, so a release
-cannot overtake its press. A release the host does not confirm stays pending
-and is retried before the next event and on a short bounded timer.
 
 mister-agent observes `CoreObservation.KeyboardHID` (package and generation) and
 routes keyboard frames to `internal/input/keyboard_hid.go`. Host-stream and
@@ -3917,8 +3955,7 @@ merged port-0 behavior, including input from a surviving second physical pad:
 the agent's pad merge keeps each kit pad's holds separately and unions them, so
 one pad's release leaves the other's holds in place. A departure changes
 nothing there, because a keyboard shaped onto player 0 may still hold
-controls. Browser
-and SDL physical-device assignment are unchanged; clients can submit explicit
+controls. SDL physical-device assignment is unchanged; clients can submit explicit
 players through the shared API without room or renderer changes.
 
 The native target controller selects `controllerPortsSink` from a fresh runtime
@@ -4196,8 +4233,13 @@ A package with
 both required `fes.media.blob` 1.0 and required `fes.media.blob-stream` 1.0
 uses the explicit stream transport. The default library range is 1..32768
 bytes. The pinned MiSTer profiles declare 1..4194304 bytes for Mega Drive,
-1..524288 bytes for Master System, and 32768..65536 bytes for Game Boy.
-Game Boy library launches bind the ROM digest and game ID for battery RAM.
+1..524288 bytes for Master System, 32768..65536 bytes for Game Boy,
+32768..4194304 bytes for SNES, 24592..40976 bytes for NES, and
+8192..1048576 bytes for PC Engine HuCards. Game Boy Advance streams accept
+an unbound 32 KiB diagnostic, an 8 MiB library cartridge with SRAM, or an
+8 or 16 MiB library cartridge with 128 KiB Flash or EEPROM, without RTC.
+Game Boy, Game Boy Advance, SNES, NES, and PC Engine library launches bind
+the ROM digest and game ID for persistent cartridge or console backup memory.
 The runtime checks the exact cartridge header and ROM length. Unknown
 stream versions do not widen legacy delivery. The raw `core-media PATH`
 CLI and its host development endpoint retain their original 16 KiB limit.
@@ -4235,7 +4277,7 @@ storage/import and target delivery deliberately have different limits.
 It validates selection and snapshots bytes before package
 activation. One lifecycle admission spans package activation, media delivery,
 and any Stop/recovery cleanup. Delivery binds the confirmed package ID,
-generation, target and target ID; failure is not a usable launch. Kit, browser,
+generation, target and target ID; failure is not a usable launch. Kit, tenfoot,
 and CLI use the same session launch path, with no core-ID media registry.
 Launch target binding occurs only after lifecycle admission. After activation,
 media failure receives a separate bounded cleanup deadline, including when the
@@ -4386,7 +4428,7 @@ separate for exact shell, part, runtime and image artifacts.
 ## Library video preferences
 
 The household `[library].video_profile` setting accepts `direct` or `scanlines`
-and defaults to `direct`. The existing library settings API and browser Settings
+and defaults to `direct`. The existing library settings API and Tenfoot Settings
 save it through the atomic `library-settings.json` overlay. Changing it affects
 the next library launch; the running machine retains its selected parts and
 composition identity. **Manage FPGA library** imports a video-part archive for
@@ -4555,9 +4597,11 @@ A writable format-3 ST library launch may omit the disk and boot to GEM with
 an empty drive A. Required floppy interfaces declare hardware support, not a
 requirement to insert media. The library can also format a blank FAT12 `.st`
 (`POST /api/v1/library/atari-st-disks`) and bind it as that title's drive A.
-Binding requires a format-3 `fes.atari-st` firmware package with `fes.computer`
-1.0 and required base and writable floppy interfaces. Store-only creation does
-not inspect or require a package.
+Binding requires a format-3 firmware package with `fes.computer` 1.0 and
+required `fes.media.atari-st-floppy` and `fes.media.atari-st-floppy-write` 1.0.
+The launch path selects on those interfaces, not on the core ID; the disk
+shelves below are still keyed by core ID. Store-only creation does not inspect
+or require a package.
 The disk shelves (`/api/v1/library/disk-shelves/{core_id}`), one each for
 the Atari ST and the PC/XT, list the disks made on the kit and the game disks
 with saved changes, and make, copy, revert, rename and delete them. A family
@@ -4690,8 +4734,8 @@ ROM content supplies the primary slot only when no such media is selected.
 Incomplete ROM selections retain their package-backed browse row; normal launch
 validation still enforces required ROM inputs.
 
-The tenfoot `core_library.go` overlay consumes the same `hostclient` catalog/setup
-methods as the browser, reached through Settings → Systems. It keeps publication
+The tenfoot `core_library.go` overlay consumes `hostclient` catalog/setup
+methods, reached through Settings → Systems. It keeps publication
 and serving-library references intact without changing session placement. Existing
 file enumeration, OSK, overlay geometry and renderer are reused; selected file
 bytes stream to core-media after regular-file and descriptor size checks. BIOS
@@ -5072,10 +5116,8 @@ tenfoot restarts, enter those passwords again. Host-side SMB passwords remain
 in the host's private configuration directory. Disconnected saved drives
 remain listed; opening them again reconnects or reports an error.
 
-The browser's Settings has the host drive manager. **From host drive** in
-FPGA library setup and media import browses those same host drives. A browser
-cannot inspect a kit's locally attached USB devices; use the kit's tenfoot
-settings for those. Tenfoot's BIOS, Systems ROM/media, expansion, next-start
+Host drives are configured via `/api/v1/storage/drives` and Tenfoot Settings. **From host drive** in
+FPGA library setup and media import browses those same host drives (use the kit's tenfoot settings for the kit's locally attached USB devices). Tenfoot's BIOS, Systems ROM/media, expansion, next-start
 cassette and live tape/disk selectors all include saved local and host drives.
 USB discovery and mounting use Linux block-device tools and are available on
 Linux kits and hosts. Other Tenfoot platforms can use SMB shares but do not
@@ -5101,7 +5143,7 @@ an existing mount or desktop device permission.
 The host composes `storage.Manager` with `host-drives.json` beside its canonical
 configuration; tenfoot keeps its local `drives.json` beside `tenfoot.json` in
 its existing persistent configuration directory. Host drives are household
-resources shared by browser Settings and authenticated paired launchers; they
+resources shared by loopback host API callers and authenticated paired launchers; they
 are not private to one kit. Every paired operation still requires the
 configured bearer and matching target identity. The host atomically replaces a
 0600 file that includes credentials; inventory and save responses expose only
@@ -5121,7 +5163,7 @@ it cannot address another kit's private local storage. API
 reads cannot address arbitrary host paths: USB reads use `os.Root`, reject
 escaping paths and nonregular files, and ordinary reads are limited to 32 MiB.
 Expansion archive reads use their declared archive bound. SMB reads stay
-relative to the selected share. The browser's hard-disk picker requests the
+relative to the selected share. Hard-disk pickers request the
 explicit `purpose=hard-disk` file route: it admits only 1–128 MiB raw images
 in whole 512-byte sectors, with the bounded hard-disk transfer budget. That
 purpose cannot be combined with the caller-selected expansion-archive limit;
@@ -5151,3 +5193,166 @@ The agent overlaps that recovery with independent boot-image byte verification.
 It joins recovery before exposing HTTP admission or serving any request, and
 joins it on every early startup failure as well. This uses the same integrity
 checks and does not advertise readiness ahead of verification.
+
+## Core Catalog v2, Target Package Removal, Themes, and Windowed Game Rooms
+
+### Target package deselect, remove, and prune
+`internal/kitpackages` adds `Store.Deselect`, `Store.Remove`, and
+`Store.PruneUnreferenced` under the durable store lock. `Deselect` clears a
+core's selected `package_id` only when its expected digest matches (CAS) and no
+session holds it active; `Remove` deletes an unselected package by SHA-256
+digest; `PruneUnreferenced` reclaims unreferenced packages not selected or
+running. `internal/httpapi` exposes these target agent endpoints as
+`POST /v1/core-packages/deselect`, `DELETE /v1/core-packages/{package_id}`,
+and `POST /v1/core-packages/prune`, with typed wrappers on
+`targetclient.Client` (`DeselectCorePackage`, `RemoveCorePackage`,
+`PruneCorePackages`).
+
+### Catalog v2, MiSTer RBF wrapping, and Tenfoot wiring
+`corecatalog` defines the signed Catalog v2 manifest (`IndexV2`, `CoreV2`,
+`RoomV2`, `ThemeV2`, `SoftwareV2`) verified by Ed25519 signature
+(`VerifyIndexV2`). `RemoteClient` enforces `idx.Channel == src.Channel`,
+isolates cached manifests per `sources/<source_id>/<channel>`, and checks
+`CoreV2` metadata (`PackageID`, core ID, version, platform, programming
+profile, ABI, required interfaces, and `system` when present in the archive;
+when a sealed `.fcore` omits `core.system` per runtime admission, Catalog v2
+supplies `system` and `RemoteClient` enforces `d.Core.System == entry.System`
+only if non-empty) on downloaded `.fcore` archives alongside SHA-256 and
+byte-size checks on every blob. `WrapMiSTerRBF`
+and `MatchLocalRBF` wrap verified MiSTer `.rbf` files into Format-2 `.fcore`
+archives for install into the durable package store. Tenfoot presents catalog
+origin and standing claims only when their configured source is marked
+official; other signed publishers cannot assign themselves FES provenance.
+
+`internal/catalogmanager` coordinates source refreshes and bounded background
+installs (`Core`, `Room`, `Theme`) and exposes `RoomsAdapter` for
+`rooms.CatalogService`. Downloads use a stable staging directory keyed by
+source, item and digest, retaining partial bytes across failed or canceled
+jobs so HTTPS retries can resume; successful installs remove their staging
+files.
+
+`internal/catalogpublish` and `cmd/fes-catalog-publish` (`keygen`, `publish`,
+`verify`) provide standalone host tooling (with exclusive no-replace `keygen`
+file creation unless `--force` is set) to inspect and validate `.fcore`
+archives (accepting `.fcore` manifests that omit `core.system` when the
+publisher spec declares `system`) plus companion `video_parts`
+(`AdmitFactoryVideoPart`), verify
+`mister-rbf-recipe` `.rbf` hashes via `WrapMiSTerRBF`, export/validate room
+packs (`rooms.Export`/`rooms.InstallExpected`), decode themes (`theme.Decode`,
+preserving `.toml`/`.json` extensions), snapshot and validate/inspect room
+archives (`rooms.InstallExpected`), streamed `fes-kit-bundle` archives
+(`software.InspectBundle`), and OS images in a single pass before signing, maintain a shared append-only `blobs/sha256/<ab>/<hash>`
+pool across generations, and serialize atomic generation-directory symlink
+swaps so readers always see matching canonical `index.json`, Ed25519
+`index.json.sig` (`corecatalog.SignIndexV2`/`VerifyIndexV2`), and
+prior-generation blobs.
+In native builds (`!wasip1 && !tamago`),
+`ui/tenfoot`'s `configuredApp` wires `App.SetCatalogService` from optional
+`catalog-sources.json` (or `Options.CatalogSourcesPath`, seeding `org.fes.official`),
+wires `corecatalog.ThumbnailCache` (bounded by a 24h TTL alongside LRU size pruning)
+via `App.SetThumbCache` into the cover, screenshot, and room-cover loaders
+(`ui/tenfoot/app_work.go` and `ui/tenfoot/room_actions.go` via `fetchDecodedArtwork`)
+under `<CatalogCacheDir>/thumbnails`,
+uploading core archives and optional video parts to the host via
+`POST /api/v1/core-packages` / `POST /api/v1/core-packages/with-video-parts`,
+reading live target capabilities, installed packages, and selections
+(`GET /api/v1/target/capabilities`, `GET /api/v1/target/core-packages`,
+`GET /api/v1/target/core-selections`), selecting/deselecting/deleting/pruning
+target core packages (`PUT/DELETE /api/v1/target/core-selections/{core_id}`,
+`DELETE /api/v1/target/core-packages/{package_id}`,
+`POST /api/v1/target/core-packages/prune`) with paired launcher requests scoped
+to the paired target, managing installed themes through
+`ui/theme` with `tenfoot.json` persistence (armed with a 10-second live revert
+timer in `App.Tick` until confirmed with `Select`), and updating source
+channels live when **Settings › Updates › Update channel** cycles. **Settings ›
+Updates** fetches live catalog update counts asynchronously, supports queueing all
+ready compatible core, room, and theme updates via **Update all compatible**,
+and exposes **Settings › Updates › Catalog sources** (`CatalogSourcesService`
+over `catalogmanager.Manager`) to add (three-step OSK for name, URL/path, and
+64-hex Ed25519 key), toggle, and remove custom feeds persisted atomically to
+`catalog-sources.json` (protecting `org.fes.official`). For host-backed sessions (`!client.paired`),
+`RoomsAdapter` also implements `rooms.CatalogFolderOnboarding` (`catalog.detect_folders`
+and `catalog.add_folder`), scanning local search roots via `systems.MatchSuggestedFolders`
+and prompting in `example.catalog` (`Get More`) when a newly installed core transitions to
+`ready` to append the detected folder via `PATCH /api/v1/library/settings`. Embedded
+`wasip1 || tamago` builds keep a no-op catalog wiring stub so `corecatalog`, SQLite,
+`kitpackages`, and `catalogmanager` stay excluded from bare-metal images.
+
+### Computer-family games folders, unrecognised scan counts, and async scan
+`internal/systems` registers the five computer families (`zx81`, `spectrum`,
+`atari-st`, `c64`, `pcxt`) as browse/scan platforms (`LaunchSystem: ""`,
+`FolderAlias: ""`) with canonical MiSTer/FES aliases in `extraFolderAliases` and
+`systems.ComputerFamilies`. `catalog.Scanner.ScanWithProgress` streams
+`ScanProgress` events during root traversal without holding SQLite write locks,
+and `catalog.RootReport.Unrecognised` counts non-hidden, non-symlink regular
+files whose extensions match neither `.zip`, the configured system's extensions,
+nor companion files referenced by `.cue`/`.gdi` sheets. `fogcast.Service`
+exposes `StartLibraryScan`, `LibraryScanStatus` (canceling any active async scan
+on `Service.Close`), and `SuggestLibraryFolders`, wired to the host-local
+endpoints `POST /api/v1/library/scan`, `GET /api/v1/library/scan`, and
+`GET /api/v1/library/suggestions` (`internal/hostapi/library_scan.go`, excluded
+from the paired-launcher allowlist) and typed `hostclient` wrappers
+(`StartLibraryScan`, `LibraryScanStatus`, `LibrarySuggestions`). In `ui/rooms`,
+optional `rooms.FolderScanServices` powers `library.folders_state`,
+`library.save_folders`, `library.start_scan`, and `library.scan_status`, used by
+the built-in first-run step 3 room `example.setup-folders` (`setupSteps` step 3
+in `ui/tenfoot/setup.go`, between `controllers` and `ready`). The
+`library.save_folders` write is accepted only from that compiled-in example
+pack, identified by loader-set embedded provenance plus its room ID; a disk
+pack cannot gain that provenance from its ID, source string, or empty revision.
+Folder reads remain shared, and Tenfoot Settings › Games folders saves through
+its own host settings path. The allowlisted `"games_folders"` launcher action
+(`ui/rooms/destination.go`,
+`ui/tenfoot/room_destination.go`) opens Tenfoot **Settings › Games folders**
+(`ui/tenfoot/settings_folders.go`) over the room and resumes the room with
+`on_resume()` on close; Settings › Games folders lists per-family rows (`zx81`,
+`spectrum`, `atari-st`, `c64`, `pcxt`) with host suggestions, OSK editing, `X`
+removal, and `Rescan all folders` with `Tick` polling while a scan runs (left
+out on paired kit launchers where `client.paired` is true).
+
+### Unified themes and built-in game-core rooms
+`ui/theme` unifies built-in palettes (`default`, `paper`, `arcade`, `night`)
+with installed `.toml`/`.json` theme packs in `themes_dir`, exposed in Tenfoot
+via **Settings › Display & sound › Theme** and **Settings › Updates › Themes**
+as well as the `example.catalog` (`Get More`) room. `ui/rooms` adds scalable
+built-in game rooms (`example.console` and `example.arcade` using
+`core_class`/`system_group`/`system_menu_label` and launch-with-system-menu
+options alongside `example.fes-cores`), `internal/systems/suggest.go` maps core
+extensions to library folder suggestions, and `internal/corenames` normalizes
+core/system family metadata.
+
+### Windowed game queries
+Large game-core libraries paginate server-side rather than fetching full lists
+into Lua memory:
+
+```text
+ui/rooms (library.window)
+  -> ui/tenfoot roomServices.QueryWindow (rooms.WindowedServices)
+  -> hostclient.Client.ListGamesWindow (GET /api/v1/games/window)
+  -> internal/hostapi handleGamesWindow
+  -> fogcast.Service.QueryWindow
+  -> catalog.Store.QueryWindow
+```
+
+Each response returns the bounded game slice, total matching row count, and
+A–Z `letter_offsets` (bucketed purely by title without requiring SQLite in
+`ui/rooms`), allowing jump-bar and shelf navigation beyond 2,000 rows without
+changing the `tamago` build boundary.
+
+### Managed native pc386 recordings
+
+The host opts in by setting `FOGCAST_RECORDING_DIR` to an existing absolute output directory and `FOGCAST_RECORDING_ENCODER` to the absolute path of FES's `scripts/pc386_native_capture.py`. Python 3 and FFmpeg run on the host. The host can record one active native game session at a time under its existing target lease. The loaded DE10 pc386 package must declare the optional `fes.capture.pc386-native` 1.0 interface, and the runtime must report that interface active for the bound package and generation.
+
+`POST /api/v1/session/recording` accepts `{"action":"start"}`, `{"action":"status"}`, and `{"action":"stop","capture_id":"…"}`. Use the same session, target, optional target ID, package and generation headers as the session display endpoint. Status can also bind a capture ID. The paired listener requires its existing launcher bearer and matching target ID. Stop may return while the host is still receiving or encoding. Poll status until it reports `complete` with a filename or `failed` with an error.
+
+The host creates a private IPv4 LAN listener, verifies the kit's address and a single-use random ticket, and buffers up to 256 MiB between the socket and a temporary capture file. The reader limits capture to 30 minutes. A successful target receipt and a complete FVC2 stream with PCM, a matching count footer, per-frame CRCs, and exact source cadence are required before the host atomically publishes the lossless MKV. Temporary data lives under the configured directory and is removed after each attempt. An abrupt host process exit can leave a hidden temporary directory.
+
+Use the capture ID to correlate the host's structured `native recording spool`
+log with the reader's `pc386-capture-v1` supervisor profile on the kit. The
+host measures authenticated socket reads, file writes and buffer waits and
+logs the totals, longest intervals and queue peaks at the end of the transfer.
+The reader profile covers source acquisition and transmission, including queue
+pressure and a fixed terminal failure reason. The host can report recognized
+target failures through recording status. The capture ticket stays out of the
+logs. These diagnostics do not change the stream, the recording checks or the
+FPGA HDMI path.

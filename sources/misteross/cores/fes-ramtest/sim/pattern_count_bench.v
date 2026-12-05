@@ -5,7 +5,6 @@
 module pattern_count_bench (
     input wire clk,
     input wire reset,
-    input wire [1:0] rate,
     input wire [5:0] corrupt_phases,
     input wire corrupt_last_only,
     input wire withhold_done,
@@ -13,10 +12,8 @@ module pattern_count_bench (
     output wire fail,
     output wire [31:0] errors,
     output wire [191:0] live,
-    output wire [191:0] pat50,
-    output wire [191:0] pat75,
-    output wire [191:0] pat100,
-    output wire [2:0] pat_ok
+    output wire [191:0] latched,
+    output wire latched_ok
 );
     localparam [31:0] WORDS = 32'd4;
     localparam integer ADDR_W = 8;
@@ -40,9 +37,9 @@ module pattern_count_bench (
         .lat_start(1'b0), .lat_ready(), .lat_sample(), .lat_first(), .lat_last()
     );
     pattern_latch snap (
-        .clk(clk), .reset(reset), .rate(rate),
+        .clk(clk), .reset(reset),
         .pass(pass), .fail(fail), .counts(live),
-        .pat50(pat50), .pat75(pat75), .pat100(pat100), .pat_ok(pat_ok)
+        .latched(latched), .ok(latched_ok)
     );
 
     localparam [ADDR_W-1:0] LAST = WORDS[ADDR_W-1:0] - 1'b1;

@@ -32,6 +32,19 @@ public:
 		const std::vector<std::uint16_t>& request,
 		std::vector<std::uint16_t>* response,
 		std::uint64_t absolute_deadline_ms) = 0;
+	// WRITE-only file data can use the consecutive-ack fast path.
+	virtual Error WriteFileBurst(const std::vector<std::uint16_t>& request,
+		std::uint64_t deadline)
+	{
+		return Exchange(kFileIoTarget, request, nullptr, deadline);
+	}
+	// Some stock cores stretch the received file strobe inside their
+	// own clock domain and need time to see it fall between words.
+	virtual Error WriteFilePaced(const std::vector<std::uint16_t>& request,
+		std::uint64_t deadline)
+	{
+		return Exchange(kFileIoTarget, request, nullptr, deadline);
+	}
 };
 
 class LinuxSpi final : public Spi {
@@ -40,8 +53,13 @@ public:
 	Error SynchronizeCore(std::uint64_t) override;
 	Error Exchange(std::uint8_t, const std::vector<std::uint16_t>&,
 		std::vector<std::uint16_t>*, std::uint64_t) override;
+	Error WriteFileBurst(const std::vector<std::uint16_t>&, std::uint64_t) override;
+
+Error WriteFilePaced(const std::vector<std::uint16_t>&, std::uint64_t) override;
 
 private:
+	Error ExchangeWords(std::uint8_t, const std::vector<std::uint16_t>&,
+		std::vector<std::uint16_t>*, std::uint64_t, bool burst, bool paced = false);
 	Mmio& mmio_;
 	Clock& clock_;
 };

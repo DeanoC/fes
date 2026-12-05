@@ -12,6 +12,7 @@ import argparse
 import json
 from pathlib import Path
 import sys
+import tempfile
 
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -24,11 +25,17 @@ from scripts.core_package import encode_manifest
 from scripts.export_core_package import build_identity, encode_build_record, export_package, functional_record_fields
 from scripts.search_placer_qor import SearchError, route_after_synth
 from scripts import pnr_recipe
+from scripts import ramtest_sdram_window as sdram_window
 
 QSF = "cores/fes-ramtest/constraints.qsf"
+# The tester's own pad registers, after the pin file PC/XT shares; nextpnr
+# reads the two as one QSF written to the build directory.
+PAD_QSF = "cores/fes-ramtest/sdram-pads.qsf"
+BUILD_QSF = "constraints.qsf"
 BUILD_OUTPUTS = (
     "synth.json", "routed.json", "core.rbf", "timing.json",
     "yosys.log", "nextpnr.log", "build-summary.json", "manifest.toml", "qor-ranking.json",
+    BUILD_QSF,
 )
 ORDINARY_RESOURCES = frozenset({
     "MISTRAL_BUF", "MISTRAL_CLKENA", "MISTRAL_COMB", "MISTRAL_FF", "MISTRAL_IO",
@@ -59,7 +66,8 @@ RTL_SOURCES = (
     "cores/fes-ramtest/rtl/pattern_latch.v",
     "cores/fes-ramtest/rtl/ram_font.v",
     "cores/fes-ramtest/rtl/ram_display.v",
-    "cores/fes-ramtest/rtl/sdram_addon_port.v",
+    "cores/fes-common/rtl/sdram/fes_sdram.v",
+    "cores/fes-common/rtl/sdram/fes_sdram_de10.v",
     "cores/fes-ramtest/rtl/ddr_rates.v",
     "cores/fes-ramtest/rtl/ddr_channel.v",
     "cores/fes-ramtest/rtl/lat_stats.v",
@@ -75,7 +83,7 @@ PINNED_INPUTS = (
     RECIPE, "scripts/compiler_read_audit.py", "scripts/source_repository.py",
     "scripts/functional_execution.py", "scripts/fes_build_common.py",
     "scripts/fes_de10nano_evidence.py", "scripts/pnr_recipe.py", ABI_DEFINITION, TOOLCHAIN_LOCK,
-    QSF, board_evidence.SDC, *RTL_SOURCES,
+    QSF, PAD_QSF, board_evidence.SDC, *RTL_SOURCES,
 )
 MEMORY_MHZ = 100
 OUTPUT_100 = Path("build/fes-ramtest-100")
@@ -88,7 +96,7 @@ MEMORY_PLL_100 = {
     "output_clock_frequency0": "100.0 MHz",
     "output_clock_frequency1": "100.0 MHz",
     "phase_shift0": "0 ps",
-    "phase_shift1": "5000 ps",
+    "phase_shift1": "9167 ps",
     "reference_clock_frequency": "50.0 MHz",
 }
 
@@ -98,7 +106,8 @@ MEMORY_PLL_100 = {
 # the seeds in turn and keeps the first that meets every clock at signoff.
 PNR = pnr_recipe.recipe_for("fes.ramtest")
 PLACER_SEEDS = tuple(PNR["seeds"])
-# nextpnr's HeAP defaults, so the search places as a plain run does
+# Timing weight 300 and criticality exponent 5 from the 30 Nov 2026 playbook
+# matrix (docs/validation/2026-11-30-fes-ramtest-timing-playbook).
 PLACER_TIMING_WEIGHT = PNR["timing_weights"][0]
 PLACER_CRITICALITY_EXPONENT = PNR["critexp"]
 ROUTE_TIMEOUT_SECONDS = PNR["timeout_s"]
@@ -174,15 +183,24 @@ def create_build_record(root, repository, revision, identities, *, identity_vers
         execution, pinned_inputs=inputs_for()))
 
 
-def build_commands(root: Path, build_id: str, tools: dict[str, Path]):
+def project_qsf(root: Path) -> str:
+    """The shared pin file, then the tester's pad registers, which override
+    it where both assign a pin (DQML/DQMH)."""
+    return (root / QSF).read_text(encoding="utf-8") + "\n" + (root / PAD_QSF).read_text(encoding="utf-8")
+
+
+def build_commands(root: Path, build_id: str, tools: dict[str, Path], *,
+                   memory_mhz: int = MEMORY_MHZ, output: Path = OUTPUT_100):
+    """Yosys and nextpnr commands. The seal builds MEMORY_MHZ only; a rate
+    sweep passes its own rate and output directory and never seals."""
     if board.HEX32_RE.fullmatch(build_id) is None:
         raise board.BuildError("build ID must be 32 lowercase hexadecimal characters")
     if set(tools) != {"yosys", "nextpnr-mistral"}:
         raise board.BuildError("build commands require authenticated tool paths")
-    output = OUTPUT_100.as_posix()
+    output = Path(output).as_posix()
     program = (
         "read_verilog -sv "
-        + "-D RAM_RATE_SWEEP=1 -D RAM_100_ONLY=1 -D RAM_OSS_HIGH_SPEED=1 "
+        + f"-D RAM_MHZ={int(memory_mhz)} -D RAM_MHZ_{int(memory_mhz)} "
         + "-I cores/fes-common/generated "
         + " ".join(RTL_SOURCES + (RAM_PLL,))
         + f"; chparam -set BUILD_ID 128'h{build_id} top; "
@@ -192,7 +210,7 @@ def build_commands(root: Path, build_id: str, tools: dict[str, Path]):
     return (
         (str(tools["yosys"]), "-p", program),
         (str(tools["nextpnr-mistral"]), "--json", f"{output}/synth.json",
-         "--device", board.TARGET, "--qsf", QSF, "--sdc", board_evidence.SDC,
+         "--device", board.TARGET, "--qsf", f"{output}/{BUILD_QSF}", "--sdc", board_evidence.SDC,
          "--freq", "74.25", "--seed", str(PLACER_SEEDS[0]), "--router", "gpu",
          "--rbf", f"{output}/core.rbf", "--compress-rbf",
          "--write", f"{output}/routed.json", "--report", f"{output}/timing.json",
@@ -223,28 +241,37 @@ def manifest(record: bytes, evidence: dict, repository: str, revision: str, iden
     })
 
 
-def sdram_output_register_evidence(design: dict) -> dict:
-    """Require each SDRAM command/address pad to be driven by a packed output FF."""
+def sdram_pad_register_evidence(design: dict) -> dict:
+    """Require every SDRAM data, command, address and mask register in its pad.
+
+    Each command, address and mask pin is driven directly by a MISTRAL_SDROUT.
+    Each DQ pin is one MISTRAL_SDRIO with its input, output and output-enable
+    registers packed; every DQ input register shares one clock, which is not
+    the memory clock that the command registers and every DQ output and
+    output-enable register share.
+    """
     modules = design.get("modules") if isinstance(design, dict) else None
     top = modules.get("top") if isinstance(modules, dict) else None
     if not isinstance(top, dict) or not isinstance(top.get("ports"), dict) or not isinstance(top.get("cells"), dict):
-        raise board.BuildError("routed design lacks top ports or cells for SDRAM output registers")
+        raise board.BuildError("routed design lacks top ports or cells for SDRAM pad registers")
     ports, cells = top["ports"], top["cells"]
-    widths = {"SDRAM_A": 13, "SDRAM_BA": 2, "SDRAM_CKE": 1, "SDRAM_nCS": 1,
-              "SDRAM_nRAS": 1, "SDRAM_nCAS": 1, "SDRAM_nWE": 1}
+    widths = {"SDRAM_A": (13, "output"), "SDRAM_BA": (2, "output"), "SDRAM_CKE": (1, "output"),
+              "SDRAM_nCS": (1, "output"), "SDRAM_nRAS": (1, "output"), "SDRAM_nCAS": (1, "output"),
+              "SDRAM_nWE": (1, "output"), "SDRAM_DQML": (1, "output"), "SDRAM_DQMH": (1, "output"),
+              "SDRAM_DQ": (16, "inout")}
     expected = {}
-    for name, width in widths.items():
+    for name, (width, direction) in widths.items():
         port = ports.get(name)
-        if not isinstance(port, dict) or port.get("direction") != "output":
-            raise board.BuildError(f"routed SDRAM output port missing or invalid: {name}")
+        if not isinstance(port, dict) or port.get("direction") != direction:
+            raise board.BuildError(f"routed SDRAM port missing or invalid: {name}")
         bits = port.get("bits")
         if not isinstance(bits, list) or len(bits) != width or any(type(bit) is not int for bit in bits):
-            raise board.BuildError(f"routed SDRAM output port has invalid bits: {name}")
+            raise board.BuildError(f"routed SDRAM port has invalid bits: {name}")
         for index, bit in enumerate(bits):
             label = f"{name}[{index}]" if width != 1 else name
             if bit in expected:
-                raise board.BuildError(f"routed SDRAM pads share net: {expected[bit]} and {label}")
-            expected[bit] = label
+                raise board.BuildError(f"routed SDRAM pads share net: {expected[bit][0]} and {label}")
+            expected[bit] = (label, direction)
 
     drivers = {bit: [] for bit in expected}
     for cell_name, cell in cells.items():
@@ -260,22 +287,63 @@ def sdram_output_register_evidence(design: dict) -> dict:
                     if type(bit) is int and bit in drivers:
                         drivers[bit].append((cell_name, cell, port_name, bits))
 
-    pads = {}
-    for bit, label in expected.items():
+    def one_net(label, kind, cell, signal):
+        nets = cell["connections"].get(signal)
+        if cell["port_directions"].get(signal) != "input" or not isinstance(nets, list) or len(nets) != 1 or type(nets[0]) is not int:
+            raise board.BuildError(f"{label} has an invalid {kind} {signal}")
+        return nets[0]
+
+    pads, output_clocks, capture_clocks = {}, set(), set()
+    for bit, (label, direction) in expected.items():
         found = drivers[bit]
         if len(found) != 1:
-            raise board.BuildError(f"{label} requires one routed output driver, got {len(found)}")
+            raise board.BuildError(f"{label} requires one routed pad driver, got {len(found)}")
         cell_name, cell, port_name, bits = found[0]
-        if cell.get("type") != "MISTRAL_SDROUT" or port_name != "PAD" or bits != [bit]:
-            raise board.BuildError(f"{label} is not driven directly by a MISTRAL_SDROUT PAD")
-        if cell["port_directions"].get("PAD") != "output":
-            raise board.BuildError(f"{label} has an invalid MISTRAL_SDROUT PAD direction")
-        for signal in ("I", "CLK"):
-            nets = cell["connections"].get(signal)
-            if cell["port_directions"].get(signal) != "input" or not isinstance(nets, list) or len(nets) != 1 or type(nets[0]) is not int:
-                raise board.BuildError(f"{label} has an invalid MISTRAL_SDROUT {signal}")
+        kind = "MISTRAL_SDROUT" if direction == "output" else "MISTRAL_SDRIO"
+        if cell.get("type") != kind or port_name != "PAD" or bits != [bit]:
+            raise board.BuildError(f"{label} is not driven directly by a {kind} PAD")
+        if cell["port_directions"].get("PAD") != direction:
+            raise board.BuildError(f"{label} has an invalid {kind} PAD direction")
+        one_net(label, kind, cell, "I")
+        output_clocks.add(one_net(label, kind, cell, "CLK"))
+        if kind == "MISTRAL_SDRIO":
+            parameters = cell.get("parameters")
+            if not isinstance(parameters, dict):
+                raise board.BuildError(f"{label} lacks MISTRAL_SDRIO parameters")
+            for register in ("IOREG_IN", "IOREG_OUT", "IOREG_OE"):
+                value = parameters.get(register)
+                if not isinstance(value, str) or not value or set(value) - {"0", "1"} or int(value, 2) != 1:
+                    raise board.BuildError(f"{label} does not pack its {register} register")
+            one_net(label, kind, cell, "OE")
+            capture_clocks.add(one_net(label, kind, cell, "CLKIN"))
         pads[label] = cell_name
-    return {"count": len(pads), "pads": pads}
+    if len(output_clocks) != 1:
+        raise board.BuildError("SDRAM output and output-enable pad registers do not share one clock")
+    if len(capture_clocks) != 1 or capture_clocks == output_clocks:
+        raise board.BuildError("SDRAM DQ input pad registers do not share one capture clock apart from the memory clock")
+    return {"count": len(pads), "outputs": sum(1 for _, d in expected.values() if d == "output"),
+            "dq": sum(1 for _, d in expected.values() if d == "inout"), "pads": pads}
+
+
+def sdram_read_hold_evidence(nextpnr: Path, output: Path, root: Path, *, output_relative: Path, env) -> dict:
+    """#2451 slice 4: nextpnr's read-hold gate on the routed seal. It
+    replays the checkpoint without packing, placing or routing, so the seal's
+    bytes are untouched; it fails the build unless every DQ read meets the
+    chip's hold at the declared flights and the replay's bitstream is the
+    routed one. Read setup, writes and commands stay with the Quartus check
+    build (DeanoC/nextpnr#341)."""
+    with tempfile.TemporaryDirectory(prefix="fes-ramtest-read-hold-") as directory:
+        def run(argv: list[str], log: Path) -> None:
+            board._run_tool((str(nextpnr), *argv), root, log, output_relative=output_relative,
+                            env=env, audit_source_root=root)
+        try:
+            result = sdram_window.run_gate(board._read_json(output / "routed.json", "routed design"),
+                                           output / "core.rbf", Path(directory), run, board.TARGET)
+        except sdram_window.WindowError as exc:
+            raise board.BuildError(f"SDRAM read hold gate: {exc}") from exc
+    if result["result"] != "pass":
+        raise board.BuildError("SDRAM read hold gate failed: " + "; ".join(result["reasons"]))
+    return result
 
 
 def require_clean_source(root, pinned_inputs):
@@ -303,6 +371,7 @@ def build(root: Path = ROOT, package_store=None, *, cache_root: Path | None = No
                                  execution=invocation.inputs, gpu_router=gpu_router)
     output = board._prepare_output(root, relative=output_relative, build_outputs=BUILD_OUTPUTS)
     board._write_atomic(output / "build-inputs.json", record)
+    board._write_atomic(output / BUILD_QSF, project_qsf(root).encode())
     try:
         commands = build_commands(root, build_identity(record),
             {name: authenticated[name].path for name in ("yosys", "nextpnr-mistral")})
@@ -310,7 +379,7 @@ def build(root: Path = ROOT, package_store=None, *, cache_root: Path | None = No
         try:
             winner = route_after_synth(
                 nextpnr=authenticated["nextpnr-mistral"].path, fixture=output / "synth.json", dest=output,
-                device=board.TARGET, qsf=root / QSF, sdc=root / board_evidence.SDC, freq="74.25",
+                device=board.TARGET, qsf=output / BUILD_QSF, sdc=root / board_evidence.SDC, freq="74.25",
                 seeds=PLACER_SEEDS, weights=(PLACER_TIMING_WEIGHT,), critexp=PLACER_CRITICALITY_EXPONENT,
                 budget=len(PLACER_SEEDS), mode="first-pass", extra=(),
                 timeout=ROUTE_TIMEOUT_SECONDS, gpu_devices=(gpu_device,),
@@ -324,8 +393,11 @@ def build(root: Path = ROOT, package_store=None, *, cache_root: Path | None = No
             ordinary_resources=ORDINARY_RESOURCES, required_resources=REQUIRED_RESOURCES,
             forbidden_resources=FORBIDDEN_RESOURCES, required_zero_resources=REQUIRED_ZERO_RESOURCES,
             gpu_backend=gpu_choice(gpu_router)[0])
-        evidence["sdram_output_registers"] = sdram_output_register_evidence(
+        evidence["sdram_pad_registers"] = sdram_pad_register_evidence(
             board._read_json(output / "routed.json", "routed design"))
+        evidence["sdram_read_hold"] = sdram_read_hold_evidence(
+            authenticated["nextpnr-mistral"].path, output, root,
+            output_relative=Path(output_relative), env=invocation.env)
         evidence["hps_ddr"] = board_evidence.hps_ddr_layout_evidence(
             board._read_json(output / "synth.json", "synthesis evidence"), "synthesized", root, idle=False)
         evidence.update({"build_id": build_identity(record), "device": board.TARGET,

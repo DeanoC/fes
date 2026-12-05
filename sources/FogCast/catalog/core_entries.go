@@ -73,7 +73,7 @@ func ValidateCoreEntry(entry CoreEntry) error {
 	if entry.MediaName != "" && (entry.MediaID == "" || !AdmitCoreEntryMediaName(entry.MediaName)) {
 		return fmt.Errorf("%w: invalid media name", ErrInvalidCoreMedia)
 	}
-	if entry.DiskGeometry != nil && (entry.MediaRole != protocol.HardDiskRole || !entry.DiskGeometry.Valid(protocol.AtaDiskMaxBytes)) {
+	if entry.DiskGeometry != nil && (entry.MediaRole != protocol.HardDiskRole || !entry.DiskGeometry.ValidFor(protocol.AtaDiskPagedMaxBytes, protocol.AtaDiskPagedMaxBytes)) {
 		return fmt.Errorf("%w: invalid disk geometry", ErrInvalidCoreEntry)
 	}
 	return nil
@@ -138,7 +138,7 @@ func (s *Store) ResolveCoreEntryID(ctx context.Context, title, coreID, packageID
 }
 
 const coreEntrySelect = `SELECT e.game_id, g.title, e.core_id, e.package_id, e.media_role, e.media_id, e.media_name, e.firmware_required,
-		e.disk_cylinders, e.disk_heads, e.disk_sectors,
+		e.disk_cylinders, e.disk_heads, e.disk_sectors, e.disk_translation,
 		coalesce((SELECT json_group_array(json_object('media_id', m.media_id, 'media_name', m.media_name) ORDER BY m.position) FROM core_entry_media_set AS m WHERE m.game_id = e.game_id), '[]')
 		FROM core_entries AS e JOIN games AS g ON g.game_id = e.game_id`
 
@@ -148,7 +148,7 @@ func scanCoreEntry(scan func(...any) error) (CoreEntry, error) {
 	var geometry protocol.DiskGeometry
 	var more string
 	err := scan(&entry.GameID, &entry.Title, &entry.CoreID, &entry.PackageID, &entry.MediaRole, &entry.MediaID, &entry.MediaName, &firmware,
-		&geometry.Cylinders, &geometry.Heads, &geometry.SectorsPerTrack, &more)
+		&geometry.Cylinders, &geometry.Heads, &geometry.SectorsPerTrack, &geometry.Translation, &more)
 	entry.FirmwareRequired = firmware != 0
 	if err == nil && more != "[]" {
 		err = json.Unmarshal([]byte(more), &entry.MoreMedia)

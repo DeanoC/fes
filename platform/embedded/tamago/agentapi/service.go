@@ -23,6 +23,7 @@ import (
 	"github.com/DeanoC/fes/platform/embedded/tamago/ota"
 	"github.com/DeanoC/fes/platform/embedded/tamago/rtc"
 	"github.com/DeanoC/fes/platform/embedded/tamago/wdt"
+	"github.com/google/uuid"
 )
 
 func defaultMDNSNames(targetID string) (instance, host string) {
@@ -99,6 +100,7 @@ func (e linkEndpoint) NewHTTPServer(cfg network.ServerConfig) (*network.HTTPServ
 type StateControllerConfig struct {
 	Board   string
 	Address string
+	BootID  string // Optional boot identity supplied by the platform handoff.
 }
 
 // StateController implements targethttp.Controller and targethttp.DiagnosticsProvider
@@ -111,8 +113,16 @@ type StateController struct {
 	coreID string
 }
 
+var bootID = sync.OnceValue(uuid.NewString)
+
+// BootID identifies this firmware boot across controller and network service restarts.
+func BootID() string { return bootID() }
+
 // NewStateController constructs a StateController initialized to StateIdle.
 func NewStateController(cfg StateControllerConfig) *StateController {
+	if cfg.BootID == "" {
+		cfg.BootID = BootID()
+	}
 	return &StateController{
 		cfg:   cfg,
 		state: protocol.StateIdle,
@@ -122,7 +132,8 @@ func NewStateController(cfg StateControllerConfig) *StateController {
 // Health reports agent readiness and version information.
 func (c *StateController) Health(agentVersion string) protocol.Health {
 	return protocol.Health{
-		APIVersion:   "1",
+		APIVersion:   "v1",
+		BootID:       c.cfg.BootID,
 		AgentVersion: agentVersion,
 		Ready:        true,
 	}
@@ -187,12 +198,15 @@ type ServiceConfig struct {
 	Packages             targethttp.PackageStore
 	Launcher             targethttp.Launcher
 	Diagnostics          targethttp.DiagnosticsProvider
+	KitLease             targethttp.KitLeaseProvider
+	ReadOnly             bool // Limit target routes to observations. OTA is independently opt-in.
 	MaxUploadBytes       int64
 	OTA                  *ota.Manager
 	HDMI                 *adv7513.HDMIController
 	Storage              *block.Metrics
 	Watchdog             *wdt.Supervisor
 	Clock                *rtc.Clock
+	SNTP                 *network.SNTPSyncer
 	GIC                  *gic.Controller
 
 	AdvertiseMDNS bool
@@ -204,17 +218,19 @@ type ServiceConfig struct {
 
 // DiagnosticsSnapshot summarizes HTTP, targethttp agent, mDNS, and driver telemetry for /v1/diagnostics.
 type DiagnosticsSnapshot struct {
-	TargetID string                       `json:"target_id,omitempty"`
-	Addr     string                       `json:"addr"`
-	HTTP     HTTPDiagnosticsSnapshot      `json:"http"`
-	Agent    targethttp.AgentStats        `json:"agent"`
-	MDNS     MDNSDiagnosticsSnapshot      `json:"mdns"`
-	OTA      *ota.State                   `json:"ota,omitempty"`
-	HDMI     *adv7513.DisplaySummary      `json:"hdmi,omitempty"`
-	Storage  *StorageDiagnosticsSnapshot  `json:"storage,omitempty"`
-	Watchdog *WatchdogDiagnosticsSnapshot `json:"watchdog,omitempty"`
-	Clock    *ClockDiagnosticsSnapshot    `json:"clock,omitempty"`
-	IRQ      *IRQDiagnosticsSnapshot      `json:"irq,omitempty"`
+	TargetID string                           `json:"target_id,omitempty"`
+	Addr     string                           `json:"addr"`
+	HTTP     HTTPDiagnosticsSnapshot          `json:"http"`
+	Agent    targethttp.AgentStats            `json:"agent"`
+	MDNS     MDNSDiagnosticsSnapshot          `json:"mdns"`
+	OTA      *ota.State                       `json:"ota,omitempty"`
+	Packages *PackageStoreDiagnosticsSnapshot `json:"packages,omitempty"`
+	HDMI     *adv7513.DisplaySummary          `json:"hdmi,omitempty"`
+	Storage  *StorageDiagnosticsSnapshot      `json:"storage,omitempty"`
+	Watchdog *WatchdogDiagnosticsSnapshot     `json:"watchdog,omitempty"`
+	Clock    *ClockDiagnosticsSnapshot        `json:"clock,omitempty"`
+	SNTP     *SNTPDiagnosticsSnapshot         `json:"sntp,omitempty"`
+	IRQ      *IRQDiagnosticsSnapshot          `json:"irq,omitempty"`
 }
 
 // HTTPDiagnosticsSnapshot reports lneto HTTPServer listener state.
@@ -312,6 +328,8 @@ func NewService(cfg ServiceConfig) (*Service, error) {
 		Packages:             cfg.Packages,
 		Launcher:             cfg.Launcher,
 		Diagnostics:          diag,
+		KitLease:             cfg.KitLease,
+		ReadOnly:             cfg.ReadOnly,
 		MaxUploadBytes:       cfg.MaxUploadBytes,
 	})
 	if err != nil {
@@ -445,6 +463,20 @@ func (s *Service) Stop(ctx context.Context) error {
 	return err
 }
 
+// OnNewEndpoint builds a fresh server and mDNS responder after this address
+// has retired. Pairing, bearer checks and the same local boot authority carry
+// forward. No sockets, advertised addresses or connections carry forward.
+func (s *Service) OnNewEndpoint(endpoint Endpoint) (*Service, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.closed {
+		return nil, errors.New("agentapi: previous network endpoint still active")
+	}
+	cfg := s.cfg
+	cfg.Endpoint = endpoint
+	return NewService(cfg)
+}
+
 // Addr returns the bound IPv4 address and TCP port for this Service.
 func (s *Service) Addr() netip.AddrPort {
 	if s == nil {
@@ -490,6 +522,11 @@ func (s *Service) DiagnosticsSnapshot() DiagnosticsSnapshot {
 		cp := s.cfg.HDMI.Summary()
 		hdmiState = &cp
 	}
+	var pkgState *PackageStoreDiagnosticsSnapshot
+	if sp, ok := s.cfg.Packages.(packageStoreStatsProvider); ok {
+		cp := sp.Stats()
+		pkgState = &cp
+	}
 	return DiagnosticsSnapshot{
 		TargetID: targetID,
 		Addr:     st.Addr.String(),
@@ -510,10 +547,12 @@ func (s *Service) DiagnosticsSnapshot() DiagnosticsSnapshot {
 			ResponsesSent:   st.MDNS.ResponsesSent,
 		},
 		OTA:      otaState,
+		Packages: pkgState,
 		HDMI:     hdmiState,
 		Storage:  storageDiagnostics(s.cfg.Storage),
 		Watchdog: watchdogDiagnostics(s.cfg.Watchdog),
 		Clock:    clockDiagnostics(s.cfg.Clock),
+		SNTP:     sntpDiagnostics(s.cfg.SNTP),
 		IRQ:      irqDiagnostics(s.cfg.GIC),
 	}
 }

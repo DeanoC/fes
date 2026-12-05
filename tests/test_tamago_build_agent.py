@@ -13,10 +13,11 @@ ROOT = Path(__file__).resolve().parents[1]
 SHIPPED_FPGALOAD_PROFILE = ROOT / 'platform/embedded/nano/sd-profile.json'
 VALID_UUID = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee'
 OPT_INS = [
-    (False, 8080, VALID_UUID, False, True, 'FES-Nano', 'fes-nano.local', False),
-    (False, 8080, VALID_UUID, True, False, '', '', False),
-    (True, 8443, VALID_UUID, False, True, '', '', True),
-    (True, 8080, '', True, False, '', '', True),
+    (False, 8080, VALID_UUID, False, True, 'FES-Nano', 'fes-nano.local', False, False),
+    (False, 8080, VALID_UUID, True, False, '', '', False, False),
+    (True, 8443, VALID_UUID, False, True, '', '', True, True),
+    (True, 8080, '', True, False, '', '', False, True),
+    (True, 8080, '', True, False, '', '', True, False),
 ]
 
 
@@ -46,45 +47,48 @@ class TamagoAgentBuildOptionTests(unittest.TestCase):
         # Defaults stay disabled on any program/profile.
         self.assertEqual(
             build.agent_runtime_options('probe', no_net_profile, False, False, None),
-            (0, '', False, False, '', '', False),
+            (0, '', False, False, '', '', False, False),
         )
         self.assertEqual(
-            build.agent_runtime_options('fpgaload', no_net_profile, True, True, None, None, None, None, None, None, None, None),
-            (0, '', False, False, '', '', False),
+            build.agent_runtime_options('fpgaload', no_net_profile, True, True, None, None, None, None, None, None, None, None, None),
+            (0, '', False, False, '', '', False, False),
         )
 
         # Valid opt-in combinations.
         self.assertEqual(
-            build.agent_runtime_options('fpgaload', net_profile, True, True, writable_plan, 8080, VALID_UUID, False, True, 'FES-Nano', 'fes-nano.local', True),
-            (8080, VALID_UUID, False, True, 'FES-Nano', 'fes-nano.local', True),
+            build.agent_runtime_options('fpgaload', net_profile, True, True, writable_plan, 8080, VALID_UUID, False, True, 'FES-Nano', 'fes-nano.local', True, True),
+            (8080, VALID_UUID, False, True, 'FES-Nano', 'fes-nano.local', True, True),
         )
         self.assertEqual(
-            build.agent_runtime_options('fpgaload', net_profile, True, True, None, 8081, '', True, False, '', '', False),
-            (8081, '', True, False, '', '', False),
+            build.agent_runtime_options('fpgaload', net_profile, True, True, None, 8081, '', True, False, '', '', False, False),
+            (8081, '', True, False, '', '', False, False),
         )
 
         # Invalid gates/arguments fail closed.
         bad_cases = [
-            ('probe', net_profile, True, True, None, 8080, '', True, False, '', '', False),
-            ('fpgaload', net_profile, False, True, None, 8080, '', True, False, '', '', False),
-            ('fpgaload', net_profile, True, False, None, 8080, '', True, False, '', '', False),
-            ('fpgaload', no_net_profile, True, True, None, 8080, '', True, False, '', '', False),
-            ('fpgaload', net_profile, True, True, None, 0, VALID_UUID, False, True, '', '', False),
-            ('fpgaload', net_profile, True, True, None, 65536, '', True, False, '', '', False),
-            ('fpgaload', net_profile, True, True, None, True, '', True, False, '', '', False),
-            ('fpgaload', net_profile, True, True, None, 8080, 'not-a-uuid', False, False, '', '', False),
-            ('fpgaload', net_profile, True, True, None, 8080, VALID_UUID.upper(), False, False, '', '', False),
-            ('fpgaload', net_profile, True, True, None, 8080, '', False, True, '', '', False),
-            ('fpgaload', net_profile, True, True, None, 8080, VALID_UUID, False, False, 'FES-Nano', '', False),
-            ('fpgaload', net_profile, True, True, None, 8080, VALID_UUID, False, False, '', 'fes-nano.local', False),
-            ('fpgaload', net_profile, True, True, None, 8080, VALID_UUID, False, True, 'bad instance', '', False),
-            ('fpgaload', net_profile, True, True, None, 8080, VALID_UUID, False, True, 'a' * 64, '', False),
-            ('fpgaload', net_profile, True, True, None, 8080, VALID_UUID, False, True, '', 'bad"host', False),
-            ('fpgaload', net_profile, True, True, None, 8080, VALID_UUID, False, True, '', 'a' * 254, False),
-            ('fpgaload', net_profile, True, True, None, 8080, '', True, False, '', '', True),
-            ('fpgaload', net_profile, True, True, None, 8080, '', 'yes', False, '', '', False),
-            ('fpgaload', net_profile, True, True, None, 8080, VALID_UUID, False, 'yes', '', '', False),
-            ('fpgaload', net_profile, True, True, None, 8080, '', False, False, '', '', 'yes'),
+            ('probe', net_profile, True, True, None, 8080, '', True, False, '', '', False, False),
+            ('fpgaload', net_profile, False, True, None, 8080, '', True, False, '', '', False, False),
+            ('fpgaload', net_profile, True, False, None, 8080, '', True, False, '', '', False, False),
+            ('fpgaload', no_net_profile, True, True, None, 8080, '', True, False, '', '', False, False),
+            ('fpgaload', net_profile, True, True, None, 0, VALID_UUID, False, True, '', '', False, False),
+            ('fpgaload', net_profile, True, True, None, 65536, '', True, False, '', '', False, False),
+            ('fpgaload', net_profile, True, True, None, True, '', True, False, '', '', False, False),
+            ('fpgaload', net_profile, True, True, None, 8080, 'not-a-uuid', False, False, '', '', False, False),
+            ('fpgaload', net_profile, True, True, None, 8080, VALID_UUID.upper(), False, False, '', '', False, False),
+            ('fpgaload', net_profile, True, True, None, 8080, '', False, True, '', '', False, False),
+            ('fpgaload', net_profile, True, True, None, 8080, VALID_UUID, False, False, 'FES-Nano', '', False, False),
+            ('fpgaload', net_profile, True, True, None, 8080, VALID_UUID, False, False, '', 'fes-nano.local', False, False),
+            ('fpgaload', net_profile, True, True, None, 8080, VALID_UUID, False, True, 'bad instance', '', False, False),
+            ('fpgaload', net_profile, True, True, None, 8080, VALID_UUID, False, True, 'a' * 64, '', False, False),
+            ('fpgaload', net_profile, True, True, None, 8080, VALID_UUID, False, True, '', 'bad"host', False, False),
+            ('fpgaload', net_profile, True, True, None, 8080, VALID_UUID, False, True, '', 'a' * 254, False, False),
+            ('fpgaload', net_profile, True, True, None, 8080, '', True, False, '', '', True, False),
+            ('fpgaload', net_profile, True, True, None, 8080, '', True, False, '', '', False, True),
+            ('fpgaload', net_profile, True, True, writable_plan, 0, '', False, False, '', '', False, True),
+            ('fpgaload', net_profile, True, True, None, 8080, '', 'yes', False, '', '', False, False),
+            ('fpgaload', net_profile, True, True, None, 8080, VALID_UUID, False, 'yes', '', '', False, False),
+            ('fpgaload', net_profile, True, True, None, 8080, '', False, False, '', '', 'yes', False),
+            ('fpgaload', net_profile, True, True, writable_plan, 8080, '', False, False, '', '', False, 'yes'),
         ]
         for args in bad_cases:
             with self.subTest(args=args):
@@ -102,14 +106,14 @@ class TamagoAgentBuildOptionTests(unittest.TestCase):
             # Route 1: shipped SD profiles omit network, so every --agent-* opt-in fails as dormant.
             self.assertEqual(
                 build.agent_runtime_options('fpgaload', shipped, True, True, None),
-                (0, '', False, False, '', '', False),
+                (0, '', False, False, '', '', False, False),
             )
             for opt_in in OPT_INS:
-                use_w, port, tid, allow_unauth, mdns, inst, host, ota = opt_in
+                use_w, port, tid, allow_unauth, mdns, inst, host, ota, packages = opt_in
                 plan = writable_plan if use_w else None
                 with self.subTest(profile=profile_file.name, route='shipped', opt_in=opt_in):
                     with self.assertRaisesRegex(ValueError, 'dormant'):
-                        build.agent_runtime_options('fpgaload', shipped, True, True, plan, port, tid, allow_unauth, mdns, inst, host, ota)
+                        build.agent_runtime_options('fpgaload', shipped, True, True, plan, port, tid, allow_unauth, mdns, inst, host, ota, packages)
 
             # Route 2: adding network alongside sd_control fails closed-bridge SD exclusion.
             with_network = copy.deepcopy(shipped)
@@ -133,7 +137,7 @@ class TamagoAgentBuildOptionTests(unittest.TestCase):
             profile_path.write_text(json.dumps(network_only))
             output = Path(tmp) / 'never-built'
             for opt_in in OPT_INS:
-                use_w, port, tid, allow_unauth, mdns, inst, host, ota = opt_in
+                use_w, port, tid, allow_unauth, mdns, inst, host, ota, packages = opt_in
                 if use_w:
                     continue
                 args = argparse.Namespace(
@@ -144,6 +148,7 @@ class TamagoAgentBuildOptionTests(unittest.TestCase):
                     agent_port=port, agent_target_id=tid,
                     agent_allow_unauthenticated=allow_unauth, agent_mdns=mdns,
                     agent_instance=inst, agent_host=host, agent_ota=ota,
+                    agent_packages=packages,
                     hps_first_project=Path(tmp), output=output,
                 )
                 with self.subTest(route='build pin', opt_in=opt_in):

@@ -17,6 +17,12 @@ public:
 	virtual ~Mmio() {}
 	virtual Error Read32(std::uint32_t offset, std::uint32_t*) = 0;
 	virtual Error Write32(std::uint32_t offset, std::uint32_t value) = 0;
+
+private:
+	friend class LinuxSpi;
+	// Bulk SPI can hold the same mapped Device registers for an exchange.
+	virtual Error SpiRegisters(std::uint32_t, std::uint32_t,
+		volatile std::uint32_t**, const volatile std::uint32_t**) { return {}; }
 };
 
 #if defined(MISTER_RUNTIME_TESTING)
@@ -49,6 +55,8 @@ public:
 	Error Close();
 
 private:
+	Error SpiRegisters(std::uint32_t gpo, std::uint32_t gpi,
+		volatile std::uint32_t** output, const volatile std::uint32_t** input) override;
 	class Impl;
 	std::unique_ptr<Impl> impl_;
 };

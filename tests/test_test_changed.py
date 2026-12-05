@@ -110,6 +110,15 @@ class TestChangedTest(unittest.TestCase):
     def plan(self):
         return test_changed.plan(self.root, self.base)
 
+    def test_video_read_observer_runs_software_without_core_simulations(self):
+        self.change('sources/misteross/tools/audit_video_part_reads.py')
+        result = self.plan()
+        fpga = [c for c in result['commands'] if c['lane'] == 'fpga']
+        self.assertEqual(result['impact']['cores'], [])
+        self.assertFalse(any(c['argv'][0] == 'make' for c in fpga))
+        self.assertEqual([c['argv'][c['argv'].index('-p') + 1] for c in fpga],
+                         list(test_changed.affected.FPGA_SOFTWARE_TESTS))
+
     def test_host_edits_run_shared_go_runner_and_ui_tests(self):
         self.change("sources/FogCast/fogcast/service.go", commit=True)
         browser_plan = {
@@ -125,9 +134,9 @@ class TestChangedTest(unittest.TestCase):
         self.assertEqual([c["cwd"] for c in host], ["."])
         self.assertEqual(set(result["impact"]["skipped"]), {"runtime", "contracts", "fpga"})
         self.assertEqual(host[0]["host_ui"]["target"], "test-ui")
-        self.assertIn("node", host[0]["tools"])
+        self.assertNotIn("node", host[0]["tools"])
 
-    def test_verified_unrelated_go_tests_skip_node_and_show_boundary_target(self):
+    def test_ui_checks_do_not_require_node_and_preserve_target_selection(self):
         self.change("sources/FogCast/fogcast/service_test.go", commit=True)
         boundary_plan = {
             "required": False, "scheduled": False, "boundary_scheduled": True,
@@ -148,19 +157,18 @@ class TestChangedTest(unittest.TestCase):
                           side_effect=lambda name: None if name == "node" else "/usr/bin/" + name):
             test_changed.preflight({"root": str(self.root), "commands": [host]})
 
-        browser_plan = {
+        ui_plan = {
             "required": True, "scheduled": True, "boundary_scheduled": False,
             "command_scheduled": True, "target": "test-ui", "reason": "UI/API changes",
         }
-        with patch.object(test_changed.host_tests, "plan_ui", return_value=browser_plan):
+        with patch.object(test_changed.host_tests, "plan_ui", return_value=ui_plan):
             result = self.plan()
         host = next(command for command in result["commands"] if command["lane"] == "host")
         self.assertEqual(host["host_ui"]["target"], "test-ui")
-        self.assertIn("node", host["tools"])
+        self.assertNotIn("node", host["tools"])
         with patch.object(test_changed.shutil, "which",
                           side_effect=lambda name: None if name == "node" else "/usr/bin/" + name):
-            with self.assertRaisesRegex(ValueError, "command node"):
-                test_changed.preflight({"root": str(self.root), "commands": [host]})
+            test_changed.preflight({"root": str(self.root), "commands": [host]})
 
     def test_expansion_changes_test_linker_and_downstream_host_without_rtl(self):
         self.change("sources/misteross/expansion/rbf.go", commit=True)
@@ -303,6 +311,18 @@ class TestChangedTest(unittest.TestCase):
         fpga = [c for c in result["commands"] if c["lane"] == "fpga"]
         self.assertTrue(fpga)
         self.assertEqual(result["impact"]["cores"], [])
+        self.assertFalse(any(c["argv"][0] == "make" for c in fpga))
+        self.assertEqual([c["argv"][c["argv"].index("-p") + 1] for c in fpga],
+                         list(test_changed.affected.FPGA_SOFTWARE_TESTS))
+
+    def test_cache_maintenance_runs_producer_tests_without_rtl_simulations(self):
+        self.change("sources/misteross/scripts/toolchain_cache_maintenance.py")
+        result = self.plan()
+        fpga = [c for c in result["commands"] if c["lane"] == "fpga"]
+        self.assertTrue(result["impact"]["lanes"]["parent"])
+        self.assertTrue(result["impact"]["lanes"]["fpga"])
+        self.assertEqual(result["impact"]["cores"], [])
+        self.assertTrue(fpga)
         self.assertFalse(any(c["argv"][0] == "make" for c in fpga))
         self.assertEqual([c["argv"][c["argv"].index("-p") + 1] for c in fpga],
                          list(test_changed.affected.FPGA_SOFTWARE_TESTS))

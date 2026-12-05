@@ -55,7 +55,7 @@
   ],
   "policy": [
     "Labels follow the accepted Quartus policy in [Quartus-built cores](design/quartus-cores.md) (issue #1163). `oss` is the Debian-style main set: Yosys + nextpnr-mistral. `quartus` is the non-free set: a proprietary toolchain. A core build is supposed to say which one made it, so an all-OSS selection can exclude every Quartus build. `FES_OSS_ONLY` is not implemented. Registered recipes select either their declared OSS lane or an explicit Quartus lane. A failed OSS route never falls back to Quartus.",
-    "Both labelled builds ship only when the published rule is met, on the same RTL and the same target clocks. Either every Quartus sign-off seed closes a required clock that an OSS sign-off seed misses, or the best complete-seed Fmax is at least 15% higher on any required clock: `100 \u00d7 (Quartus best \u2212 OSS best) / OSS best`. Otherwise the core ships OSS only. No registered recipe declares a `toolchains` list yet, so no core ships both builds today. The i386 far-transfer numbers (about 40%) remain the worked example of a gap large enough for that rule. i386, pc386 and PC/XT are separately Quartus-primary; their nextpnr builds are advisory.",
+    "Both labelled builds ship only when the published rule is met, on the same RTL and the same target clocks. Either every Quartus sign-off seed closes a required clock that an OSS sign-off seed misses, or the best complete-seed Fmax is at least 15% higher on any required clock: `100 × (Quartus best − OSS best) / OSS best`. Otherwise the core ships OSS only. No registered recipe declares a `toolchains` list yet, so no core ships both builds today. The i386 far-transfer numbers (about 40%) remain the worked example of a gap large enough for that rule. i386, pc386 and PC/XT are separately Quartus-primary; their nextpnr builds are advisory.",
     "DE25-Nano (Agilex 5) is Quartus-only (policy). policy: Deano 2026-10-29. A Quartus cell indicates a registered DE25 recipe or a development producer profile for that core ID, not hardware acceptance; a dash means neither is present. Grouped rows name the available core IDs when only some members have producers. Agilex 5 has no OSS reverse-engineering, so there is no OSS toolchain for that device. nextpnr-mistral targets Cyclone V (`5CSEBA6U23I7` in [the DE10-Nano board note](../sources/misteross/boards/de10nano/README.md)). Quartus Pro 24.1 or later is the first release that supports Agilex 5 ([Quartus-built cores](design/quartus-cores.md)).",
     "i386, pc386 and PC/XT use Quartus (primary, policy). policy: Deano 2026-10-29. nextpnr builds are advisory, and a nextpnr miss there is filed as a nextpnr issue, not a blocker. PC/XT has a sole registered Quartus DOS package producer and an advisory nextpnr diagnostic. pc386 retains pack-only nextpnr synthesis, and i386 retains the Quartus 17.0.2 fit of its Yosys netlist ([i386 CPU design](../sources/misteross/docs/i386-cpu-design.md), DeanoC/nextpnr#300). Those tree facts do not change the primary label.",
     "ColecoVision still uses the old media handling. Its example arcade room has an empty-library status when no matching titles are available. Updating that handling is low priority and is folded into the wider Coleco work (for example Adam support). policy: Deano 2026-10-29. The checked-in factory recipe is the format-4 ROM map, and it strips the blob and blob-stream mailboxes that the older Coleco producers still declare."
@@ -267,11 +267,11 @@
         "path": "sources/misteross/cores/fes-ramtest/toolchain.lock",
         "yosys": "d273c1cb",
         "mistral": "8fcc4cb4",
-        "nextpnr": "bec82e36"
+        "nextpnr": "219c260e"
       },
       "board": "de10",
       "router": "Recipe `gpu_router` is HIP. This producer accepts `--gpu-router HIP` or `CUDA`, defaulting to HIP (`scripts/build_fes_ramtest.py`); `make` forwards `GPU_ROUTER=`.",
-      "quartus": "Recipe `quartus_role` is `bring-up/check oracle`. `make build-fes-ramtest-quartus` is Quartus 17.0.2 at 130 MHz (`RAMTEST_MHZ=100` selects 100 MHz). The catalog utility is the one OSS 100 MHz package; the separately sealed OSS 130 MHz package was removed. The OSS-versus-Quartus 130 MHz gap is #264.",
+      "quartus": "Recipe `quartus_role` is `bring-up/check oracle`. `make build-fes-ramtest-quartus` is Quartus 17.0.2 at 100 MHz; `RAMTEST_MHZ` selects a sweep rate (50, 120, 133, 143 or 167 MHz). The catalog utility is the one OSS 100 MHz package. No build compiles 130 MHz.",
       "features": "Media: ROM-less utility. Input: `fes.gamepad`. HDMI: fixed 720p60. Memory: SDRAM addon and `fes.memory.hps-ddr`. Display plane is Planned in `docs/display-pipeline.md`. Mesh/Bluetooth: per-core unverified (host evdev and FogCast only).",
       "notes": "Library standing `supported`. Not in the bootstrap image. No exact-image hardware acceptance is claimed in core status.",
       "evidence": [
@@ -2287,8 +2287,8 @@
       "board": "none",
       "router": "No place-and-route producer. Consumers authenticate their own locks.",
       "quartus": "No Quartus flow for the shared controller. Each consumer qualifies it in its own build.",
-      "features": "Not a system package. Vendor-neutral 16-bit SDR SDRAM command scheduler with part tables for the DE10 addon and DE25 board SDRAM (#2451 S1). No core instantiates it yet; the DE10 and DE25 RAM testers adopt it in S2 and S3.",
-      "notes": "Shared RTL under `cores/fes-common/rtl/sdram`, checked by `make -C sources/misteross sim-fes-sdram`. No toolchain lock of its own. Each consumer needs its own timing, external IO and hardware qualification.",
+      "features": "Not a system package. Vendor-neutral 16-bit SDR SDRAM command scheduler with part tables for the DE10 addon and DE25 board SDRAM (#2451 S1), and the DE10 addon PHY `fes_sdram_de10` (S2). `fes.ramtest` uses it close-page; the open-row policy does not meet 100 MHz on Cyclone V yet. The DE25 RAM tester adopts it in S3.",
+      "notes": "Shared RTL under `cores/fes-common/rtl/sdram`, checked by `make -C sources/misteross sim-fes-sdram` and, through `fes.ramtest`, by `make -C sources/misteross sim-fes-ramtest`. No toolchain lock of its own. Each consumer needs its own timing, external IO and hardware qualification.",
       "evidence": [
         "sources/misteross/cores/fes-common/rtl/sdram/README.md",
         "docs/validation/2026-11-29-fes-sdram-s1/README.md"
@@ -2478,18 +2478,39 @@
       {
         "label": "ZX81 family",
         "cells": {
-          "fes.zx81": "builds",
-          "fes.zx80": "none",
-          "fes.ts1000": "none",
-          "fes.ts1500": "none"
+          "fes.zx81": "sealed",
+          "fes.zx80": "kit-accepted",
+          "fes.ts1000": "sealed",
+          "fes.ts1500": "kit-accepted"
+        },
+        "packages": {
+          "fes.zx81": {
+            "sha256": "c663984731e56e025dc01a0ad408716341287c13c5103e5320ae07b180e82de9",
+            "evidence": "docs/validation/2026-11-30-de25-zx81-family-hdmi-reseal/smoke-receipt-zx81.json"
+          },
+          "fes.zx80": {
+            "sha256": "62149db3c8e3f697372e04dbb7edb3f4e9af0bf72f3169b6d4d1f4717bc7ee9c",
+            "evidence": "docs/validation/2026-12-01-de25-zx81-game-acceptance/smoke-receipt-zx80.json",
+            "acceptance": "docs/validation/2026-12-01-de25-zx81-game-acceptance/acceptance-receipt-zx80.json"
+          },
+          "fes.ts1000": {
+            "sha256": "93806b63b7f2fb9f8f1ed59f7ebc5ed81633e366df226b2ee4823b4308448ef7",
+            "evidence": "docs/validation/2026-11-30-de25-zx81-family-hdmi-reseal/smoke-receipt-ts1000.json"
+          },
+          "fes.ts1500": {
+            "sha256": "1518b65de76d4453ade8c8e82ced39134bfb865c31788221300a5f6bf6cdec6e",
+            "evidence": "docs/validation/2026-12-01-de25-zx81-game-acceptance/smoke-receipt-ts1500.json",
+            "acceptance": "docs/validation/2026-12-01-de25-zx81-game-acceptance/acceptance-receipt-ts1500.json"
+          }
         },
         "issues": [
           2262,
           1568,
-          1875
+          1875,
+          2527
         ],
-        "proven": "MENU and ZX81 baseline promotion; launch, F12 to the media selector, Stop and verified restore (`docs/validation/2026-11-16-de25-kit-parity/`).",
-        "missing": "ZX80, TS1000 and TS1500 models in the DE25 producer and `kDe25StandardCores`; typed keyboard input; conformance; a ZX81 game corpus, which DE10 does not have either. Zon X and 16K carts wait on expansions."
+        "proven": "ZX80 and TS1500: the exact-main packages (sealed at `732fdf20`; no ZX81-family identity moved by main `80d394c2`; same RBF and BUILD_ID as the #2510 seal) passed smoke, conformance and the corpus on Kit D25 in claim K4 at main `80d394c2`: Z5 Quack! on the TS1500, two 800 s runs (about 738 s each outside the game's front end) with 59 games each, a new hiscore, GAME OVER and returns to the front end; Z6 on the ZX80, two runs of over 5 minutes with 19 and 18 sums, every response correct for the input received and the first two matching EightyOne, Stop, relaunch and LIST after reload; silent audio throughout, 60 fps cadence encodes during play, restore verified, no black frame in 210 stills and 7202 video frames (`docs/validation/2026-12-01-de25-zx81-game-acceptance/`). ZX81 and TS1000: exact-main (`ca42c480`) packages passed smoke and conformance on Kit D25 at main `13eff0c0`; the `732fdf20` packages with the same RBFs passed them again in K2, K3 and K4 (`docs/validation/2026-11-30-de25-zx81-family-hdmi-reseal/`, `docs/validation/2026-12-01-de25-zx81-game-acceptance/`). Earlier: MENU and ZX81 baseline promotion, F12 to the media selector (`docs/validation/2026-11-16-de25-kit-parity/`).",
+        "missing": "ZX81 and TS1000: corpus cases Z1–Z4 (1K Tetris, Slicer) are deferred on DE25 until the open-ROM fix for #2527 merges, then a reseal and a Z1–Z4 run (`docs/plans/zx81-game-corpus.md`). Zon X and 16K carts wait on expansions."
       },
       {
         "label": "Spectrum family",
@@ -2513,15 +2534,15 @@
         },
         "packages": {
           "fes.atari-st": {
-            "sha256": "2f42ff77f8ba34c5cdd59362c0013ba2b6f986b5770622a6165075f6f46a8009",
-            "evidence": "docs/validation/2026-11-29-de25-atari-st-game-acceptance/smoke-receipt.json",
-            "acceptance": "docs/validation/2026-11-29-de25-atari-st-game-acceptance/acceptance-receipt.json"
+            "sha256": "f276c797c1d4d84961459fc287a7920113d1620e1be1a920378d68c01af27ea8",
+            "evidence": "docs/validation/2026-11-30-de25-atari-st-reacceptance/smoke-receipt.json",
+            "acceptance": "docs/validation/2026-11-30-de25-atari-st-reacceptance/acceptance-receipt.json"
           }
         },
         "issues": [
           2042
         ],
-        "proven": "exact-main (`e40c41731`) Quartus Pro 26.3 `520st` package (`aad66eed...`, `.fcore` SHA-256 `2f42ff77...`) passed the lifecycle smoke and conformance on Kit D25 in two claims, and the DE10 Hatari corpus twice: Xenon, Gomoku with the mouse, The Lurking Horror disk save (the saved disk equals Hatari's on the same keystrokes except one directory time byte) and the Terramex disk swap, each restore verified (`docs/validation/2026-11-29-de25-atari-st-game-acceptance/`).",
+        "proven": "exact-main (`3f0965af`) Quartus Pro 26.3 `520st` package (`f3f45ca2...`, `.fcore` SHA-256 `f276c797...`) passed the lifecycle smoke and conformance on Kit D25 in two claims, and the DE10 Hatari corpus: Xenon, Gomoku with the mouse, The Lurking Horror disk save (the saved disk equals Hatari's on the same keystrokes except one directory time byte) and the Terramex disk swap, each restore verified, with no black frame during play (#2453) (`docs/validation/2026-11-30-de25-atari-st-reacceptance/`).",
         "missing": "a long board SDRAM run, which waits on F6; the audio-clock review (F5)."
       },
       {
@@ -2538,19 +2559,20 @@
       {
         "label": "PC/XT",
         "cells": {
-          "fes.pcxt-dos": "sealed"
+          "fes.pcxt-dos": "kit-accepted"
         },
         "packages": {
           "fes.pcxt-dos": {
-            "sha256": "c1c1c5849ac6bf929247abe2e0331ce97ee366e0e8a50dfa0d858df584ac29d6",
-            "evidence": "docs/validation/2026-11-29-de25-pcxt-sealed/smoke-receipt.json"
+            "sha256": "9bdd51815d305748f2699443b835290ea530320eb6047a7ffa11757da414c32a",
+            "evidence": "docs/validation/2026-11-30-de25-pcxt-sealed/smoke-receipt.json",
+            "acceptance": "docs/validation/2026-11-30-de25-pcxt-closure/acceptance-receipt.json"
           }
         },
         "issues": [
           2182
         ],
-        "proven": "the +1.5 ns DQ capture package (`0f30e763...`, `.fcore` SHA-256 `c1c1c584...`, main `e40c41731`) passed the Kit D25 smoke with GLaBIOS POST and FreeDOS loading, and a 21/21 verified restore (`docs/validation/2026-11-29-de25-pcxt-sealed/smoke-receipt.json`); on it FreeDOS reaches `A:\\>`, takes `md fes`, and the floppy save is kept, with every `fes.pcxt-dos` conformance step passing (`docs/validation/2026-11-29-de25-pcxt-conformance/conformance-receipt.json`); the Kit D25 qualification set passed its DOS, save, reset, Paratrooper, Alley Cat and Rogue save cases and the Paratrooper speed and pitch against MAME, and Rogue reached Level 2; the Rogue play and MAME pitch cases are partial (the eight-direction check and the Alley Cat tone-bin comparison are inconclusive), as is the Alley Cat window objective (`docs/validation/2026-11-29-de25-pcxt-qualification/qualification-receipt.json`).",
-        "missing": "raw (unbound) insert and repeated relaunch from the TV menu (not run); the Alley Cat window objective (inconclusive); a reproducible Quartus compile; SDRAM at 100 MHz under load; power loss and cold power cycle; a like-for-like Alley Cat tone-bin comparison with MAME; a key-by-key Rogue eight-direction check."
+        "proven": "the package resealed under the ADV7513 Rev. B HDMI timing (`3c9dc0b2...`, `.fcore` SHA-256 `9bdd5181...`, main `3f0965afa`) passed the Kit D25 smoke with GLaBIOS POST and FreeDOS loading, no HDMI dropouts (the only black frames are the guest's own CGA scroll blanking), and a 21/21 verified restore (`docs/validation/2026-11-30-de25-pcxt-sealed/smoke-receipt.json`); every `fes.pcxt-dos` conformance step passes on it (`docs/validation/2026-11-30-de25-pcxt-conformance/conformance-receipt.json`) and Rogue moves in all eight directions key by key (`docs/validation/2026-11-30-de25-pcxt-rogue-directions/summary.md`); on the same bytes, in two further claims with smoke, conformance and 21/21 restores, the DE10 qualification set passed: DOS, library Save and readback, the unsaved write kept over Stop, Ctrl+Alt+Del, Paratrooper and Alley Cat play with game overs and restarts, Rogue play and Rogue save and restore; Paratrooper speed (+0.08%, +0.22%) and tones (within 2.7 cents), the 112-113-note Alley Cat title tune (within 3.3 cents) and its fixed gameplay tones (within 1.7 cents) match a MAME 0.276 `ibm5150` run measured the same way; and the SDRAM at the 100 MHz machine clock ran `FESMEM` for 40 minutes, 153 passes over 444 KB with 0 errors (`docs/validation/2026-11-30-de25-pcxt-closure/acceptance-receipt.json`).",
+        "missing": "power loss and cold power cycle (need Deano at the kit); raw (unbound) insert and repeated relaunch from the TV menu (not run); the Alley Cat window objective and the Rogue stairs on this package (random, inconclusive); memory-bound code runs 1.68x slower than MAME (`FESMEM` 15.8 s against 9.4 s a pass), not yet compared with DE10; a reproducible Quartus compile."
       },
       {
         "label": "pc386",
@@ -2559,16 +2581,16 @@
         },
         "packages": {
           "fes.pc386": {
-            "sha256": "213e914b156a270aa641b06ab48a58fcfa4f42338ebb95d0ffcab310956fbd16",
-            "evidence": "docs/validation/2026-11-28-de25-pc386-sealed/smoke-receipt.json",
-            "acceptance": "docs/validation/2026-11-28-de25-pc386-kit-accepted/acceptance-receipt.json"
+            "sha256": "644e2362d2246f68175366c14d3606de0de90af2ab8141a8e55d44ba95ed9ac0",
+            "evidence": "docs/validation/2026-11-30-de25-pc386-reacceptance/smoke-receipt.json",
+            "acceptance": "docs/validation/2026-11-30-de25-pc386-reacceptance/acceptance-receipt.json"
           }
         },
         "issues": [
           2029,
           2245
         ],
-        "proven": "warm-reset SMMU fix (#2246); HDMI scanline display-priority/write-credit fix (#2344); relaunch CMOS 0Fh POST fix (#2353 / #2366); exact-main (`e6f1d16e6`) Quartus Pro 26.3 `486sx` package (`96f14b26...`, `.fcore` SHA-256 `213e914b...`) passed Kit D25 lifecycle + DOOM E1M1 + in-lease/new-lease relaunch smoke (`docs/validation/2026-11-28-de25-pc386-sealed/smoke-receipt.json`) and full Kit D25 hardware acceptance (`docs/validation/2026-11-28-de25-pc386-kit-accepted/acceptance-receipt.json`: `fes.persistence.words` / `fes.pc386.machine` round-trip with `409` optimistic lock check, `fes.rtc.wall-clock`, `fes.media.ata-disk` Gen-2 write/relaunch, `scripts/de25_conformance.py --core fes.pc386`, full `2026-11-06-pc386-game-acceptance` corpus including U7 BG/SI FLEX saves + U6 286-12 lute + DOOM E1M1->E1M2 + Wolf3D E1L1->Floor 2, checked-in WfW 3.11 `ms2109` mouse/DOS/Notepad/save runner, `0` new SMMU faults, and `21/21` verified restore).",
+        "proven": "warm-reset SMMU fix (#2246); HDMI scanline display-priority/write-credit fix (#2344); relaunch CMOS 0Fh POST fix (#2353 / #2366); exact-main (`3f0965af`) Quartus Pro 26.3 `486sx` package (`2d525ff3...`, `.fcore` SHA-256 `644e2362...`), resealed after the #2481 HDMI clock change, passed the Kit D25 lifecycle + DOOM E1M1 + relaunch smoke in two claims, `scripts/de25_conformance.py --core fes.pc386` with nothing pending (FreeDOS ATA disk, speaker tone, `fes.mouse.relative`, write kept over Stop), the #2405 `fes.persistence.words` / `fes.pc386.machine` round-trip with the `409` stale-revision check, `fes.rtc.wall-clock` and the ATA write kept over relaunch, and the #2405 corpus (WfW 3.11 mouse/DOS/Notepad saves, U7 Black Gate and Serpent Isle FLEX saves, U6 286-12 lute against DE10, DOOM E1M1->E1M2, Wolf3D E1L1->Floor 2), each restore verified 21/21, with no black frame during play (#2453) including 8 minutes of recorded Serpent Isle (`docs/validation/2026-11-30-de25-pc386-reacceptance/`).",
         "missing": "`486dx` Kit D25 smoke and acceptance (#2264), plus release tag cut and DE25 update-recovery coverage for `released`."
       }
     ]

@@ -25,7 +25,7 @@ The experimental embedded control/drain RTL is a standalone component under
 `cores/fes-common/rtl/fes_embedded_control.sv`. The FES
 [firmware verifier](../../platform/embedded/firmware/README.md) tests it against
 prepared TF-A functions. It has no RBF producer or shipped-core consumer.
-The [identity producer prototype](docs/architecture.md#embedded-control-endpoint)
+The [identity producer prototype](docs/architecture/de25-board.md#embedded-control-endpoint)
 builds a source-bound host simulation of that component, not a DE25 bitstream.
 The separate [DE25 board-control diagnostic](prototypes/de25_board_control/README.md)
 can overlay the endpoint on an explicitly selected board build for integration
@@ -49,7 +49,7 @@ and 16384-byte `coleco-cart`. Map extraction checks the selected Mistral
 database, routed ROM placements and blank INIT bits. ROM-less producers
 retain format 2. The Coleco MegaCart development producer emits format 4.
 Which format is current is the FES [core alignment](../../docs/core-alignment.md)
-contract. See [functional input identity](docs/architecture.md#functional-input-identity).
+contract. See [functional input identity](docs/architecture/identity-and-lanes.md#functional-input-identity).
 
 Coleco [video parts](docs/cores.md#video-parts-development-lane) link direct or
 scanline processing into a frozen pixel-clock socket. The separate native-pixel
@@ -153,6 +153,10 @@ their packages are format 3 with firmware uploaded at launch.
 The standard pc386 producer is `boards/de25nano/producers/build_pc386_package.py`;
 its package is format 2, with all machine memory in a window in HPS DDR.
 The canonical standard ZX81 producer is `boards/de25nano/producers/build_zx81_package.py`.
+Its `--model zx81|zx80|ts1000|ts1500` selects the ZX81-family machine; each model
+is its own package (`fes.zx81`, `fes.zx80`, `fes.ts1000`, `fes.ts1500`) with the
+model's open ROM linked and its `zx81_model.vh` define in the QSF. The ZX80 package
+declares no tape write, and the static expansion profile is ZX81 only.
 It selects the shared computer core, 16 KiB internal RAM, allocated session
 display and fixed audio under `de25-linux-computer-v1`. The board recipe binds
 actual Quartus tools and source before generation, keeps scanout as the sole

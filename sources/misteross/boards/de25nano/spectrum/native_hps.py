@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 """Prepare a Spectrum 48K project with the native Tenfoot HPS envelope."""
+
+QUARTUS_NEEDS_VENDOR = "de25"
 from pathlib import Path
 import argparse
 import json
@@ -15,17 +17,15 @@ from scripts import quartus_tools
 
 
 def matched_video_sdc(source):
-    """Use the same ADV7513 Rev. B receiver minima as the native MENU shell."""
-    replace_once = spectrum.board.replace_once
-    source = replace_once(source,
-        "# Analog Devices ADV7513 Hardware User's Guide Rev. 0, p. 12, AC Specifications:\n"
-        "# setup tVSU >= 1.0 ns and hold tVHLD >= 0.7 ns. No board trace delay is\n"
-        "# documented, so the pin budget assumes zero external flight time.",
-        "# Analog Devices ADV7513 Rev. B datasheet, AC Specifications, p. 3:\n"
-        "# setup tVSU >= 1.8 ns and hold tVHLD >= 1.3 ns. As in the matched native\n"
-        "# MENU shell these are receiver-only limits at zero board skew.")
-    source = replace_once(source, "-clock HDMI_TX_CLK -max 1.000", "-clock HDMI_TX_CLK -max 1.800")
-    source = replace_once(source, "-clock HDMI_TX_CLK -min -0.700", "-clock HDMI_TX_CLK -min -1.300")
+    """Require the ADV7513 Rev. B receiver minima shared with the native MENU shell."""
+    required = (
+        "setup tVSU >= 1.8 ns and hold tVHLD >= 1.3 ns",
+        "-clock HDMI_TX_CLK -max 1.800",
+        "-clock HDMI_TX_CLK -min -1.300",
+    )
+    for token in required:
+        if source.count(token) != 1:
+            raise ValueError("video SDC missing ADV7513 Rev. B constraint: " + token)
     return source
 
 

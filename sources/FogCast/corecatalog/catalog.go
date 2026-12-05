@@ -212,6 +212,14 @@ func writeCanonical(out *bytes.Buffer, value any) error {
 			return errors.New("catalog numbers must be integers")
 		}
 		fmt.Fprint(out, n)
+	case bool:
+		if v {
+			out.WriteString("true")
+		} else {
+			out.WriteString("false")
+		}
+	case nil:
+		out.WriteString("null")
 	default:
 		return errors.New("invalid catalog value")
 	}

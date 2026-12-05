@@ -133,9 +133,8 @@ func initialMediaMatches(response Protocol2Response, initial *corepackage.Staged
 	}
 	unit, ok := protocol.MediaUnit(p, initial.Unit)
 	expected := protocol.AtariStFloppyInterface()
-	core := "fes.atari-st"
 	if initial.InterfaceID == protocol.PcxtFloppyInterface().ID {
-		expected, core = protocol.PcxtFloppyInterface(), "fes.pcxt-dos"
+		expected = protocol.PcxtFloppyInterface()
 	} else if initial.InterfaceID != "" && initial.InterfaceID != expected.ID {
 		return false
 	}
@@ -147,7 +146,7 @@ func initialMediaMatches(response Protocol2Response, initial *corepackage.Staged
 	if expected == protocol.PcxtFloppyInterface() {
 		shape = firmware || (d.Format == 2 && d.ROM == nil && len(d.ROMs) == 0)
 	}
-	return d.Core.ID == core && shape && protocol.DescriptorMediaWrite(d, expected) && ok && unit.Interface == expected && protocol.PersistentMediaUnitCapable(p, unit) && (initial.Size == 0 || (initial.Size >= int64(unit.MinBytes) && initial.Size <= int64(unit.MaxBytes))) && unit.State == protocol.MediaUnitReady && unit.Persistence != nil && unit.Persistence.Valid() && unit.Persistence.GameID == initial.GameID && unit.Persistence.BaseMediaID == initial.BaseMediaID
+	return shape && protocol.DescriptorMediaWrite(d, expected) && ok && unit.Interface == expected && protocol.PersistentMediaUnitCapable(p, unit) && (initial.Size == 0 || (initial.Size >= int64(unit.MinBytes) && initial.Size <= int64(unit.MaxBytes))) && unit.State == protocol.MediaUnitReady && unit.Persistence != nil && unit.Persistence.Valid() && unit.Persistence.GameID == initial.GameID && unit.Persistence.BaseMediaID == initial.BaseMediaID
 }
 func initialPcxtRequestMatches(response Protocol2Response, initial *InitialMediaRequest) bool {
 	if initial == nil {

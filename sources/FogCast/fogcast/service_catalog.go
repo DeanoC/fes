@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/DeanoC/FogCast/catalog"
+	"github.com/DeanoC/FogCast/libraryuser"
 	"github.com/DeanoC/FogCast/protocol"
 )
 
@@ -160,6 +161,7 @@ func (s *Service) rememberScan(report catalog.ScanReport) {
 	s.lastScan = copied
 	s.lastScanOK = true
 	s.libraryMu.Unlock()
+	s.recordSyncScanStatus(copied)
 }
 
 type catalogLibraryRetirer interface {
@@ -401,8 +403,86 @@ func (s *Service) QueryGames(ctx context.Context, query catalog.Query) (catalog.
 	return page, nil
 }
 
+type windowCatalog interface {
+	QueryWindow(context.Context, catalog.WindowQuery) (catalog.WindowPage, error)
+}
+
+func (s *Service) QueryWindow(ctx context.Context, query catalog.WindowQuery) (catalog.WindowPage, error) {
+	if err := ctx.Err(); err != nil {
+		return catalog.WindowPage{}, err
+	}
+	if query.CoreEntryKind != "" && query.Collection != "" {
+		return catalog.WindowPage{}, canonicalError(protocol.CodeBadRequest, nil)
+	}
+	if len(query.PreferredRegions) == 0 {
+		query.PreferredRegions = s.currentPreferredRegions()
+	}
+	switch query.Collection {
+	case "favorites":
+		ids, err := s.favoriteIDs(ctx)
+		if err != nil {
+			return catalog.WindowPage{}, err
+		}
+		query.Restrict = true
+		query.RestrictIDs = ids
+	case "played":
+		ids, err := s.playedIDs(ctx)
+		if err != nil {
+			return catalog.WindowPage{}, err
+		}
+		query.Restrict = true
+		query.RestrictIDs = ids
+	case "unplayed":
+		ids, err := s.playedIDs(ctx)
+		if err != nil {
+			return catalog.WindowPage{}, err
+		}
+		query.ExcludeIDs = ids
+	case "recently_added":
+		if query.Sort == "" || query.Sort == catalog.SortTitle {
+			query.Sort = catalog.SortAdded
+		}
+	case "":
+	default:
+		if s.users == nil {
+			return catalog.WindowPage{}, canonicalError(protocol.CodeBadRequest, nil)
+		}
+		if err := libraryuser.ValidateCollectionID(query.Collection); err != nil {
+			return catalog.WindowPage{}, canonicalError(protocol.CodeBadRequest, nil)
+		}
+		if _, err := s.users.Collection(ctx, query.Collection); err != nil {
+			if errors.Is(err, libraryuser.ErrNotFound) || errors.Is(err, libraryuser.ErrInvalid) || errors.Is(err, libraryuser.ErrReservedID) {
+				return catalog.WindowPage{}, canonicalError(protocol.CodeBadRequest, nil)
+			}
+			return catalog.WindowPage{}, canonicalError(protocol.CodeInternal, safeContextError(err))
+		}
+		ids, err := s.users.CollectionGameIDs(ctx, query.Collection)
+		if err != nil {
+			return catalog.WindowPage{}, canonicalError(protocol.CodeInternal, safeContextError(err))
+		}
+		query.Restrict = true
+		query.RestrictIDs = ids
+		query.Collection = ""
+	}
+	windower, ok := s.catalog.(windowCatalog)
+	if !ok {
+		return catalog.WindowPage{}, canonicalError(protocol.CodeUnsupportedOperation, nil)
+	}
+	page, err := windower.QueryWindow(ctx, query)
+	if err != nil {
+		if ctx.Err() != nil {
+			return catalog.WindowPage{}, ctx.Err()
+		}
+		if errors.Is(err, catalog.ErrInvalidQuery) {
+			return catalog.WindowPage{}, canonicalError(protocol.CodeBadRequest, nil)
+		}
+		return catalog.WindowPage{}, canonicalError(protocol.CodeInternal, safeContextError(err))
+	}
+	return page, nil
+}
+
 func (s *Service) PlatformLaunchable(system protocol.System) bool {
-	return system == catalog.CorePlatform
+	return system == catalog.CorePlatform || (system == protocol.PceCDPlatform && s.pceCDSystemCard != "") || (system == protocol.MegaCDPlatform && s.megaCDBIOS != "")
 }
 
 func (s *Service) Platforms(ctx context.Context) ([]catalog.PlatformInfo, error) {

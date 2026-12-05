@@ -65,7 +65,8 @@ checks.
 The bundle ABI validator accepts the existing DE10 `armv7` ELF32/EABI target
 and DE25 `aarch64` ELF64 target. Update validation selects the board from the
 already verified base contract and checks every executable and base library
-against that board's ELF architecture. A DE25 base must contain the exact
+against that board's ELF architecture. That includes the optional pc386 native
+capture helper in updates for either board. A DE25 base must contain the exact
 regular `/etc/fes-board` identity file. Its architecture participates in the
 ABI digest, so equal symbol inventories on the two architectures produce
 different contracts. Both targets include the local-host supervisor invocation
@@ -659,6 +660,11 @@ image build or an FPGA package producer. A missing or mismatching SDK fails
 explicitly and tells you to run `make kit-sdk`. A missing kernel source fails
 explicitly; `image/scripts/fetch-target-image-sources.sh` fills the bare
 repository the module build reads.
+
+A DE10 kit software bundle also builds and ships the static
+`pc386-native-capture-reader` beside `mister-runtime`. It is used only by the
+opt-in, session-bound recording path when the active PC386 package declares
+`fes.capture.pc386-native` 1.0. The companion ships in DE10 kit updates.
 
 The image hash is required: an extracted filesystem or a self-authored base
 receipt is not a substitute for the reviewed image identity. The command hashes

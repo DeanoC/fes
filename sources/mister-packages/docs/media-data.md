@@ -179,7 +179,9 @@ base image's SHA-256, so two games or two base images never share a record.
 | 142+36N | 32 | SHA-256 of every preceding record byte |
 
 The size is exactly 174 + 36N bytes. The base size is a whole number of
-512-byte sectors from 1 MiB to 128 MiB and equals the bound base image's
+512-byte sectors from 1 MiB to 128 MiB for DDR-resident `fes.media.ata-disk`
+1.0, or up to 2 GiB (2,147,483,648 bytes, 32,768 chunks) for demand-paged
+`fes.fabric.de25-ata-paged` 1.0, and equals the bound base image's
 length. Indices are strictly ascending and below ceil(base size / 65536).
 Chunk `i` covers base bytes `65536 × i` up to the next chunk or the end of the
 image, so the last chunk of an image that is not a whole number of chunks is
@@ -221,3 +223,15 @@ restores an all-`FF` RAM image. Stop captures RAM before MENU replacement.
 The envelope retains the namespace and digest fields above. It uses magic
 `FESGBRM1`, layout `mister.gameboy.sram` 1.0, and an 8,192-byte complete RAM
 payload. The checksum and revision cover the same fields as the disk record.
+
+The MiSTer SNES trial stores the complete 8 KiB LoROM battery RAM under
+the library game ID and immutable ROM digest for core `mister.snes`.
+The record uses magic `FESSNRM1` and layout `mister.snes.sram` 1.0.
+
+The MiSTer NES trial uses magic `FESNERM1` and layout `mister.nes.sram` 1.0
+for the complete 8 KiB MMC1 battery NVRAM, bound to the core, library game
+and immutable ROM digest.
+
+The PC Engine HuCard trial uses magic `FESPCBR1` and layout
+`mister.pce.bram` 1.0 for the internal 2 KiB backup memory. A record binds
+the core, library game ID and ROM digest. Memory Base 128 is disabled.

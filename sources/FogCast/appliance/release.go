@@ -56,6 +56,21 @@ type Capacity struct {
 	Possible     bool   `json:"possible"`
 }
 
+// StoredImage describes one published release image currently in the store.
+type StoredImage struct {
+	ImageSHA256       string   `json:"image_sha256"`
+	ImageSize         int64    `json:"image_size"`
+	Version           string   `json:"version,omitempty"`
+	Kept              bool     `json:"kept"`
+	Protected         bool     `json:"protected"`
+	ProtectionReasons []string `json:"protection_reasons,omitempty"`
+}
+
+// StoredImages is the response envelope for GET /v1/update/images.
+type StoredImages struct {
+	Images []StoredImage `json:"images"`
+}
+
 var hashPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
 var revisionPattern = regexp.MustCompile(`^[0-9a-f]{40}$`)
 

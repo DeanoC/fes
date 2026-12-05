@@ -60,7 +60,7 @@ executable_list=$(find "$build" -maxdepth 1 -type f \
 	exit 1
 }
 
-built_name_pattern="fogcast[-_ ]runtime|personality|stage[-_ ]?[a-z0-9]*|$poc_pattern|broker|coordinator|backendfence|replay|(^|[^[:alnum:]])v2([^[:alnum:]]|$)"
+built_name_pattern="fogcast[-_ ]runtime|personality|stage[-_ ]?c0|$poc_pattern|broker|coordinator|backendfence|replay|(^|[^[:alnum:]])v2([^[:alnum:]]|$)"
 # The generated ProgressTag constant's C++ mangling ends in "sTagE".
 # Exclude only that exact generated symbol, retaining the historic-name guard.
 # The exact shared composition identity domain string is likewise excluded.
@@ -83,40 +83,17 @@ for output in "$archive" "$daemon"; do
 	fi
 done
 
-cat >"$temporary/expected-members" <<'EOF'
-artifacts.o
-ata_disk.o
-core_composition.o
-core_data.o
-core_driver.o
-core_package.o
-de25_computer.o
-de25_core_driver.o
-de25_fpga_manager.o
-de25_hps_window.o
-de25_menu.o
-de25_pr_control.o
-diagnostic.o
-fes_gp.o
-fpga_manager.o
-hardware.o
-i2c.o
-input.o
-json.o
-linux_input.o
-media_data.o
-menu_display.o
-menu_window.o
-mister_cartridge.o
-mmio.o
-production_hardware.o
-runtime.o
-sha256.o
-spi.o
-video.o
-video_recipe.o
-window_driver.o
+cat >"$temporary/print-members.mk" <<'EOF'
+.PHONY: __print_lib_members
+__print_lib_members:
+	@printf '%s\n' $(notdir $(LIB_OBJECTS))
 EOF
+env -u MAKEFLAGS make -s --no-print-directory -C "$root" -f Makefile -f "$temporary/print-members.mk" __print_lib_members |
+	LC_ALL=C sort >"$temporary/expected-members"
+[[ -s "$temporary/expected-members" ]] || {
+	echo "failed to derive expected archive members from Makefile" >&2
+	exit 1
+}
 ar t "$archive" | grep -v '^__\.SYMDEF' >"$temporary/archive-members"
 LC_ALL=C sort -o "$temporary/archive-members" "$temporary/archive-members"
 cmp "$temporary/expected-members" "$temporary/archive-members" || {

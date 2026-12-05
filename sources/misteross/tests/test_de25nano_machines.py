@@ -7,6 +7,8 @@ import sys
 import tempfile
 import unittest
 
+from scripts import verilator_config
+
 BOARD = Path(__file__).resolve().parents[1] / "boards/de25nano"
 TOOLS = shutil.which("verilator") and shutil.which("c++")
 
@@ -48,6 +50,8 @@ class MachineSimulationTests(unittest.TestCase):
         self.simulate("pcxt", 3600)
 
     @unittest.skipUnless(TOOLS, "requires Verilator and C++")
+    # The waiver's reach can only be measured where the rule exists (Verilator 5.054).
+    @unittest.skipUnless(TOOLS and verilator_config.knows("verilator", "PROCASSINIT"), "requires a Verilator with PROCASSINIT")
     def test_pcxt_video_keeps_procassinit_for_other_signals(self):
         # Mutation check: the real DE25 mailbox's power-on values are waived,
         # but a new initialized register in the same generated file must fail.

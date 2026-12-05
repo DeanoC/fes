@@ -129,6 +129,7 @@ type Manager struct {
 	finished                    chan struct{}
 	closed                      bool
 	maintenanceStore            *maintenanceStore
+	expectedMaintenance         *expectedMaintenance
 	maintenance                 *maintenanceRecord
 	maintenanceLoaded           bool
 	maintenanceFault            bool
@@ -543,8 +544,9 @@ func (m *Manager) revokeLocked(reason string) {
 		// A replacement agent may start while the root-only executor holds
 		// the maintenance lock. Serve health while loading asynchronously,
 		// with admission still revoking until the reservation is reconciled.
+		plannedMaintenance := false
 		if m.maintenanceStore != nil && !m.maintenanceLoaded {
-			record, loadErr := m.maintenanceStore.reconcileStartup(ctx)
+			record, planned, loadErr := m.maintenanceStore.reconcileStartup(ctx, m.expectedMaintenance)
 			m.mu.Lock()
 			m.maintenanceLoaded = true
 			m.maintenance = record
@@ -555,6 +557,10 @@ func (m *Manager) revokeLocked(reason string) {
 				m.mu.Unlock()
 				cancel()
 				return
+			}
+			plannedMaintenance = planned
+			if plannedMaintenance {
+				m.maintenanceAdmissionLocked()
 			}
 			m.mu.Unlock()
 		}
@@ -573,7 +579,7 @@ func (m *Manager) revokeLocked(reason string) {
 			return
 		}
 		if m.maintenanceActiveLocked() {
-			m.reconcileMaintenanceLocked(err)
+			m.reconcileMaintenanceLocked(err, plannedMaintenance)
 			return
 		}
 		if m.closed || (err != nil && !errors.Is(err, ErrRuntimeUnreachable)) {

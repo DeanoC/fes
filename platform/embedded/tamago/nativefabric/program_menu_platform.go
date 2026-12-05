@@ -80,7 +80,22 @@ func (p *ProgramMenuPlatform) Present(ctx context.Context, snapshot tenfoot.Snap
 	}
 	var serviceInput func(context.Context) error
 	if input, ok := p.inner.(interface{ serviceMenuInput(context.Context) error }); ok {
-		serviceInput = input.serviceMenuInput
+		// Progress callbacks also run around individual ownership checks.
+		// Service USB on a time cadence during the frame, including long
+		// arena comparisons, instead of polling hardware at every callback.
+		var next time.Time
+		now := p.service.state.menu.limits.Now
+		serviceInput = func(ctx context.Context) error {
+			at := now()
+			if at.Before(next) {
+				return ctx.Err()
+			}
+			err := input.serviceMenuInput(ctx)
+			// Leave one USB polling interval for frame work even when a
+			// synchronous poll itself takes longer than that interval.
+			next = now().Add(8 * time.Millisecond)
+			return err
+		}
 	}
 	if err := p.service.presentMenu(ctx, p.framebuffer(), serviceInput); err != nil {
 		return p.service.Retire(err)

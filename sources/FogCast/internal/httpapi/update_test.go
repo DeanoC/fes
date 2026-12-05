@@ -25,6 +25,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -268,7 +269,7 @@ func TestUpdateCapacityHTTPIsAuthenticatedAndReadOnly(t *testing.T) {
 		t.Fatalf("capacity: %d %s", response.Code, response.Body.String())
 	}
 	after, err := s.Status()
-	if err != nil || before != after {
+	if err != nil || !reflect.DeepEqual(before, after) {
 		t.Fatalf("capacity changed selection: before=%+v after=%+v err=%v", before, after, err)
 	}
 	for _, query := range []string{"", "?image_sha256=bad&image_size=4096", "?image_sha256=" + m.ImageSHA256 + "&image_size=0", "?image_sha256=" + m.ImageSHA256 + "&image_size=4096&extra=1"} {
@@ -459,5 +460,74 @@ func TestUpdateStageManifestFormat(t *testing.T) {
 	}
 	if bytes.Contains(logs.Bytes(), []byte("ignoring unknown release manifest fields")) {
 		t.Fatalf("unknown major logged ignored fields: %s", logs.String())
+	}
+}
+
+func TestUpdateImagesKeepUnkeepDeleteHTTP(t *testing.T) {
+	h, s, next, lease, image := updateFixture(t, false, nil)
+	if err := s.Stage(context.Background(), next, next.ImageSize, bytes.NewReader(image)); err != nil {
+		t.Fatal(err)
+	}
+	unauth := httptest.NewRequest(http.MethodGet, "/v1/update/images", nil)
+	unauthW := httptest.NewRecorder()
+	h.ServeHTTP(unauthW, unauth)
+	if unauthW.Code != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated images = %d", unauthW.Code)
+	}
+	for _, path := range []string{"/v1/update/keep", "/v1/update/unkeep", "/v1/update/delete"} {
+		req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(`{"image_sha256":"`+next.ImageSHA256+`"}`))
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, req)
+		if w.Code != http.StatusUnauthorized {
+			t.Fatalf("unauthenticated %s = %d", path, w.Code)
+		}
+		if w = updateRequest(h, path, `{"image_sha256":"`+next.ImageSHA256+`"}`, "foreign"); w.Code != http.StatusForbidden {
+			t.Fatalf("unleased %s = %d", path, w.Code)
+		}
+		if w = updateRequest(h, path, `{"image_sha256":"bad"}`, lease); w.Code != http.StatusBadRequest {
+			t.Fatalf("invalid hash %s = %d", path, w.Code)
+		}
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/v1/update/images", nil)
+	req.Header.Set("Authorization", "Bearer bearer")
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("GET /v1/update/images = %d %s", w.Code, w.Body.String())
+	}
+	var listed release.StoredImages
+	if err := json.Unmarshal(w.Body.Bytes(), &listed); err != nil || len(listed.Images) != 2 {
+		t.Fatalf("images = %+v err=%v", listed, err)
+	}
+
+	w = updateRequest(h, "/v1/update/keep", `{"image_sha256":"`+next.ImageSHA256+`"}`, lease)
+	if w.Code != http.StatusOK {
+		t.Fatalf("keep = %d %s", w.Code, w.Body.String())
+	}
+	w = updateRequest(h, "/v1/update/delete", `{"image_sha256":"`+next.ImageSHA256+`"}`, lease)
+	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "UPDATE_IMAGE_PROTECTED") {
+		t.Fatalf("delete kept = %d %s", w.Code, w.Body.String())
+	}
+	w = updateRequest(h, "/v1/update/unkeep", `{"image_sha256":"`+next.ImageSHA256+`"}`, lease)
+	if w.Code != http.StatusOK {
+		t.Fatalf("unkeep = %d %s", w.Code, w.Body.String())
+	}
+	w = updateRequest(h, "/v1/update/delete", `{"image_sha256":"`+next.ImageSHA256+`"}`, lease)
+	if w.Code != http.StatusOK {
+		t.Fatalf("delete unkept = %d %s", w.Code, w.Body.String())
+	}
+	w = updateRequest(h, "/v1/update/delete", `{"image_sha256":"`+next.ImageSHA256+`"}`, lease)
+	if w.Code != http.StatusNotFound {
+		t.Fatalf("delete missing = %d %s", w.Code, w.Body.String())
+	}
+
+	// Trial conflicts block keep/unkeep/delete.
+	hTrial, _, trialNext, trialLease, _ := updateFixture(t, true, nil)
+	for _, path := range []string{"/v1/update/keep", "/v1/update/unkeep", "/v1/update/delete"} {
+		if w := updateRequest(hTrial, path, `{"image_sha256":"`+trialNext.ImageSHA256+`"}`, trialLease); w.Code != http.StatusConflict {
+			t.Fatalf("trial %s = %d %s", path, w.Code, w.Body.String())
+		}
 	}
 }

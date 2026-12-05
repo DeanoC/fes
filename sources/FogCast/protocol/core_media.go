@@ -54,8 +54,17 @@ func DeclaredCoreMediaCapabilities(descriptor corepackage.Descriptor) []CoreMedi
 	if legacyRequired && streamRequired {
 		maximum := mediaStreamProfileMaximum(descriptor.Target.ProgrammingProfile)
 		minimum := int64(1)
-		if descriptor.Target.ProgrammingProfile == "mister-gameboy-v1" {
+		if descriptor.Target.ProgrammingProfile == "mister-gameboy-v1" || descriptor.Target.ProgrammingProfile == "mister-snes-v1" {
 			minimum = 32 << 10
+		}
+		if descriptor.Target.ProgrammingProfile == "mister-gba-v1" {
+			minimum = GbaDiagnosticROMBytes
+		}
+		if descriptor.Target.ProgrammingProfile == "mister-pce-v1" {
+			minimum = 8 << 10
+		}
+		if descriptor.Target.ProgrammingProfile == "mister-nes-v1" {
+			minimum = 16 + 24*1024
 		}
 		return append(result, CoreMediaCapability{Role: "blob", Format: "raw", MinBytes: minimum,
 			MaxBytes: maximum, Interface: MediaStreamInterface(),

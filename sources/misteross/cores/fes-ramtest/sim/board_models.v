@@ -44,36 +44,29 @@ module pixel_pll (
     assign outclk_0 = refclk;
 endmodule
 
-// The integrated bench advances one reference-clock period per tick. Keep the
-// memory clock synchronous with the bench. At 100 the capture edge shares
-// the memory falling edge; at 130 the bench steps it afterwards. This tests
-// edge ordering, not PLL frequency or physical timing.
-`ifdef RAM_RATE_SWEEP
-module ram_pll (
+// The integrated bench advances one memory-clock period per tick; the rate's
+// timing comes from the controller and chip parameters, not from this clock.
+// The capture clock is placed to the nearest half period at or before the
+// PLL's phase. sdram_board_return holds the chip's word one clock, centred on
+// the rate's read sample time on the same half-period grid, so the bench
+// checks that the capture edge and the read depth meet the word.
+module ram_pll #(
+    parameter integer MHZ = 100,
+    parameter integer CAPTURE_PS = 9167
+) (
     input wire refclk,
     input wire rst,
-    output wire outclk_0,
-    output wire outclk_1,
-    output wire outclk_2,
-`ifdef RAM_CAS3_CAPTURE
-    output wire outclk_forward, outclk_handoff,
-`endif
+    output wire outclk_mem,
+    output wire outclk_cap,
     output wire locked
 );
-    assign outclk_0 = refclk;
-    assign outclk_1 = refclk;
-`ifdef RAM_CAS3_CAPTURE
-    assign outclk_2 = refclk;
-    assign outclk_forward = bench.CAS3_FORWARD;
-    assign outclk_handoff = bench.CAS3_HANDOFF;
-`elsif RAM_100_ONLY
-    assign outclk_2 = ~refclk;
-`else
-    assign outclk_2 = bench.CAP_CLK;
-`endif
+    localparam integer CLK_PS =
+        MHZ == 50 ? 20000 : MHZ == 100 ? 10000 : MHZ == 120 ? 8333 :
+        MHZ == 133 ? 7500 : MHZ == 143 ? 7000 : MHZ == 167 ? 6000 : 0;
+    assign outclk_mem = refclk;
+    assign outclk_cap = 2 * CAPTURE_PS >= CLK_PS ? ~refclk : refclk;
     assign locked = ~rst;
 endmodule
-`endif
 
 // Fabric stand-in for the IO-cell DDR clock. High half is datain_h.
 module altddio_out #(
@@ -108,33 +101,5 @@ module altddio_out #(
     assign oe_out = 1'b0;
 endmodule
 
-// Fabric stand-in for the IO-cell DDR input. High half is the rising edge.
-module altddio_in #(
-    parameter width = 1,
-    parameter intended_device_family = "Cyclone V",
-    parameter power_up_high = "OFF",
-    parameter invert_input_clocks = "OFF"
-) (
-    input wire datain,
-    input wire inclock,
-    input wire inclocken,
-    input wire aset,
-    input wire aclr,
-    input wire sset,
-    input wire sclr,
-    output reg dataout_h,
-    output reg dataout_l
-);
-    initial begin
-        dataout_h = 1'b0;
-        dataout_l = 1'b0;
-    end
-    always @(posedge inclock)
-        if (inclocken)
-            dataout_h <= datain;
-    always @(negedge inclock)
-        if (inclocken)
-            dataout_l <= datain;
-endmodule
 /* verilator lint_on UNUSEDSIGNAL */
 /* verilator lint_on DECLFILENAME */

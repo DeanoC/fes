@@ -44,15 +44,31 @@ REPORTS = {'clocks.tsv', 'paths.tsv'} | {
 # The board-local source move and exact Quartus lock preserve all seven audio
 # payloads and the six integration functions after source-path relocation; see
 # docs/validation/2026-11-11-de25-review-repairs/audio-reference-source.json.
+# The ZX81-family model review (2026-11-29, approved by Deano) adds only the
+# per-model zx81_model.vh define to the QSF and the model's open ROM to the
+# MIF. All seven audio RTL/SDC payloads and the compiled top's audio wiring are
+# unchanged; of the six integration functions only prepare_standard_board and
+# verify_standard_board change, for that define. The exception extends to the
+# ZX80, TS1000 and TS1500 packages. Each model's fit still needs its own fitted
+# clock/path review; see
+# docs/validation/2026-11-29-de25-zx81-family-models/audio-reference-source.json.
+# The 2026-11-30 source refresh also records the tape upload cap follow-up:
+# ZX80 uses 16383 bytes, ZX81/Timex use 16375, and the required generated
+# macro is guarded against an undefined value. A later include-path correction uses `include "fes_computer.vh" so Qsys
+# can resolve the header beside the RTL. This does not change audio,
+# clocks or compiled audio wiring; the dated record binds these exact RTL
+# hashes and the test cross-checks it against SOURCES and the source bytes.
+# The standard packages the exception covers, and the model each one selects.
+STANDARD_MODELS = {'fes.zx81': 'zx81', 'fes.zx80': 'zx80', 'fes.ts1000': 'ts1000', 'fes.ts1500': 'ts1500'}
 SOURCES = {
     'boards/de25nano/zx81-hps/fes_de25_audio.v': '9f2d1436b75ef1fe489a55ea4139b2f5dcd922072528b6f68d344d851cca6f33',
     'cores/fes-common/rtl/fes_audio_output.v': 'e686a035484907d1690d7e0cd8e91d6ace86146b38bf4d85d4f500690ddfb0dd',
     'cores/fes-common/rtl/fes_audio_i2s.v': '14c24da8c166a623c41bc0ae57fc26c345ed6c419f825f2ba1f4f5057c4435f4',
-    'boards/de25nano/shared-rtl/fes_zx81_core.v': '79c070b837a6b455a4a4a64fcbef4d76ac3ca7c467ab692a16af7610bed42970',
-    'boards/de25nano/zx81-hps/fes_de25_zx81_standard.v': '66600e79818b75ae50d11fa003fe93537153869c3b4e68f11488f9177d7bceab',
+    'boards/de25nano/shared-rtl/fes_zx81_core.v': 'eaca7261415f50f11de9774636137a5a1faa219627be778d14cc4781f40635e8',
+    'boards/de25nano/zx81-hps/fes_de25_zx81_standard.v': 'd5f43b145dc014b2017e15c43c83bc77fe7f181e4e03e540fbf33bba19547d13',
     'boards/de25nano/zx81-hps/fes_de25_zx81_standard_hw.tcl': '571eda4cd7e291e70c3604251c175e87c2023b66dc2dfb86410fe31f70ce4e23',
     'boards/de25nano/zx81-hps/standard-clocks.sdc': 'b7a528ac1a1bf0b147c269e83078a405b523698cfd16c1fe62cf028858b431d0',
-    'boards/de25nano/zx81-hps/build.py': '0a3ad7bee409e656c6206115e12c4ec81e4a45d9274151308fac13e44681bb97',
+    'boards/de25nano/zx81-hps/build.py': '13c9da3f916aebe3e8fa9f247fea243354fb1e02f8fbf6d1bf6dc8a72f7fdfbb',
 }
 
 
@@ -74,26 +90,40 @@ SHARED_PLL = ('boards/de25nano/machine/machine_pll.ip', '52890ca22dea5743d009dc5
 PCXT_PLL = ('boards/de25nano/pcxt/machine_pll.ip', '926daec94bdc3e30886675f992a53d1f9b3a4a495dfb7bd516e6ae1ded2ce3ca')
 MACHINE_PLLS = {'fes.spectrum': SHARED_PLL, 'fes.spectrum128': SHARED_PLL, 'fes.spectrum-plus3': SHARED_PLL,
                 'fes.pentagon': SHARED_PLL, 'fes.atari-st': SHARED_PLL, 'fes.c64': SHARED_PLL,
-                'fes.pcxt-dos': PCXT_PLL, 'fes.ramtest': SHARED_PLL}
-PER_MODEL_PLLS = {'fes.pc386': 'boards/de25nano/pc386/model_clocks.py'}
+                'fes.pcxt-dos': PCXT_PLL}
+PER_MODEL_PLLS = {'fes.pc386': 'boards/de25nano/pc386/model_clocks.py',
+                  'fes.ramtest': 'boards/de25nano/ramtest_managed/model_clocks.py'}
 # The board writes every machine's PLL IP into its project as this file.
 COMPILED_PLL = 'machine_pll.ip'
 
 
-def machine_pll(params):
-    """The pinned PLL IP (path, SHA-256) of a record's core and model, or None."""
-    if params.get('core_id') in MACHINE_PLLS:
-        return MACHINE_PLLS[params['core_id']]
+def model_clock(params):
+    """A per-model machine's pins for the record's model (its model_clocks.py entry), or None."""
     if params.get('core_id') not in PER_MODEL_PLLS:
         return None
     path = Path(__file__).resolve().parents[3] / PER_MODEL_PLLS[params['core_id']]
     spec = importlib.util.spec_from_file_location('de25_audio_reference_model_clocks', path)
     clocks = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(clocks)
-    entry = clocks.MODEL_CLOCKS.get(params.get('model'))
+    return clocks.MODEL_CLOCKS.get(params.get('model'))
+
+
+def machine_pll(params):
+    """The pinned PLL IP (path, SHA-256) of a record's core and model, or None."""
+    if params.get('core_id') in MACHINE_PLLS:
+        return MACHINE_PLLS[params['core_id']]
+    entry = model_clock(params)
     if entry is None:
         return None
     return str(Path(PER_MODEL_PLLS[params['core_id']]).with_name(entry['pll_ip'])), entry['pll_ip_sha256']
+
+
+def machine_pll_outputs(params):
+    """The PLL outputs beside the audio wiring, as machine/board.py writes them: a per-model
+    machine's model names its own (none when it names none)."""
+    if params.get('core_id') in PER_MODEL_PLLS:
+        return (model_clock(params) or {}).get('pll_outputs', '')
+    return MACHINE_PLL_OUTPUTS.get(params['core_id'], '')
 # The PLL outputs beside the audio wiring, as machine/board.py writes them.
 MACHINE_PLL_OUTPUTS = {'fes.pcxt-dos': ('.outclk_2(machine_sdram_clk_forward), '
                                         '.outclk_3(machine_sdram_clk_handoff), '
@@ -116,10 +146,13 @@ def eligible(directory):
     params = record['parameters']
     if fitted.machine(record):
         return eligible_machine(directory, record)
-    expected = {'core_id': 'fes.zx81', 'programming_profile': 'de25-linux-computer-v1',
+    expected = {'programming_profile': 'de25-linux-computer-v1',
                 'standard_core': True, 'expansion_socket': False, 'internal_ram_kib': 16,
                 'audio_clock_reference_policy': POLICY}
-    require(all(type(params.get(k)) is type(v) and params[k] == v for k, v in expected.items()),
+    # A record from before the family has no model and is the Sinclair ZX81.
+    require(type(params.get('core_id')) is str and params['core_id'] in STANDARD_MODELS and
+            params.get('model', 'zx81') == STANDARD_MODELS[params['core_id']] and
+            all(type(params.get(k)) is type(v) and params[k] == v for k, v in expected.items()),
             'requires the selected standard internal16K reference profile')
     require(all(record['source_inputs'].get(name) == sha for name, sha in SOURCES.items()),
             'reviewed audio implementation/source changed')
@@ -176,7 +209,7 @@ def eligible_machine(directory, record):
     text = ' '.join(top.read_text().split())
     wiring = '''machine_pll fes_machine_pll (
       .refclk(CLOCK1_50), .rst(!top_reset_n), .outclk_0(machine_clk), .outclk_1(machine_audio_clk),
-      ''' + MACHINE_PLL_OUTPUTS.get(params['core_id'], '') + '''
+      ''' + machine_pll_outputs(params) + '''
       .locked(machine_pll_locked) );
       fes_de25_machine_audio fes_audio_inst (
       .source_clk(machine_clk), .audio_clk(machine_audio_clk), .locked(machine_pll_locked),

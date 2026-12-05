@@ -103,9 +103,9 @@ private:
 
 class LinuxMmio::Impl {
 public:
-	explicit Impl(std::unique_ptr<Operations> owned)
+	explicit Impl(std::unique_ptr<Operations> owned, bool direct_registers)
 		: owned_(std::move(owned)), operations_(owned_.get()), descriptor_(-1),
-		  page_size_(operations_->PageSize()), mappings_() {}
+		  page_size_(operations_->PageSize()), mappings_(), direct_registers_(direct_registers) {}
 	~Impl()
 	{
 		Close();
@@ -154,6 +154,23 @@ public:
 		return {};
 	}
 
+	Error SpiRegisters(std::uint32_t gpo, std::uint32_t gpi,
+		volatile std::uint32_t** output, const volatile std::uint32_t** input)
+	{
+		if (!direct_registers_) return {};
+		void* output_page = nullptr;
+		void* input_page = nullptr;
+		std::size_t output_offset = 0, input_offset = 0;
+		Error error = Resolve(gpo, &output_page, &output_offset);
+		if (error.ok()) error = Resolve(gpi, &input_page, &input_offset);
+		if (!error.ok()) return error;
+		*output = reinterpret_cast<volatile std::uint32_t*>(
+			static_cast<unsigned char*>(output_page) + output_offset);
+		*input = reinterpret_cast<const volatile std::uint32_t*>(
+			static_cast<unsigned char*>(input_page) + input_offset);
+		return {};
+	}
+
 private:
 	struct Mapping {
 		std::uint64_t page;
@@ -191,16 +208,17 @@ private:
 	int descriptor_;
 	std::size_t page_size_;
 	std::vector<Mapping> mappings_;
+	bool direct_registers_;
 	bool closed_ = false;
 	Error close_error_;
 };
 
 LinuxMmio::LinuxMmio()
-	: impl_(new Impl(std::unique_ptr<Operations>(new PosixOperations))) {}
+	: impl_(new Impl(std::unique_ptr<Operations>(new PosixOperations), true)) {}
 
 #if defined(MISTER_RUNTIME_TESTING)
 LinuxMmio::LinuxMmio(LinuxMmioTestOperations& operations)
-	: impl_(new Impl(std::unique_ptr<Operations>(new TestOperations(operations)))) {}
+	: impl_(new Impl(std::unique_ptr<Operations>(new TestOperations(operations)), false)) {}
 #endif
 
 LinuxMmio::~LinuxMmio() = default;
@@ -213,6 +231,12 @@ Error LinuxMmio::Read32(std::uint32_t offset, std::uint32_t* value)
 Error LinuxMmio::Write32(std::uint32_t offset, std::uint32_t value)
 {
 	return impl_->Write(offset, value);
+}
+
+Error LinuxMmio::SpiRegisters(std::uint32_t gpo, std::uint32_t gpi,
+	volatile std::uint32_t** output, const volatile std::uint32_t** input)
+{
+	return impl_->SpiRegisters(gpo, gpi, output, input);
 }
 
 Error LinuxMmio::Close() { return impl_->Close(); }

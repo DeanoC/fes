@@ -12,9 +12,10 @@ fixtures. Go emitters generate C, C++14, Go and Verilog consumers. FES runs
 
 Every wire offset, ABI opcode, programming profile, and package conformance
 corpus has one canonical source here; `make generate` (`scripts/generate.py`)
-validates each YAML definition and emits checked-in consumers across all four
-modules, and `make check-generated` (`scripts/generate.py --check`) fails on any
-drift:
+validates the YAML definitions backing `consistency.GENERATED` and emits
+checked-in consumers across all four modules, and `make check-generated`
+(`scripts/generate.py --check`) also validates standalone `consistency.VALIDATED`
+definitions (such as `packages/board/de25_nano.yaml`) and fails on any drift:
 
 ```mermaid
 flowchart LR
@@ -25,7 +26,7 @@ flowchart LR
 
   Gen["make generate\n(scripts/generate.py +\ncmd/mister-packages validate / emit-*)"]
 
-  subgraph Consumers["Checked-in Consumers (76 generated files + synced fixtures)"]
+  subgraph Consumers["Checked-in Consumers (78 generated files + synced fixtures)"]
     FES["FES parent\n(emit-c, emit-cpp, emit-go:\nimage/kernel/, platform/embedded/)"]
     FC["FogCast\n(emit-go + corepackage/protocol fixtures)"]
     RT["libmister-runtime\n(emit-cpp + unit test fixtures)"]
@@ -98,6 +99,13 @@ machine firmware over the fes.computer mailbox framing, for boards whose
 bitstream cannot take linked ROM lanes. It supplies Verilog constants; a
 package declares it as a required manifest interface.
 
+[`fes.fabric.de25-ata-paged`](packages/fabric/fes_fabric_de25_ata_paged.yaml)
+defines the demand-paged ATA hard-disk shared-window protocol for DE25 486
+cores (up to 2 GiB, 4,194,304 512-byte sectors, with BIOS CHS translation modes
+in `DiskCommit` word 7 bits 1:0). It supplies matching Verilog, C++ and Go
+constants; a DE25 486 package declares it as a required manifest interface
+alongside `fes.media.ata-disk` 1.0 and `fes.fabric.de25-hps-window` 1.0.
+
 The `emit-c` command supplies standalone numeric constant headers for fabric
 and ABI consumers such as the DE25 firmware diagnostics. ABI output contains
 only declared constants; it does not expand identity/interface metadata into
@@ -123,12 +131,15 @@ DE25 PR slot. [DE25 PR control](docs/de25-pr-control.md) specifies its base and
 persona identity checks, command completion and permanent fault rules. It
 does not admit physical programming or a production device backend.
 
-The programming registry contains `fes-gp-v1` for `fes.simple-game`,
-`fes.simple-computer`, `fes.application` and `fes.computer`, plus the diagnostic-only
-`development-contained-v1`. Conventional game profile/source pins and the
-MiSTer programming/ABI pair are retired. Format-2 structural fixtures may
-still describe arbitrary ABIs; syntax validity does not confer activation
-support. Historical oracle records remain provenance.
+The [DE10 programming registry](packages/programming/de10_nano.yaml) pairs
+`fes-gp-v1` with `fes.simple-game`, `fes.simple-computer`, `fes.application`
+and `fes.computer`. It also declares the pinned MiSTer application
+profiles, including `mister-megacd-v1` and `mister-gba-v1` with `fes.application` major 1.
+The DE10 runtime verifies the exact Sega CD package and RBF before
+programming. The diagnostic-only `development-contained-v1` has no ABI pair.
+Format-2 structural fixtures may describe arbitrary ABIs. Syntax validity
+does not confer activation support. Historical oracle records remain
+provenance.
 
 The DE25 registry pairs `de25-hps-first-v1` with `fes.computer` major1 and
 `de25-linux-menu-v1` with `fes.application` major1 on the SCS board part.
@@ -170,6 +181,10 @@ PIO in the existing ClosedOnly mode or an explicitly bound SharedPio mode.
 The shared mode requires trusted cold/master composition; the default provider
 is unbound and no composed boot profile is selected. See the lease contract
 for dynamic data-containment flags and retained-failure behavior.
+
+The [live C64 control observation](docs/embedded-c64-scope.md) binds a
+running shared-shell C64 and its control-only bridge to one confirmed MAC0
+generation for bounded local accesses.
 
 The [fixed firmware MAC lease](docs/embedded-mac.md) uses a private generation,
 separate grant/confirmation and an independent drain callback for a permanently
