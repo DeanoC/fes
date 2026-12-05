@@ -306,9 +306,10 @@ the 21 files this branch changes under `sources/misteross` is under one of
 
 ### Main merged (5 December 2026)
 
-`origin/main` merged into `34fec72d`. The merge changes, among the shared DE25
-and SDRAM sources, only `boards/de25nano/pc386/build.py`, the machine and pc386
-producers and `scripts/yosys_netlist.py`, none of which the RAM tester
-producer reads, so the B2 to B4 packages stand. B6 is unchanged after the
-merge. At the merged head the unit tests (18), `sim_fes_sdram.py --tier full`
+`origin/main` merged into `34fec72d`. Among the shared DE25 and SDRAM sources
+the merge changes `boards/de25nano/pc386/build.py`, `scripts/yosys_netlist.py`,
+the pc386 producer and `build_machine_package.py`. The RAM tester producer
+imports the last: main gave it a `gpu_router` setting whose default stays HIP.
+The two packages are rebuilt at the merged head to show whether they move
+(below). B6 is unchanged after the merge. At the merged head the unit tests (18), `sim_fes_sdram.py --tier full`
 (87 cases), `ramtest/sim.py --case sdram` and `ramtest_managed/sim.py` pass.
