@@ -2,6 +2,7 @@
 #include "native/mister_cartridge.hpp"
 #include "native/video_recipe.hpp"
 #include "native/diagnostic.hpp"
+#include "native/fes_gp.hpp"
 #include "native/hardware.hpp"
 #include <chrono>
 #include <cctype>
@@ -412,6 +413,14 @@ Error MisterCartridgeDriver::LoadGba(const std::vector<std::uint8_t>& bytes,
 		[](std::uint8_t byte) { return byte == 0xff; });
 	if (rtc && !fresh_rtc && !HasGbaRtcFooter(*backup))
 		return {ErrorCode::invalid_request, "invalid stored GBA RTC sector"};
+	std::time_t rtc_now = 0;
+	std::tm rtc_local{};
+	auto sample_synchronized_rtc_clock = [&]() {
+		return clock_ && clock_->WallTime(&rtc_now, &rtc_local) && rtc_now > 0 &&
+			static_cast<std::uint64_t>(rtc_now) <= UINT32_MAX && WallClockSynced(rtc_local);
+	};
+	if (rtc && !sample_synchronized_rtc_clock())
+		return {ErrorCode::io_failed, "GBA RTC needs a synchronized kit wall clock"};
 	auto error = spi_.Exchange(kUserIoTarget, {0x39, 0}, nullptr, deadline);
 	if (error.ok()) error = spi_.Exchange(kFileIoTarget, {0x55, 1}, nullptr, deadline);
 	if (error.ok()) error = spi_.Exchange(kFileIoTarget, {0x56, 0x2e47, 0x4241}, nullptr, deadline);
@@ -425,16 +434,13 @@ Error MisterCartridgeDriver::LoadGba(const std::vector<std::uint8_t>& bytes,
 		std::vector<std::uint8_t> restore(kGbaRestoreBytes, 0xff);
 		std::copy(backup->begin(), backup->end(), restore.begin());
 		if (rtc) {
-			std::time_t now;
-			std::tm local{};
-			if (!clock_ || !clock_->WallTime(&now, &local) || now <= 0 ||
-				static_cast<std::uint64_t>(now) > UINT32_MAX) {
-				error = {ErrorCode::io_failed, "GBA RTC needs the kit wall clock"};
+			if (!sample_synchronized_rtc_clock()) {
+				error = {ErrorCode::io_failed, "GBA RTC needs a synchronized kit wall clock"};
 			} else {
-				const auto seconds = static_cast<std::uint32_t>(now);
+				const auto seconds = static_cast<std::uint32_t>(rtc_now);
 				// Elapsed time uses UTC seconds so timezone and DST changes
 				// do not move a restored cartridge calendar.
-				if (fresh_rtc) SeedGbaRtc(restore, local, seconds);
+				if (fresh_rtc) SeedGbaRtc(restore, rtc_local, seconds);
 				error = spi_.Exchange(kUserIoTarget,
 					{0x24, std::uint16_t(seconds), std::uint16_t(seconds >> 16)}, nullptr, deadline);
 			}

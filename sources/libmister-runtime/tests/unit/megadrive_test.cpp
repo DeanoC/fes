@@ -356,10 +356,11 @@ void TestGbaFlashRtc()
 	class RtcClock final : public Clock {
 	public:
 		std::time_t seconds = 0x6932c8e5;
+		int year_since_1900 = 126;
 		std::uint64_t NowMs() const override { return 0; }
 		bool WallTime(std::time_t* now, std::tm* local) const override {
 			*now = seconds;
-			local->tm_year = 126;
+			local->tm_year = year_since_1900;
 			local->tm_mon = 11;
 			local->tm_mday = 5;
 			local->tm_wday = 6;
@@ -391,6 +392,14 @@ void TestGbaFlashRtc()
 	assert(!driver.LoadGba(rom, stage, &backup, 100).ok());
 	assert(wire.requests.empty());
 	backup[0] = 0xff;
+	clock.seconds = 5;
+	clock.year_since_1900 = 70;
+	const auto unsynced_fresh_clock = driver.LoadGba(rom, stage, &backup, 100);
+	assert(unsynced_fresh_clock.code == ErrorCode::io_failed &&
+		unsynced_fresh_clock.message == "GBA RTC needs a synchronized kit wall clock");
+	assert(wire.requests.empty());
+	clock.seconds = 0x6932c8e5;
+	clock.year_since_1900 = 126;
 	assert(driver.LoadGba(rom, stage, &backup, 100).ok());
 	assert(wire.requests[5] == Words({0x24, 0xc8e5, 0x6932}));
 	assert(wire.requests[6] == Words({0x1d, 512, 2, 0, 0}));
@@ -409,6 +418,18 @@ void TestGbaFlashRtc()
 	driver.BeginSession();
 	assert(driver.Identify({}, 100).error.ok());
 	wire.requests.clear();
+	clock.seconds = 5;
+	clock.year_since_1900 = 70;
+	const auto unsynced_saved_clock = driver.LoadGba(rom, stage, &read, 100);
+	assert(unsynced_saved_clock.code == ErrorCode::io_failed &&
+		unsynced_saved_clock.message == "GBA RTC needs a synchronized kit wall clock");
+	assert(wire.requests.empty());
+
+	driver.BeginSession();
+	assert(driver.Identify({}, 100).error.ok());
+	wire.requests.clear();
+	clock.year_since_1900 = 126;
+	clock.seconds = 0x6932c8e5;
 	clock.seconds += 300;
 	assert(driver.LoadGba(rom, stage, &read, 100).ok());
 	assert(wire.requests[5] == Words({0x24, 0xca11, 0x6932}));

@@ -1675,8 +1675,10 @@ MENU.
 For admitted 16 MiB Pokémon Ruby, Sapphire and Emerald cartridges with
 128 KiB Flash and the RTC signature, the Flash record includes the stock
 core's final 512-byte RTC sector. The runtime samples the kit wall clock
-before release and seeds the BCD calendar on a new save. On relaunch it
-supplies a new UTC timestamp while restoring the previous sector, so the
-core advances the saved calendar by elapsed seconds. The RTC layout is
+before release and seeds the BCD calendar on a new save. It rejects a clock
+before the shared 2026-01-01 synchronization floor, including positive epoch
+timestamps from an unsynchronized kit. On relaunch it supplies a new UTC
+timestamp while restoring the previous sector, so the core advances the saved
+calendar by elapsed seconds. The RTC layout is
 not interchangeable with a Flash-only record. Other RTC cartridge
 combinations and external BIOS are outside this profile.
