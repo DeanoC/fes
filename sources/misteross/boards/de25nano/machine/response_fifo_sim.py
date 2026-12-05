@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Simulate a generated DE25 project's response FIFO in register and memory-block storage.
 
-machine/board.py's response FIFO storage sets USE_MEMORY_BLOCKS on two generated FIFOs. This runs
+pc386's RegisteredBoard.generate sets USE_MEMORY_BLOCKS on two generated FIFOs. This runs
 the project's own generated altera_avalon_sc_fifo at both shapes (274 bits by 193 with packets, and
 295 bits by 16 without) under random traffic, four million clocks each:
 
@@ -20,22 +20,36 @@ Example:
 """
 from pathlib import Path
 import argparse
+import importlib.util
 import re
 import subprocess
 import sys
 import tempfile
 
+HERE = Path(__file__).resolve().parent
+
+
+def load_model_shapes():
+    build = HERE.parent / "pc386/build.py"
+    spec = importlib.util.spec_from_file_location("de25_pc386_response_fifo_sim_shapes", build)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.RESPONSE_FIFO_SIM_SHAPES
+
+
+MODELED_SHAPES = load_model_shapes()
+
 PAIR = r'''// Two copies of each generated FIFO, register storage against memory blocks, same stimulus.
-module pair #(parameter int W = 8, D = 16, PK = 0, VARIANT = 0) (input logic clk, reset, in_valid, sop, eop, out_ready,
+module pair #(parameter int W = 8, B = 8, S = 1, D = 16, C = 0, E = 0, PK = 0, F = 0, L = 1, SF = 0, R = 1) (input logic clk, reset, in_valid, sop, eop, out_ready,
                                                               input logic [W-1:0] din, output logic bad);
     logic [1:0] in_ready, out_valid, osop, oeop;
     logic [1:0][W-1:0] dout;
     for (genvar m = 0; m < 2; m++) begin : g
-        if (VARIANT == 0) begin : p
-            FIFO_MODULE #(.SYMBOLS_PER_BEAT(1), .BITS_PER_SYMBOL(W), .FIFO_DEPTH(D),
-                .CHANNEL_WIDTH(0), .ERROR_WIDTH(0), .USE_PACKETS(PK), .USE_FILL_LEVEL(0), .EMPTY_LATENCY(1),
-                .USE_MEMORY_BLOCKS(m), .USE_STORE_FORWARD(0), .USE_ALMOST_FULL_IF(0), .USE_ALMOST_EMPTY_IF(0),
-                .EMPTY_WIDTH(1), .MEM_TYPE("M20K"), .SYNC_RESET(1)) f (
+        begin : p
+        FIFO_MODULE #(.SYMBOLS_PER_BEAT(S), .BITS_PER_SYMBOL(B), .FIFO_DEPTH(D),
+                .CHANNEL_WIDTH(C), .ERROR_WIDTH(E), .USE_PACKETS(PK), .USE_FILL_LEVEL(F), .EMPTY_LATENCY(L),
+                .USE_MEMORY_BLOCKS(m), .USE_STORE_FORWARD(SF), .USE_ALMOST_FULL_IF(0), .USE_ALMOST_EMPTY_IF(0),
+                .EMPTY_WIDTH(1), .MEM_TYPE("M20K"), .SYNC_RESET(R)) f (
                 .clk, .reset, .in_data(din), .in_valid, .in_ready(in_ready[m]), .in_startofpacket(sop), .in_endofpacket(eop),
                 .out_data(dout[m]), .out_valid(out_valid[m]), .out_ready, .out_startofpacket(osop[m]), .out_endofpacket(oeop[m]),
                 .csr_address(2'b0), .csr_read(1'b0), .csr_write(1'b0), .csr_readdata(), .csr_writedata(32'b0),
@@ -50,10 +64,12 @@ endmodule
 module tb;
     logic clk = 0, reset = 1;
     logic in_valid, sop, eop, out_ready;
-    logic [294:0] din;
+    logic [@MAX_WIDTH_MINUS_ONE@:0] din;
     logic [1:0] bad;
-    pair #(.W(274), .D(193), .PK(1), .VARIANT(0)) p (.clk, .reset, .in_valid, .sop, .eop, .out_ready, .din(din[273:0]), .bad(bad[0]));
-    pair #(.W(295), .D(16), .PK(0), .VARIANT(0)) a (.clk, .reset, .in_valid, .sop, .eop, .out_ready, .din, .bad(bad[1]));
+    pair #(.W(@PERIPH_WIDTH@), .B(@PERIPH_BITS@), .S(@PERIPH_SYMBOLS@), .D(@PERIPH_DEPTH@), .C(@PERIPH_CHANNEL@), .E(@PERIPH_ERROR@), .PK(@PERIPH_PACKETS@), .F(@PERIPH_FILL@), .L(@PERIPH_LATENCY@), .SF(@PERIPH_STORE_FORWARD@), .R(@PERIPH_SYNC_RESET@)) p
+        (.clk, .reset, .in_valid, .sop, .eop, .out_ready, .din(din[@PERIPH_WIDTH_MINUS_ONE@:0]), .bad(bad[0]));
+    pair #(.W(@AXI_WIDTH@), .B(@AXI_BITS@), .S(@AXI_SYMBOLS@), .D(@AXI_DEPTH@), .C(@AXI_CHANNEL@), .E(@AXI_ERROR@), .PK(@AXI_PACKETS@), .F(@AXI_FILL@), .L(@AXI_LATENCY@), .SF(@AXI_STORE_FORWARD@), .R(@AXI_SYNC_RESET@)) a
+        (.clk, .reset, .in_valid, .sop, .eop, .out_ready, .din(din[@AXI_WIDTH_MINUS_ONE@:0]), .bad(bad[1]));
     int settle = 8; int S = 8; initial void'($value$plusargs("S=%d", S)); int errors = 0, phase = 0, wr = 0, rd = 0, fulls = 0;
     always #5 clk = !clk;
     always @(negedge clk) begin
@@ -63,7 +79,7 @@ module tb;
         out_ready = phase == 0 ? ($urandom_range(0, 9) == 0) : phase == 1 ? ($urandom_range(0, 3) == 0) : phase == 2 ? 1'b1 : phase == 5 ? 1'b1 : $urandom_range(0, 1);
         if (reset) settle = S; else if (settle != 0) settle--;
         if (settle != 0) in_valid = 1'b0;   // the FIFO registers its reset
-        din = 295'({$urandom, $urandom, $urandom, $urandom, $urandom, $urandom, $urandom, $urandom, $urandom, $urandom});
+        din = @MAX_WIDTH@'({$urandom, $urandom, $urandom, $urandom, $urandom, $urandom, $urandom, $urandom, $urandom, $urandom});
         sop = $urandom_range(0, 3) == 0; eop = $urandom_range(0, 3) == 0;
         if ($urandom_range(0, 199999) == 0) reset = 1; else if (reset && $urandom_range(0, 3) == 0) reset = 0;
     end
@@ -83,12 +99,13 @@ endmodule
 '''
 MODEL = r'''// Each generated FIFO, in each storage mode, against a queue: it must hand back exactly what it accepted,
 // in order, with the packet marks, and hold its output while valid and not taken.
-module one #(parameter int W = 8, D = 16, PK = 0, M = 0) (input logic clk, reset, in_valid, sop, eop, out_ready, input logic [W-1:0] din);
+module one #(parameter int W = 8, B = 8, S = 1, D = 16, C = 0, E = 0, PK = 0, F = 0, L = 1, SF = 0, R = 1, M = 0)
+        (input logic clk, reset, in_valid, sop, eop, out_ready, input logic [W-1:0] din);
     logic in_ready, out_valid, osop, oeop; logic [W-1:0] dout;
-    FIFO_MODULE #(.SYMBOLS_PER_BEAT(1), .BITS_PER_SYMBOL(W), .FIFO_DEPTH(D),
-        .CHANNEL_WIDTH(0), .ERROR_WIDTH(0), .USE_PACKETS(PK), .USE_FILL_LEVEL(0), .EMPTY_LATENCY(1),
-        .USE_MEMORY_BLOCKS(M), .USE_STORE_FORWARD(0), .USE_ALMOST_FULL_IF(0), .USE_ALMOST_EMPTY_IF(0),
-        .EMPTY_WIDTH(1), .MEM_TYPE("M20K"), .SYNC_RESET(1)) f (
+    FIFO_MODULE #(.SYMBOLS_PER_BEAT(S), .BITS_PER_SYMBOL(B), .FIFO_DEPTH(D),
+        .CHANNEL_WIDTH(C), .ERROR_WIDTH(E), .USE_PACKETS(PK), .USE_FILL_LEVEL(F), .EMPTY_LATENCY(L),
+        .USE_MEMORY_BLOCKS(M), .USE_STORE_FORWARD(SF), .USE_ALMOST_FULL_IF(0), .USE_ALMOST_EMPTY_IF(0),
+        .EMPTY_WIDTH(1), .MEM_TYPE("M20K"), .SYNC_RESET(R)) f (
         .clk, .reset, .in_data(din), .in_valid, .in_ready, .in_startofpacket(sop), .in_endofpacket(eop),
         .out_data(dout), .out_valid, .out_ready, .out_startofpacket(osop), .out_endofpacket(oeop),
         .csr_address(2'b0), .csr_read(1'b0), .csr_write(1'b0), .csr_readdata(), .csr_writedata(32'b0),
@@ -115,14 +132,17 @@ module one #(parameter int W = 8, D = 16, PK = 0, M = 0) (input logic clk, reset
             if (q.size() > maxfill) maxfill = q.size();
         end
     end
-    final $display("RESULT model W%0d D%0d M%0d writes %0d reads %0d held %0d latency1 %0d other %0d errors %0d", W, D, M, wr, rd, maxfill, lat1, latn, errors);
+    final $display("RESULT model W %0d B %0d S %0d D %0d C %0d E %0d PK %0d F %0d L %0d SF %0d R %0d M %0d writes %0d reads %0d held %0d latency1 %0d other %0d errors %0d",
+        W, B, S, D, C, E, PK, F, L, SF, R, M, wr, rd, maxfill, lat1, latn, errors);
 endmodule
 module sb;
-    logic clk = 0, reset = 1, in_valid, sop, eop, out_ready; logic [294:0] din; int phase = 0, settle = 8; int S = 8; initial void'($value$plusargs("S=%d", S));
+    logic clk = 0, reset = 1, in_valid, sop, eop, out_ready; logic [@MAX_WIDTH_MINUS_ONE@:0] din; int phase = 0, settle = 8; int S = 8; initial void'($value$plusargs("S=%d", S));
     always #5 clk = !clk;
     for (genvar m = 0; m < 2; m++) begin : mode
-        one #(.W(274), .D(193), .PK(1), .M(m)) periph (.clk, .reset, .in_valid, .sop, .eop, .out_ready, .din(din[273:0]));
-        one #(.W(295), .D(16), .PK(0), .M(m)) axi (.clk, .reset, .in_valid, .sop, .eop, .out_ready, .din);
+        one #(.W(@PERIPH_WIDTH@), .B(@PERIPH_BITS@), .S(@PERIPH_SYMBOLS@), .D(@PERIPH_DEPTH@), .C(@PERIPH_CHANNEL@), .E(@PERIPH_ERROR@), .PK(@PERIPH_PACKETS@), .F(@PERIPH_FILL@), .L(@PERIPH_LATENCY@), .SF(@PERIPH_STORE_FORWARD@), .R(@PERIPH_SYNC_RESET@), .M(m)) periph
+            (.clk, .reset, .in_valid, .sop, .eop, .out_ready, .din(din[@PERIPH_WIDTH_MINUS_ONE@:0]));
+        one #(.W(@AXI_WIDTH@), .B(@AXI_BITS@), .S(@AXI_SYMBOLS@), .D(@AXI_DEPTH@), .C(@AXI_CHANNEL@), .E(@AXI_ERROR@), .PK(@AXI_PACKETS@), .F(@AXI_FILL@), .L(@AXI_LATENCY@), .SF(@AXI_STORE_FORWARD@), .R(@AXI_SYNC_RESET@), .M(m)) axi
+            (.clk, .reset, .in_valid, .sop, .eop, .out_ready, .din(din[@AXI_WIDTH_MINUS_ONE@:0]));
     end
     always @(negedge clk) begin
         if ($urandom_range(0, 4999) == 0) phase = $urandom_range(0, 5);
@@ -130,7 +150,7 @@ module sb;
         out_ready = phase == 0 ? ($urandom_range(0, 9) == 0) : phase == 1 ? ($urandom_range(0, 3) == 0) : phase == 2 ? 1'b1 : phase == 5 ? 1'b1 : $urandom_range(0, 1);
         if (reset) settle = S; else if (settle != 0) settle--;
         if (settle != 0) in_valid = 1'b0;   // the FIFO registers its reset
-        din = 295'({$urandom, $urandom, $urandom, $urandom, $urandom, $urandom, $urandom, $urandom, $urandom, $urandom});
+        din = @MAX_WIDTH@'({$urandom, $urandom, $urandom, $urandom, $urandom, $urandom, $urandom, $urandom, $urandom, $urandom});
         sop = $urandom_range(0, 3) == 0; eop = $urandom_range(0, 3) == 0;
 
     end
@@ -162,11 +182,42 @@ def ram_stub(text):
             ");\n  assign q_a = 0; assign q_b = 0; assign eccstatus = 0;\nendmodule\n")
 
 
+def _shape_tokens(shapes):
+    substitutions = {}
+    widths = {}
+    for label, name in (("AXI", "f2sdram_write"), ("PERIPH", "memory_cdc_read")):
+        shape = shapes[name]
+        width = int(shape["SYMBOLS_PER_BEAT"]) * int(shape["BITS_PER_SYMBOL"])
+        widths[label] = width
+        for key, token in (("BITS_PER_SYMBOL", "BITS"), ("SYMBOLS_PER_BEAT", "SYMBOLS"),
+                           ("FIFO_DEPTH", "DEPTH"), ("CHANNEL_WIDTH", "CHANNEL"),
+                           ("ERROR_WIDTH", "ERROR"), ("USE_PACKETS", "PACKETS"),
+                           ("USE_FILL_LEVEL", "FILL"), ("EMPTY_LATENCY", "LATENCY"),
+                           ("USE_STORE_FORWARD", "STORE_FORWARD"), ("SYNC_RESET", "SYNC_RESET")):
+            substitutions[f"@{label}_{token}@"] = shape[key]
+        substitutions[f"@{label}_WIDTH@"] = str(width)
+        substitutions[f"@{label}_WIDTH_MINUS_ONE@"] = str(width - 1)
+    max_width = max(widths.values())
+    substitutions["@MAX_WIDTH@"] = str(max_width)
+    substitutions["@MAX_WIDTH_MINUS_ONE@"] = str(max_width - 1)
+    return substitutions
+
+
+def rendered_benchmarks(shapes=MODELED_SHAPES):
+    substitutions = _shape_tokens(shapes)
+    rendered = []
+    for bench in (PAIR, MODEL):
+        for token, value in substitutions.items():
+            bench = bench.replace(token, value)
+        rendered.append(bench)
+    return rendered
+
+
 def run(project, verilator, settle, work):
     source, text, module = fifo_source(project)
     (work / "stub.sv").write_text(ram_stub(text))
     results = []
-    for name, bench, top in (("pair", PAIR, "tb"), ("model", MODEL, "sb")):
+    for (name, bench, top) in zip(("pair", "model"), rendered_benchmarks(), ("tb", "sb")):
         (work / f"{name}.sv").write_text(bench.replace("FIFO_MODULE", module))
         subprocess.run([str(verilator), "--binary", "--timing", "-Wno-fatal", "-Wno-WIDTH", "-Wno-UNOPTFLAT",
                         "-Wno-PINMISSING", "--top-module", top, "-Mdir", str(work / name), "-j", "8",
@@ -178,11 +229,13 @@ def run(project, verilator, settle, work):
     return results
 
 
-def check(results):
+def check(results, shapes=MODELED_SHAPES):
     """One pair line and four model lines, traffic in each, no error, and the depth each was given."""
     pair = [dict(zip(line.split()[2::2], map(int, line.split()[3::2]))) for line in results if " pair " in line]
-    model = [dict(zip(("W", "D", "M"), (int(f[1:]) for f in line.split()[2:5])),
-                  **dict(zip(line.split()[5::2], map(int, line.split()[6::2])))) for line in results if " model " in line]
+    model = [dict(zip(("W", "B", "S", "D", "C", "E", "PK", "F", "L", "SF", "R", "M"),
+                      map(int, line.split()[3:27:2])),
+                  **dict(zip(line.split()[26::2], map(int, line.split()[27::2]))))
+             for line in results if " model " in line]
     if len(pair) != 1 or len(model) != 4:
         raise ValueError("response FIFO simulation printed an unexpected summary")
     if pair[0]["errors"] or pair[0]["writes"] < 1000000 or pair[0]["full"] < 100000:
@@ -190,8 +243,18 @@ def check(results):
     for row in model:
         if row["errors"] or row["other"] or row["held"] != row["D"] or row["writes"] < 1000000 or not row["latency1"]:
             raise ValueError(f"response FIFO storage {row['M']} at depth {row['D']} differs from a queue")
-    if {(row["D"], row["M"]) for row in model} != {(16, 0), (16, 1), (193, 0), (193, 1)}:
-        raise ValueError("response FIFO simulation did not run both storages at both depths")
+    expected = set()
+    for shape in shapes.values():
+        width = int(shape["SYMBOLS_PER_BEAT"]) * int(shape["BITS_PER_SYMBOL"])
+        expected.update((width, int(shape["BITS_PER_SYMBOL"]), int(shape["SYMBOLS_PER_BEAT"]),
+                         int(shape["FIFO_DEPTH"]), int(shape["CHANNEL_WIDTH"]), int(shape["ERROR_WIDTH"]),
+                         int(shape["USE_PACKETS"]), int(shape["USE_FILL_LEVEL"]), int(shape["EMPTY_LATENCY"]),
+                         int(shape["USE_STORE_FORWARD"]), int(shape["SYNC_RESET"]), mode)
+                        for mode in (0, 1))
+    actual = {(row["W"], row["B"], row["S"], row["D"], row["C"], row["E"], row["PK"], row["F"],
+               row["L"], row["SF"], row["R"], row["M"]) for row in model}
+    if actual != expected:
+        raise ValueError("response FIFO simulation did not run both storages at the generated model shapes")
 
 
 def main(argv=None):

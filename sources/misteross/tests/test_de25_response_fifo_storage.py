@@ -47,6 +47,16 @@ endmodule
 """
 NAMES = ("qsys_top/altera_mm_interconnect_1920/synth/qsys_top_altera_mm_interconnect_1920_a.v",
          "peripheral_subsys/peripheral_subsys/altera_mm_interconnect_1920/synth/peripheral_subsys_altera_mm_interconnect_1920_b.v")
+SIM_FIFO_NAME = "qsys_top/subsys_hps_f2sdram_adapter_axi4_sub_agent.v"
+SIM_FIFO = """module qsys_top_axi_slave_ni;
+    altera_avalon_sc_fifo #(
+        .SYMBOLS_PER_BEAT (1), .BITS_PER_SYMBOL (295), .FIFO_DEPTH (WRITE_ACCEPTANCE_CAPABILITY),
+        .CHANNEL_WIDTH (0), .ERROR_WIDTH (0), .USE_PACKETS (0), .USE_FILL_LEVEL (0),
+        .EMPTY_LATENCY (1), .USE_STORE_FORWARD (0), .SYNC_RESET (1),
+        .USE_MEMORY_BLOCKS (USE_MEMORY_BLOCKS)
+    ) write_rsp_fifo (.clk(clk));
+endmodule
+"""
 
 
 class ResponseFifoStorage(unittest.TestCase):
@@ -56,6 +66,9 @@ class ResponseFifoStorage(unittest.TestCase):
             path = directory / "project" / name
             path.parent.mkdir(parents=True)
             path.write_text(text)
+        fifo = directory / "project" / SIM_FIFO_NAME
+        fifo.parent.mkdir(parents=True, exist_ok=True)
+        fifo.write_text(SIM_FIFO)
         return directory
 
     def test_only_the_named_instances_switch_changes(self):
@@ -83,6 +96,52 @@ class ResponseFifoStorage(unittest.TestCase):
         with self.assertRaises(ValueError):
             pc386.response_fifo_memory(AVALON + AVALON, instance, expected)
 
+    def test_generated_f2sdram_fifo_shape_matches_the_simulation_model(self):
+        directory = self.project()
+        self.assertEqual(pc386.verify_response_fifo_sim_shape(directory / "project"),
+                         pc386.RESPONSE_FIFO_SIM_SHAPES["f2sdram_write"])
+        for old, new in ((".BITS_PER_SYMBOL (295)", ".BITS_PER_SYMBOL (294)"),
+                         (".FIFO_DEPTH (WRITE_ACCEPTANCE_CAPABILITY)", ".FIFO_DEPTH (8)"),
+                         (".USE_PACKETS (0)", ".USE_PACKETS (1)"),
+                         (".EMPTY_LATENCY (1)", ".EMPTY_LATENCY (0)")):
+            directory = self.project()
+            fifo = directory / "project" / SIM_FIFO_NAME
+            fifo.write_text(SIM_FIFO.replace(old, new))
+            with self.subTest(old=old), self.assertRaisesRegex(ValueError, "shape differs"):
+                pc386.verify_response_fifo_sim_shape(directory / "project")
+
+    def test_simulation_benches_use_the_guarded_fifo_shapes(self):
+        simulation_path = ROOT / "boards/de25nano/machine/response_fifo_sim.py"
+        spec = importlib.util.spec_from_file_location("de25_response_fifo_sim_test", simulation_path)
+        simulation = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(simulation)
+        self.assertEqual(simulation.MODELED_SHAPES, pc386.RESPONSE_FIFO_SIM_SHAPES)
+        pair, model = simulation.rendered_benchmarks()
+        for shape in pc386.RESPONSE_FIFO_SIM_SHAPES.values():
+            total_width = int(shape["SYMBOLS_PER_BEAT"]) * int(shape["BITS_PER_SYMBOL"])
+            for bench in (pair, model):
+                self.assertIn(f".B({shape['BITS_PER_SYMBOL']})", bench)
+                self.assertIn(f".S({shape['SYMBOLS_PER_BEAT']})", bench)
+                self.assertIn(f".D({shape['FIFO_DEPTH']})", bench)
+                self.assertIn(f".PK({shape['USE_PACKETS']})", bench)
+                self.assertIn(f".L({shape['EMPTY_LATENCY']})", bench)
+                self.assertIn(f".W({total_width})", bench)
+        results = ["RESULT pair writes 1000000 reads 1000000 full 100000 errors 0"]
+        for shape in pc386.RESPONSE_FIFO_SIM_SHAPES.values():
+            width = int(shape["SYMBOLS_PER_BEAT"]) * int(shape["BITS_PER_SYMBOL"])
+            for mode in (0, 1):
+                results.append(
+                    f"RESULT model W {width} B {shape['BITS_PER_SYMBOL']} S {shape['SYMBOLS_PER_BEAT']} "
+                    f"D {shape['FIFO_DEPTH']} C {shape['CHANNEL_WIDTH']} E {shape['ERROR_WIDTH']} "
+                    f"PK {shape['USE_PACKETS']} F {shape['USE_FILL_LEVEL']} L {shape['EMPTY_LATENCY']} "
+                    f"SF {shape['USE_STORE_FORWARD']} R {shape['SYNC_RESET']} M {mode} "
+                    f"writes 1000000 reads 1000000 held {shape['FIFO_DEPTH']} latency1 1 other 0 errors 0")
+        simulation.check(results)
+        wrong_shape = results.copy()
+        wrong_shape[1] = wrong_shape[1].replace("W 295", "W 294", 1)
+        with self.assertRaisesRegex(ValueError, "generated model shapes"):
+            simulation.check(wrong_shape)
+
     def test_apply_retains_the_generated_files_and_verify_reproduces_them(self):
         directory = self.project()
         receipt = pc386.apply_response_fifo_storage(directory)
@@ -106,6 +165,9 @@ class ResponseFifoStorage(unittest.TestCase):
             path = directory / "project" / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(text)
+        fifo = directory / "project" / SIM_FIFO_NAME
+        fifo.parent.mkdir(parents=True, exist_ok=True)
+        fifo.write_text(SIM_FIFO)
         registered = pc386.RegisteredBoard(types.SimpleNamespace(generate=lambda *args: None))
         registered.generate(None, output, None, None, None, None, None, None)
         receipt = pc386.verify_response_fifo_storage(directory)

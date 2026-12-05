@@ -76,6 +76,22 @@ def generated_response_fifos(output):
             '  .SYNC_RESET (1)\n'
             ') subsys_hps_f2sdram_adapter_axi4_sub_agent ();\n'
             'endmodule\n'),
+        'qsys_top/subsys_hps_f2sdram_adapter_axi4_sub_agent.v': (
+            'module qsys_top_axi_slave_ni;\n'
+            'sc_fifo #(\n'
+            '  .SYMBOLS_PER_BEAT (1),\n'
+            '  .BITS_PER_SYMBOL (295),\n'
+            '  .FIFO_DEPTH (WRITE_ACCEPTANCE_CAPABILITY),\n'
+            '  .CHANNEL_WIDTH (0),\n'
+            '  .ERROR_WIDTH (0),\n'
+            '  .USE_PACKETS (0),\n'
+            '  .USE_FILL_LEVEL (0),\n'
+            '  .EMPTY_LATENCY (1),\n'
+            '  .USE_STORE_FORWARD (0),\n'
+            '  .SYNC_RESET (1),\n'
+            '  .USE_MEMORY_BLOCKS (USE_MEMORY_BLOCKS)\n'
+            ') write_rsp_fifo ();\n'
+            'endmodule\n'),
         'peripheral_subsys/peripheral_subsys/altera_mm_interconnect_fixture/synth/peripheral_fixture.v': (
             'module fixture ();\n'
             'sc_fifo #(\n'
