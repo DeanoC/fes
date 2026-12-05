@@ -573,7 +573,9 @@ func TestSetupFoldersClearsSkipOnConfigureAndConsumesPatchScan(t *testing.T) {
 	if !r.Input("sort") {
 		t.Fatal("expected sort (X) to skip Spectrum")
 	}
-	stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "Skipped: add a folder any time in Settings\n") })
+	stepUntil(t, r, func(f Frame) bool {
+		return strings.Contains(frameText(f), "Skipped: add a folder any time in Settings\n")
+	})
 
 	// Simulated Games folders pick + resume: configured root arrives and clears the skip.
 	svc.mu.Lock()

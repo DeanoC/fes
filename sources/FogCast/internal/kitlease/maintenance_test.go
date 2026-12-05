@@ -478,10 +478,10 @@ func TestPlannedReplacementFailsClosedOnMismatchOrCleanupError(t *testing.T) {
 	req := ClaimRequest{RequestID: strings.Repeat("a", 64), Owner: "kit-software-supervisor", Purpose: "kit-software-activation"}
 	cred := strings.Repeat("b", 64)
 	cases := []struct {
-		name      string
-		opt       Option
-		preState  string
-		cleanErr  error
+		name     string
+		opt      Option
+		preState string
+		cleanErr error
 	}{
 		{"wrong-credential", WithExpectedMaintenance(req, strings.Repeat("9", 64)), "ready", nil},
 		{"wrong-operation", WithExpectedMaintenance(ClaimRequest{RequestID: strings.Repeat("f", 64), Owner: req.Owner, Purpose: req.Purpose}, cred), "ready", nil},

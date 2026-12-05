@@ -328,7 +328,7 @@ func TestStagedFloppiesResolveFromTheKitStore(t *testing.T) {
 		t.Fatal("floppy-sized hard disk resolved")
 	}
 	// A: cannot read the 1.2M disk, and an unstaged disk is refused.
-	wrong :=&protocol.LibraryMachineBinding{GameID: "msdos-622", Floppies: []protocol.StagedFloppy{{Unit: protocol.PcFloppyUnitA, SHA256: b}}}
+	wrong := &protocol.LibraryMachineBinding{GameID: "msdos-622", Floppies: []protocol.StagedFloppy{{Unit: protocol.PcFloppyUnitA, SHA256: b}}}
 	if _, err := r.resolveStagedFloppies(wrong); err == nil || !strings.Contains(err.Message, "put it in B:") {
 		t.Fatal(err)
 	}

@@ -18,10 +18,10 @@ type fakeCatalogSvc struct {
 
 type fakeOnboardingCatalogSvc struct {
 	*fakeCatalogSvc
-	foldersByCore  map[string][]CatalogFolderMatch
-	detectedCalls  []string
-	addedFolders   []string
-	addErr         error
+	foldersByCore map[string][]CatalogFolderMatch
+	detectedCalls []string
+	addedFolders  []string
+	addErr        error
 }
 
 func (f *fakeOnboardingCatalogSvc) DetectCoreFolders(_ context.Context, sourceID, coreID string) ([]CatalogFolderMatch, error) {
