@@ -3,12 +3,14 @@
 // window. Choose refill timing explicitly so the linear PC stays unchanged
 // as a DMA write or A20 transition makes old physical bytes unavailable.
 module scalar_fetch_tb;
-    logic clk, reset, a20m, store_pulse, snoop, if_ready, mem_ready, io_ready;
+    logic clk, reset, a20m, store_pulse, snoop, if_ready, mem_ready, io_ready, front_block;
     logic [27:0] store_line, snoop_line, requested;
     logic [127:0] if_data, bytes;
     logic [4:0] count;
     logic [55:0] insn_tail;
     logic [5:0] insn_extent;
+    logic insn_any, insn_full, insn_locked;
+    logic [4:0] insn_held_count;
     logic [31:0] pc, eip, eax, mem_addr;
     logic [15:0] port;
     logic [1:0] retired;
@@ -26,14 +28,15 @@ module scalar_fetch_tb;
     pcp5_fetch_window fetch (
         .clk,.reset,.pc,.head(translate(pc[31:4])),.ahead(translate(pc[31:4]+28'd1)),.head_valid(1'b1),.ahead_valid(1'b1),
         .snoop,.snoop_line,.store_pulse,.store_line,.data_valid(mem_valid),.data_ready(mem_ready && mem_valid),
-        .if_valid,.requested_line(requested),.if_ready,.if_data,.insn_bytes(bytes),.insn_count(count),.insn_tail,.insn_extent
+        .if_valid,.requested_line(requested),.if_ready,.if_data,.insn_bytes(bytes),.insn_count(count),.insn_tail,.insn_extent,
+        .insn_any,.insn_full,.insn_locked,.insn_held_count
     );
     pcp5_system_exec cpu (
         .mem_lock(),.mem_user(),.mem_write_intent(),
         .irq_enter(1'b0),.irq_vector(8'd0),.irq_shadow(),.x87_irq13(),.last_vector(),
         .clk,.protected_irq_enable(),.fetch_required(),.reset,.pair_enable(1'b0),.fetch_addr(pc),.eip,.fetch_base(),.insn_bytes(bytes),.insn_count(count),
-        .insn_tail,.insn_extent,
-        .front_block(1'b0),.fetch_invalidate(store_pulse || snoop),
+        .insn_tail,.insn_extent,.insn_any,.insn_full,.insn_locked,.insn_held_count,
+        .front_block,.fetch_invalidate(store_pulse || snoop),
         .mem_valid,.mem_write(),.mem_addr,.mem_wdata(),.mem_be(),.mem_span(),.mem_ready,.mem_fault(1'b0),
         .fetch_exception(1'b0),.fault_linear(32'd0),.fault_code(4'd0),
         .mem_rdata(32'h5678),.io_valid,.io_write,.io_port(port),.io_size(),.io_wdata(),.io_ready,.io_rdata(32'd0),
@@ -43,6 +46,13 @@ module scalar_fetch_tb;
 
     task automatic tick;
         #2; clk=1; #2; clk=0; #1;
+        if (insn_locked ? insn_held_count != count :
+            (insn_any != (count != 0) || insn_full != (count == 16)))
+            $fatal(1,"window extent predicates disagree with its count");
+        if (cpu.matching_packet &&
+            (cpu.boot_extent_enough != (cpu.boot_live_count >= cpu.boot_count) ||
+             cpu.boot_extent_changed != (cpu.boot_live_count != cpu.boot_count)))
+            $fatal(1,"scalar extent predicates disagree with the previous admission");
     endtask
 
     task automatic fill(input logic [27:0] line, input logic [127:0] data);
@@ -52,7 +62,7 @@ module scalar_fetch_tb;
     endtask
 
     task automatic start_at_boundary;
-        if_ready=0; io_ready=0; mem_ready=0; a20m=0; snoop=0; store_pulse=0;
+        if_ready=0; io_ready=0; mem_ready=0; a20m=0; snoop=0; store_pulse=0; front_block=0;
         reset=1; tick(); reset=0; #1;
         // Reset alias at FFFF:FFF0, far jump to FFFF:002E.
         fill(28'hffff,128'hffff002eea);
@@ -111,12 +121,12 @@ module scalar_fetch_tb;
             for (int n=0;n<8 && !io_valid;n++) tick();
             if (!io_valid || !io_write || port!=16'h42) $fatal(1,"missing OUT");
             tick();
-            a20m=1; #1;
+            a20m=1; front_block=1; #1;
             repeat (3) begin
                 if (!io_valid || port!=16'h42 || retired!=0 || count!=0) $fatal(1,"changed outstanding OUT");
                 tick();
             end
-            io_ready=1; tick();
+            io_ready=1; tick(); front_block=0;
             expect_result(16'd0,32'h30);
         end else if (scenario=="memory") begin
             fill(HEAD,128'h00a1 << 112); // MOV AX,[4000h], then an unrelated fetch invalidation

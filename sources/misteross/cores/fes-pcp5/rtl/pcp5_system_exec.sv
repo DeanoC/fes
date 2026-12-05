@@ -14,6 +14,8 @@ module pcp5_system_exec (
     input logic [4:0] insn_count,
     input logic [55:0] insn_tail,
     input logic [5:0] insn_extent,
+    input logic insn_any, insn_full, insn_locked,
+    input logic [4:0] insn_held_count,
     input logic front_block, fetch_invalidate,
     output logic [4:0] fetch_required,
     output logic mem_valid, mem_write, mem_write_intent, mem_lock, mem_user,
@@ -338,8 +340,21 @@ module pcp5_system_exec (
 `ifdef PCP5_HIGH_CLOCK
     // A previous PC or mode's decoded length cannot request an ahead page.
     wire [4:0] scalar_need = matching_packet ? boot_need : 5'd0;
+    logic packet_fits_head, packet_equals_head;
+    wire [5:0] packet_capture_end = {1'b0,boot_live_count} + {2'b0,boot_fetch[3:0]};
+    // At a matching linear PC an unlocked window has no bytes, only the
+    // remaining head bytes, or all sixteen bytes. Record the comparison
+    // with the head's extent on capture instead of comparing two live
+    // counts before each issue. A held window uses its saved count directly,
+    // even if its capture was for a different PC.
+    wire boot_extent_enough = !front_block && (insn_locked ? insn_held_count >= boot_count :
+                                               insn_any && (insn_full || packet_fits_head));
+    wire boot_extent_changed = front_block || (insn_locked ? insn_held_count != boot_count :
+                                                 !insn_any || (insn_full ? boot_count != 5'd16 : !packet_equals_head));
 `else
     wire [4:0] scalar_need = boot_need;
+    wire boot_extent_enough = boot_live_count >= boot_count;
+    wire boot_extent_changed = boot_live_count != boot_count;
 `endif
     assign fetch_required = flat_active ? (front_visible && flat_need <= front_room ? flat_need : 5'd0) : scalar_need;
     always_ff @(posedge clk) begin
@@ -348,7 +363,7 @@ module pcp5_system_exec (
             io_held <= 0;
         end else begin
             io_held <= io_valid && !io_ready;
-            if (!matching_packet || boot_retire || (boot_boundary && !io_held && boot_live_count != boot_count)) begin
+            if (!matching_packet || boot_retire || (boot_boundary && !io_held && boot_extent_changed)) begin
                 packet_valid <= boot_live_count != 0;
                 packet_pc <= boot_fetch;
                 boot_count <= boot_live_count;
@@ -358,11 +373,13 @@ module pcp5_system_exec (
                 packet_read_b <= capture_header.read_b;
 `ifdef PCP5_HIGH_CLOCK
                 packet_addr_shape <= pcp5_scalar_decode::decode_addr_shape(capture_header);
+                packet_fits_head <= (packet_capture_end <= 6'd16);
+                packet_equals_head <= (packet_capture_end == 6'd16);
 `endif
             end
         end
     end
-    wire [4:0] scalar_count = matching_packet && !boot_retire && (io_held || boot_live_count >= boot_count) ? boot_count : 5'd0;
+    wire [4:0] scalar_count = matching_packet && !boot_retire && (io_held || boot_extent_enough) ? boot_count : 5'd0;
     pcp5_boot16 scalar (
         .clk,.reset,.irq_enter,.irq_vector,.protected_irq_enable,.reclaim,.reclaim_ip(flat_fetch),.reclaim_shadow(flat_shadow),.irq_shadow(boot_shadow),.last_vector,.fetch_addr(boot_fetch),.insn_bytes(boot_bytes),.insn_count(scalar_count),.fetch_required(boot_need),.reg_a(read_a),.reg_b(read_b),
         .packet_read_a,.packet_read_b,.code32(boot_code32),

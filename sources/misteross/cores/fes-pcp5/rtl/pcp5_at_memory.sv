@@ -27,6 +27,8 @@ module pcp5_at_memory #(
     output logic [4:0] insn_count,
     output logic [55:0] insn_tail,
     output logic [5:0] insn_extent,
+    output logic insn_any, insn_full, insn_locked,
+    output logic [4:0] insn_held_count,
     output logic fetch_mmio, fetch_class_ready, fetch_executable,
     input logic cpu_valid, cpu_write, cpu_write_intent,
     input logic [31:0] cpu_addr, cpu_wdata,
@@ -174,7 +176,8 @@ module pcp5_at_memory #(
         .data_valid(cpu_valid),.data_ready(cpu_ready),
         .if_valid(fetch_request),.requested_line(fetch_line),
         .if_ready(if_cached ? cache_if_ready : if_kind == OPEN_BUS),
-        .if_data(if_cached ? cache_if_data : {128{1'b1}}),.insn_bytes,.insn_count,.insn_tail,.insn_extent
+        .if_data(if_cached ? cache_if_data : {128{1'b1}}),.insn_bytes,.insn_count,.insn_tail,.insn_extent,
+        .insn_any,.insn_full,.insn_locked,.insn_held_count
     );
 
     typedef enum logic [1:0] {AVAILABLE, TRANSFER, MMIO_RESPONSE, CPU_READ_RESPONSE} phase_t;

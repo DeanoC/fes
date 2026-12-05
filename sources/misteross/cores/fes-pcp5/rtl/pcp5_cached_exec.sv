@@ -29,7 +29,8 @@ module pcp5_cached_exec (
         .clk,.reset,.pc,.head(pc[31:4]),.ahead(pc[31:4]+28'd1),.head_valid(1'b1),.ahead_valid(1'b1),
         .snoop,.snoop_line,.store_pulse,.store_line,.data_valid,.data_ready,
         .if_valid,.requested_line,.if_ready,.if_data,
-        .insn_bytes(window_bytes),.insn_count(window_count),.insn_tail(),.insn_extent()
+        .insn_bytes(window_bytes),.insn_count(window_count),.insn_tail(),.insn_extent(),
+        .insn_any(),.insn_full(),.insn_locked(),.insn_held_count()
     );
     pcp5_exec exec (
         .bounded_x87(1'b0),.fp_cr0(3'd0),.fp_cs(16'd0),.fp_ds(16'd0),.fp_ss(16'd0),
@@ -72,7 +73,9 @@ module pcp5_fetch_window (
     output logic [127:0] insn_bytes,
     output logic [4:0] insn_count,
     output logic [55:0] insn_tail,
-    output logic [5:0] insn_extent
+    output logic [5:0] insn_extent,
+    output logic insn_any, insn_full, insn_locked,
+    output logic [4:0] insn_held_count
 );
     logic [127:0] line_buf [2];
     logic [27:0] line_tag [2];
@@ -89,11 +92,18 @@ module pcp5_fetch_window (
     wire [5:0] window_extent = !have_head ? 6'd0 :
                                (have_ahead ? 6'd32 : 6'd16) - {2'b0,pc[3:0]};
     wire [4:0] window_count = window_extent >= 6'd16 ? 5'd16 : window_extent[4:0];
+    wire window_full = have_head && (have_ahead || pc[3:0] == 0);
     logic locked;
     logic [127:0] locked_bytes;
     logic [4:0] locked_count;
     assign insn_bytes = locked ? locked_bytes : window[127:0];
     assign insn_count = locked ? locked_count : window_count;
+    // Live window predicates. A held packet uses the exact saved count
+    // instead, even if the currently addressed lines are different.
+    assign insn_any = have_head;
+    assign insn_full = window_full;
+    assign insn_locked = locked;
+    assign insn_held_count = locked_count;
     // A held operand may use its old bytes but cannot seed lookahead.
     assign insn_tail = window[183:128];
     assign insn_extent = locked ? 6'd0 : window_extent;
