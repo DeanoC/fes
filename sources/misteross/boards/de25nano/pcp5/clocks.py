@@ -15,9 +15,9 @@ BRINGUP = {'c0': 51, 'pll_ip': 'machine_pll_bringup.ip',
 # divider at or above 100 MHz (101.075269 MHz versus 97.916667 at C0=32).
 TARGET100 = {'c0': 31, 'pll_ip': 'machine_pll_target100.ip',
              'pll_ip_sha256': '341f552fd30551d11a20c8efaaae98e7685b958f51fcfd4dadaa21bb5ac5a5cc',
-             # Until the generated parent has been reviewed, project staging
-             # and simulation work, but the shared-reset pin check stops a fit.
-             'parent_sha256': None}
+             # Pro 26.3 generated the same reviewed window body and ten
+             # reset children as the bring-up parent.
+             'parent_sha256': '81ef19943a769fe18f6f13271d265dcd92bc96344eb9ea1b5c112dd648fd9328'}
 PRIVATE_PROFILES = {'bringup': BRINGUP, 'target100': TARGET100}
 PROFILES = ('performance', *PRIVATE_PROFILES)
 HIGH_CLOCK_DEFINE = 'PCP5_HIGH_CLOCK'
