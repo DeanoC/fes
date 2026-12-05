@@ -18,6 +18,7 @@ from boards.de25nano.package.export_core_package import (  # noqa: E402
     build_identity, encode_build_record, export_package,
 )
 from boards.de25nano.producers import build_menu_package as menu  # noqa: E402
+from boards.de25nano.scanout import output_reset  # noqa: E402
 from boards.de25nano.scanout.shared_resets import instance_ports  # noqa: E402
 from scripts.input_identity import with_identities  # noqa: E402
 
@@ -57,6 +58,8 @@ def build_record(scanout, repository, revision, tools, execution, seed, gdrom=Fa
     if native_aica:
         fields["parameters"]["dreamcast_aica"] = ("fabric-arm-boot-board-sdram-v1" if aica_sdram
                                                  else "fabric-arm-boot-bank-b-v1")
+    if aica_sdram:
+        fields["parameters"]["dreamcast_scanout_reset"] = output_reset.SPLIT_RELEASE
     return encode_build_record(with_identities(fields, root=ROOT))
 
 
@@ -215,6 +218,10 @@ def prepare(scanout, output, archive, revision, seed, package_build_id=None, gdr
         receipt["dreamcast"]["gdrom_integration_sha256"] = hps.digest(project / "integrate-mailbox.tcl")
     if aica_sdram:
         receipt["dreamcast"]["aica_wave_memory"] = "2 MiB board SDRAM, 50 MHz, shared DE25 PHY"
+        board = project / "fes_mailbox/fes_de25_scanout_board.v"
+        board.write_text(output_reset.separate_scanout_reset(board.read_text()))
+        receipt["scanout"]["source_sha256"][board.name] = hps.digest(board)
+        receipt["scanout"]["split_first_lock"] = True
     receipt_path.write_text(json.dumps(receipt, indent=2, sort_keys=True) + "\n")
     return scanout, selected, combined, hps, display, local
 

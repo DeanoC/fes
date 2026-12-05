@@ -13,6 +13,7 @@ if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 
 from boards.de25nano.spectrum import build as spectrum
+from boards.de25nano.scanout.output_reset import separate_scanout_reset
 from scripts import quartus_tools
 
 
@@ -26,25 +27,6 @@ def matched_video_sdc(source):
     for token in required:
         if source.count(token) != 1:
             raise ValueError("video SDC missing ADV7513 Rev. B constraint: " + token)
-    return source
-
-
-def separate_scanout_reset(source):
-    """Keep protocol enables and the physical reset on distinct registers."""
-    replace_once = spectrum.board.replace_once
-    source = replace_once(source,
-        "    (* preserve, dont_merge *) reg first_lock_seen = 1'b0;",
-        "    (* preserve, dont_merge *) reg first_lock_seen = 1'b0;\n"
-        "    (* preserve, dont_merge *) reg scanout_release = 1'b0;")
-    source = replace_once(source,
-        "    assign scanout_reset_n = first_lock_seen;",
-        "    // Mirror first-lock acceptance on the same edge. No protocol\n"
-        "    // enable is driven from the register that asserts bridge reset.\n"
-        "    always @(posedge system_clk or negedge top_reset_n)\n"
-        "        if (!top_reset_n) scanout_release <= 1'b0;\n"
-        "        else scanout_release <= first_lock_seen ||\n"
-        "            (monitor_ready_sync[1] && system_ack == system_epoch_sync[1]);\n"
-        "    assign scanout_reset_n = scanout_release;")
     return source
 
 
