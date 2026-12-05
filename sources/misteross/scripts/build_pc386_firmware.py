@@ -2,7 +2,7 @@
 """Build the pc386 system BIOS and VGA BIOS from vendored source (host only).
 
 The two images are the Bochs ROM BIOS (`rombios.c`, the BIOS-bochs-legacy build)
-and the LGPL VGABios (`vgabios.c` without VBE or the PCI BIOS), both
+and the LGPL VGABios (`vgabios.c` with VBE, without the PCI BIOS), both
 LGPL-2.1-or-later, vendored under cores/fes-pc386/firmware/ with `source.json`
 manifests that record the upstream revision, every file's hash and the dated
 local changes. They are compiled with dev86 (bcc, as86; GPL-2.0) fetched at a
@@ -304,7 +304,7 @@ def build(download: bool = False, jobs: int = 4, update_lock: bool = False) -> d
     vga = work / 'vgabios'
     shutil.copytree(verify_sources('vgabios'), vga)
     vga_image = _bcc_build(vga, 'vgabios.c',
-                           [f'-DVGABIOS_VERS="{lock["vgabios"]["version"]}"',
+                           ['-DVBE', f'-DVGABIOS_VERS="{lock["vgabios"]["version"]}"',
                             f'-DVGABIOS_DATE="{lock["vgabios"]["date"]}"'],
                            '-u', log, env)
 

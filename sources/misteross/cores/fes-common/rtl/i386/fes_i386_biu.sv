@@ -42,6 +42,7 @@ module fes_i386_biu import fes_i386_pkg::*; #(
     input  logic             reset,
     input  logic [23:0][1:0] attr_upper,
     input  logic [6:0]       ram_top,
+    input  logic             lfb,
     // The store WB commits: the bytes st_mask names of the 8 from dword
     // st_dword of line st_line0, lanes past dword 7 in line st_line1.
     input  logic             st_valid,
@@ -218,7 +219,7 @@ module fes_i386_biu import fes_i386_pkg::*; #(
     logic [PA:0]   dma_p;
     assign dma_p = {{(PA-23){1'b0}}, dma_a};
     logic          dma_ram;
-    assign dma_ram = attr(dma_p, attr_upper, ram_top) == ATTR_RAM;
+    assign dma_ram = attr(dma_p, attr_upper, ram_top, lfb) == ATTR_RAM;
 
     logic d_ok, i_ok, dma_ok;
     assign d_ok = d_req && !reset && (d_mmio ? wb_empty

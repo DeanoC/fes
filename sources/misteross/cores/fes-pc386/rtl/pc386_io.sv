@@ -3,14 +3,16 @@
 //
 // The CPU issues one IN or OUT of a byte, word or dword. The decoder splits it
 // into device cycles as the AT's bus controller does: the ATA data port 1F0h
-// takes 16-bit cycles; every other port takes byte cycles at successive
-// addresses. Each cycle lasts its timing class, counted in ISA clocks from a
+// takes 16-bit cycles, and so do VBE's DISPI ports 1CEh and 1CFh when VBE is
+// fitted (Bochs's 16-bit index and data registers); every other port takes
+// byte cycles at successive addresses. Each cycle lasts its timing class, counted in ISA clocks from a
 // rational enable restarted at the cycle's start, so the figure is exact at
 // any sealed clock:
 //
 //   isa8   6 ISA clocks (720 ns at 8.33 MHz): every on-board chip, unclaimed ports
 //   isa16  3 ISA clocks (360 ns): the ATA data port
-//   vga    3B0h-3DFh: handed to the VGA port; done when the VGA says so
+//   vga    3B0h-3DFh, and 1CEh-1CFh with VBE: handed to the VGA port; done
+//          when the VGA says so
 //
 // Within a cycle the chip select is held for phases 0-17, RD/WR (or INTA) is
 // low for phases 1-8 and native devices see a one-clock access at phase 8,
@@ -19,7 +21,8 @@
 // cycles and returns the vector the PICs drive on the second.
 module pc386_io #(
     parameter integer ISA_N = 1,
-    parameter integer ISA_D = 12
+    parameter integer ISA_D = 12,
+    parameter bit VBE = 0
 ) (
     input wire clk, reset,
     // CPU I/O: a request is taken while !busy; done pulses once with the data.
@@ -38,10 +41,11 @@ module pc386_io #(
     output reg [15:0] cycle_wdata,
     output wire cycle_cs, cycle_strobe, cycle_access,
     input wire [15:0] cycle_rdata,
-    // VGA ports: one byte per handshake, valid held until done.
+    // VGA ports: one byte, or a DISPI word (cycle_word), per handshake,
+    // valid held until done.
     output reg vga_valid,
     input wire vga_done,
-    input wire [7:0] vga_rdata
+    input wire [15:0] vga_rdata
 );
     localparam IDLE = 2'd0, CYCLE = 2'd1, VGA = 2'd2, DONE = 2'd3;
     localparam [5:0] ACCESS_PHASE = 6'd8, RELEASE_PHASE = 6'd17;
@@ -64,14 +68,15 @@ module pc386_io #(
     wire cycle_over = state == CYCLE && isa_next == (cycle_word ? 3'd3 : 3'd6) && phase >= RELEASE_PHASE;
     // The cycle after this one, or the first one of a new request.
     wire starting = state == IDLE;
-    wire [1:0] next_index = starting ? 2'd0 : index + (state == VGA ? 2'd1 : width[1:0]);
+    wire [1:0] next_index = starting ? 2'd0 : index + width[1:0];
     wire [2:0] next_remaining = starting ? (inta_valid ? 3'd2 : io_size == 0 ? 3'd1 : io_size == 1 ? 3'd2 : 3'd4) :
-                                remaining - (state == VGA ? 3'd1 : width);
+                                remaining - width;
     wire next_inta = starting ? inta_valid : inta;
     wire [15:0] next_port = (starting ? (inta_valid ? 16'h0 : io_port) : base) + {14'b0, next_index};
     wire [31:0] next_wdata = starting ? io_wdata : wdata;
-    wire next_word = !next_inta && next_port == 16'h01f0 && next_remaining >= 2;
-    wire next_vga = !next_inta && next_port >= 16'h03b0 && next_port <= 16'h03df;
+    wire next_dispi = VBE && !next_inta && (next_port == 16'h01ce || next_port == 16'h01cf);
+    wire next_word = !next_inta && (next_port == 16'h01f0 || next_dispi) && next_remaining >= 2;
+    wire next_vga = !next_inta && (next_port >= 16'h03b0 && next_port <= 16'h03df || next_dispi);
 
     assign busy = state != IDLE;
     assign cycle_cs = state == CYCLE && phase <= RELEASE_PHASE;
@@ -126,15 +131,16 @@ module pc386_io #(
                     else begin_cycle();
                 end
             end
-            // vga_valid drops for a clock between bytes, so each byte is a
+            // vga_valid drops for a clock between cycles, so each is a
             // fresh request.
             VGA: if (vga_gap) begin
                 vga_gap <= 0;
                 begin_cycle();
             end else if (vga_done) begin
-                rdata[8 * index +: 8] <= vga_rdata;
+                if (cycle_word) rdata[8 * index +: 16] <= vga_rdata;
+                else rdata[8 * index +: 8] <= vga_rdata[7:0];
                 vga_valid <= 0;
-                if (remaining == 1) state <= DONE;
+                if (remaining == width) state <= DONE;
                 else vga_gap <= 1;
             end
             DONE: begin

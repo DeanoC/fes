@@ -35,6 +35,11 @@ kind = "zip"
 env = "FES_PC386_GAMES"
 default = "/mnt/emuhd/Games/PC DOS/Collections/eXoDOS 6.04 Full/eXoDOS/eXo/eXoDOS"
 
+[sources.fractint]
+kind = "zip"
+env = "FES_PC386_FRACTINT"
+default = "~/fes-drives/pc386/sources/fractint"
+
 [sources.dosbench]
 kind = "tree"
 env = "FES_PC386_DOSBENCH"
@@ -866,3 +871,43 @@ bucket = "program"
 launch = "win|"
 keys = []
 limit = 30.0
+
+[drives.vbe]
+cylinders = 260
+description = "VBE titles for a machine built with VBE (#2217): banked and linear-framebuffer SuperVGA modes"
+
+[[drives.vbe.titles]]
+id = "fractint"
+title = "Fractint 20.04p17 (freeware, fractint.org)"
+bucket = "program"
+source = "fractint"
+path = "fractint-20.04p17.zip"
+sha256 = "2e3ae2eb5f782fdce58148110faaba2a1687e79df342aada77aae09ac66282e3"
+launch = "cd \\fractint|fractint video=SF6|"
+keys = []
+limit = 20.0
+notes = "video=SF6 is the SuperVGA/VESA autodetect 800x600x256 mode, which draws through VBE bank switching (4F05h). The zip has no FRACTINT.CFG, without which Fractint stops at a notice; the sidecar is the stock fractint.cfg from Fractint's SVN (its SF6 line: dotmode 27, 800x600x256)"
+config = [
+  { path = "FRACTINT\\FRACTINT.CFG", sha256 = "92878ad3802174d838ef1dcc30a563a1c91dfb8b0f4f9fa2255582981cf45c63", add = true },
+]
+copy = [
+  { from = "fractint-20.04p17", to = "FRACTINT", skip = ["extra"] },
+]
+
+[[drives.vbe.titles]]
+id = "duke3d-vesa"
+title = "Duke Nukem 3D (1996), VESA 2.0 640x480"
+bucket = "dos4gw"
+path = "Duke Nukem 3D (1996).zip"
+sha256 = "bcd714a3cc2c6831cead4614c1672a69db1797edabc472ed0585557716fc5e1f"
+launch = "cd \\duke3d|duke3d|"
+keys = [[6.0, "|"], [9.0, " "], [12.0, "|"]]
+limit = 20.0
+notes = "DUKE3D.CFG is eXoDOS's SB16 setup with ScreenWidth 640 and ScreenHeight 480 in place of 1024x768 (ScreenMode 1, VESA 2.0, unchanged): a sidecar"
+config = [
+  { path = "DUKE3D\\DUKE3D.CFG", sha256 = "716a14b9eb97980a6b28809f50a257a630f5c878c7c7e2f1fca66dff50493800" },
+]
+copy = [
+  { from = "Duke3D/DUKE3D", to = "DUKE3D", skip = ["SB16", "MT32", "SC55", "GUS", "TANDY", "CMS", "HERC", "TEN", "DMO"] },
+  { from = "Duke3D/DUKE3D/SB16", to = "DUKE3D" },
+]

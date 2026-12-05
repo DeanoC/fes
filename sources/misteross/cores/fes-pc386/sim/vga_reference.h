@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: MIT
 // The VGA trace replay's reference model (docs/pc386-machine-design.md,
 // "Verification", item 3): Bochs's standard VGA (iodev/display/vgacore.cc,
-// LGPL-2.1-or-later) with its common GUI renderer (gui/gui.cc), built from
-// the pinned Bochs checkout by scripts/pc386_vga_reference.py. Test-only; it
-// never enters a package or an RTL source list.
+// LGPL-2.1-or-later) with its common GUI renderer (gui/gui.cc), or with VBE
+// Bochs's VGA with its DISPI extension (iodev/display/vga.cc) at the
+// machine's limits, built from the pinned Bochs checkout by
+// scripts/sim_fes_pc386.py. Test-only; it never enters a package or an RTL
+// source list.
 #pragma once
 
 #include "pc386_presenter_model.h"
@@ -22,9 +24,17 @@ public:
         return port == 0x3b4 || port == 0x3b5 || port == 0x3ba || (port >= 0x3c0 && port <= 0x3cf) ||
                port == 0x3d4 || port == 0x3d5 || port == 0x3da;
     }
+    // VBE's DISPI index and data ports, 16-bit registers.
+    static bool dispi(uint16_t port) { return port == 0x1ce || port == 0x1cf; }
+    // The machine's linear frame buffer (vbe.h VBE_DISPI_LFB_PHYSICAL_ADDRESS),
+    // which the reference moves to Bochs's own.
+    static constexpr uint32_t LFB_BASE = 0x03e00000;
     virtual void out(uint16_t port, uint8_t value) = 0;
     virtual uint8_t in(uint16_t port) = 0;
-    virtual void mem_write(uint32_t address, uint8_t value) = 0;   // physical, A0000h-BFFFFh
+    virtual void dispi_out(uint16_t port, uint16_t value) = 0;
+    virtual uint16_t dispi_in(uint16_t port) = 0;
+    // Physical: A0000h-BFFFFh, or with VBE the linear frame buffer.
+    virtual void mem_write(uint32_t address, uint8_t value) = 0;
     virtual uint8_t mem_read(uint32_t address) = 0;
     // The CRTC start address latch, which the bench applies when the RTL
     // latches it (at vertical retrace).
@@ -41,9 +51,13 @@ public:
     // display end or maximum scan line is still zero.
     virtual bool unprogrammed() const = 0;
     virtual bool blink_enabled() const = 0;
-    virtual const uint8_t *vram() const = 0;   // 256 KiB: planar offset * 4 + plane
+    // 256 KiB, or 2 MiB with VBE: planar offset * 4 + plane, which is VBE's
+    // linear byte address.
+    virtual const uint8_t *vram() const = 0;
+    virtual uint32_t vram_size() const = 0;
 };
 
-std::unique_ptr<VgaReference> make_vga_reference();
+// Bochs's standard VGA, or with vbe its VGA with DISPI: 2 MiB, 800 x 600 at 8 bits at most.
+std::unique_ptr<VgaReference> make_vga_reference(bool vbe);
 
 }  // namespace pc386

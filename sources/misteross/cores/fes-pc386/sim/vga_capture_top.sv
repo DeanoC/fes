@@ -15,7 +15,7 @@ module vga_capture_top (
     wire [7:0] status, dac_read_data;
     wire [31:0] underflows;
     wire fetch_request;
-    wire [14:0] fetch_beat;
+    wire [17:0] fetch_beat;
     wire frame_done, start_latched;
     reg fetch_valid;
     always @(posedge clk) fetch_valid <= !reset && fetch_request;
@@ -31,7 +31,9 @@ module vga_capture_top (
         .crtc24(8'd0), .attr_pas(1'b1), .attr_mode(8'd0), .overscan(6'd0), .plane_enable(4'hf),
         .pel_pan(4'd0), .color_select(4'd0), .pel_mask(8'hff),
         .palette_index(palette_index), .palette_value(8'd0),
-        .dac_write(1'b1), .dac_write_index(8'd0), .dac_write_data(colour),
+        .dac_write(1'b1), .dac_write_index(8'd0), .dac_write_data({colour[17:12], 2'b00, colour[11:6], 2'b00, colour[5:0], 2'b00}),
+        .dac_8bit(1'b0), .vbe_enabled(1'b0), .vbe_bpp(6'd0), .vbe_xres(12'd0), .vbe_yres(12'd0),
+        .vbe_line_offset(21'd0), .vbe_start(21'd0),
         .dac_read_index(8'd0), .dac_read_cycle(2'd0), .dac_read_data(dac_read_data), .status(status),
         .fetch_request(fetch_request), .fetch_beat(fetch_beat), .fetch_grant(fetch_request), .fetch_valid(fetch_valid),
         .fetch_data(64'd0), .cap_address(cap_address), .cap_burstcount(cap_burstcount),

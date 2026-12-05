@@ -27,7 +27,14 @@
 // bits 7:6 it was written with and the RTL's 6-bit DAC does not are counted
 // as reads-divergence-dac-width. Any other difference fails.
 //
-// Prints REPLAY, READ-MISMATCH, FRAME, VRAM-MISMATCH and SUMMARY lines; exit 0
+// Built with FES_PC386_VBE, the bench is the DE25 machine's VGA with VBE
+// against Bochs's VGA with DISPI: DISPI word I/O at 1CEh and 1CFh, the
+// linear frame buffer's accesses (vga_reference.h LFB_BASE) and all 2 MiB of
+// VRAM. A doubled VBE mode (pixels at 400 dots or fewer, lines at 300 or
+// fewer) is compared at the reference's size, one in two of each doubled
+// pixel or line.
+//
+// Prints REPLAY, REPLAY-MISMATCH, READ-MISMATCH, FRAME, VRAM-MISMATCH and SUMMARY lines; exit 0
 // when everything matched.
 // usage: vga_replay_tb --trace F [--frames DIR] [--max-mismatch-dumps N]
 #include "Vvga_replay_top.h"
@@ -47,10 +54,16 @@
 
 namespace {
 
+#ifdef FES_PC386_VBE
+constexpr bool VBE = true;
+#else
+constexpr bool VBE = false;
+#endif
+
 struct Event {
     char kind;          // I/O: I O; MMIO: R W; M a picture marker
     uint64_t cycle;
-    uint32_t address;   // port, or offset of the dword in A0000h-BFFFFh
+    uint32_t address;   // port, or the dword's physical address
     unsigned size;      // I/O bytes; MMIO byte enables
     uint32_t value;
     std::string name;   // the marker's picture
@@ -124,6 +137,79 @@ public:
     }
 };
 
+uint16_t io_access(Bench &bench, bool write, uint16_t port, uint16_t value = 0) {
+    unsigned clocks = 0;
+    while (bench.top.io_busy && clocks++ < 10000) bench.clock();
+    if (bench.top.io_busy) throw std::runtime_error("VGA I/O cycle did not become available");
+    bench.top.io_valid = 1;
+    bench.top.io_write = write;
+    bench.top.io_port = port;
+    bench.top.io_size = 1;  // 16-bit DISPI access
+    bench.top.io_wdata = value;
+    bench.clock();
+    bench.top.io_valid = 0;
+    clocks = 0;
+    while (!bench.top.io_done && clocks++ < 10000) bench.clock();
+    if (!bench.top.io_done) throw std::runtime_error("VGA I/O cycle did not complete");
+    uint16_t result = uint16_t(bench.top.io_rdata);
+    bench.clock();  // retire io_done before the next cycle
+    return result;
+}
+
+void dispi_write(Bench &bench, uint16_t index, uint16_t value) {
+    io_access(bench, true, 0x1ce, index);
+    io_access(bench, true, 0x1cf, value);
+}
+
+uint16_t dispi_read(Bench &bench, uint16_t index) {
+    io_access(bench, true, 0x1ce, index);
+    return io_access(bench, false, 0x1cf);
+}
+
+uint32_t memory_access(Bench &bench, bool write, bool lfb, uint32_t dword_address, uint32_t value = 0) {
+    bench.top.mem_valid = 1;
+    bench.top.mem_write = write;
+    bench.top.mem_lfb = lfb;
+    bench.top.mem_address = dword_address;
+    bench.top.mem_byteenable = 1;
+    bench.top.mem_wdata = value;
+    unsigned clocks = 0;
+    for (;;) {
+        bench.top.eval();
+        bool taken = bench.top.mem_ready;
+        bench.clock();
+        if (taken) break;
+        if (++clocks == 10000) throw std::runtime_error("VGA memory request was not accepted");
+    }
+    bench.top.mem_valid = 0;
+    if (write) return 0;
+    clocks = 0;
+    while (!bench.top.mem_rvalid && clocks++ < 10000) bench.clock();
+    if (!bench.top.mem_rvalid) throw std::runtime_error("VGA memory read did not complete");
+    return uint32_t(bench.top.mem_rdata);
+}
+
+void check_dispi_lfb_contract() {
+    Bench bench;
+    dispi_write(bench, 4, 0x0081);  // enabled, no-clear; banked, no LFB
+    if (dispi_read(bench, 4) != 0x0001) throw std::runtime_error("banked ENABLE readback has the wrong flags");
+    memory_access(bench, true, false, 0x28000, 0x0000005a);  // A0000h, bank 0
+    memory_access(bench, true, true, 0, 0x000000a5);         // disabled LFB must ignore writes
+    if ((memory_access(bench, false, false, 0x28000) & 0xff) != 0x5a)
+        throw std::runtime_error("disabled LFB write changed banked VRAM");
+    if (memory_access(bench, false, true, 0) != 0xffffffff)
+        throw std::runtime_error("disabled LFB read did not return FFh");
+
+    dispi_write(bench, 4, 0x0080);  // disable before changing the mode flags
+    dispi_write(bench, 4, 0x00c1);  // enabled, no-clear, LFB
+    if (dispi_read(bench, 4) != 0x0041) throw std::runtime_error("LFB ENABLE bit 6 was lost on readback");
+    memory_access(bench, true, true, 0, 0x000000a5);
+    if ((memory_access(bench, false, true, 0) & 0xff) != 0xa5)
+        throw std::runtime_error("enabled LFB write was not readable");
+    if ((memory_access(bench, false, false, 0x28000) & 0xff) != 0xa5)
+        throw std::runtime_error("LFB and banked window do not share VRAM");
+}
+
 struct Options {
     std::string trace, frames;
     unsigned dumps = 4;
@@ -146,7 +232,7 @@ int main(int argc, char **argv) {
         if (options.trace.empty()) throw std::runtime_error("--trace is required");
         std::vector<Event> events = load(options.trace);
         Bench bench;
-        auto reference = pc386::make_vga_reference();
+        auto reference = pc386::make_vga_reference(VBE);
         pc386::Frame reference_frame;
         bool reference_ok = false, reference_text = false, reference_blink = false, reference_unprogrammed = false;
         reference->render(reference_frame, true);   // frame 0
@@ -155,6 +241,7 @@ int main(int argc, char **argv) {
         unsigned frame_index = 0;
         std::string marker;   // the last picture marker, while its picture holds
         std::map<std::string, unsigned> counts;
+        uint16_t dispi_index = 0;
         unsigned dumps = 0;
         unsigned long long read_mismatches = 0, replay_mismatches = 0, vram_mismatches = 0, frame_mismatches = 0;
 
@@ -184,6 +271,18 @@ int main(int argc, char **argv) {
             }
             pc386::Frame rtl = bench.captured();
             pc386::Frame ref = reference_frame;
+            // A doubled VBE mode: one in two of the RTL's pixels, or lines.
+            if (VBE && (rtl.width == 2 * ref.width || rtl.height == 2 * ref.height)) {
+                unsigned sx = rtl.width == 2 * ref.width ? 2 : 1, sy = rtl.height == 2 * ref.height ? 2 : 1;
+                pc386::Frame single;
+                single.width = rtl.width / sx; single.height = rtl.height / sy;
+                single.pixels.resize(size_t(single.width) * single.height);
+                for (unsigned y = 0; y < single.height; ++y)
+                    for (unsigned x = 0; x < single.width; ++x)
+                        single.pixels[size_t(y) * single.width + x] = rtl.at(sx * x, sy * y);
+                rtl = single;
+                ++counts["frames-vbe-doubled"];
+            }
             if (ref.width == 2 * rtl.width) {
                 pc386::Frame half;
                 half.width = rtl.width; half.height = ref.height; half.pixels.resize(size_t(half.width) * half.height);
@@ -222,7 +321,7 @@ int main(int argc, char **argv) {
             // VRAM: no write since before this frame, so the coalescer has drained.
             const uint8_t *expected = reference->vram();
             unsigned bad = 0;
-            for (uint32_t n = 0; n < 0x40000; ++n)
+            for (uint32_t n = 0; n < reference->vram_size(); ++n)
                 if (bench.window.byte(pc386::VRAM_OFFSET + n) != expected[n] && bad++ < 4)
                     std::printf("VRAM-MISMATCH frame=%u offset=%04x plane=%u rtl=%02x reference=%02x\n", frame_index,
                                 n >> 2, n & 3, bench.window.byte(pc386::VRAM_OFFSET + n), expected[n]);
@@ -231,6 +330,12 @@ int main(int argc, char **argv) {
         auto advance_to = [&](uint64_t cycle) {
             if (bench.cycles > cycle) throw std::runtime_error("replay fell behind the trace at cycle " + std::to_string(cycle));
             while (bench.cycles < cycle) { bench.clock(); observe(); }
+        };
+        // A read the replayed RTL answers otherwise than the machine did.
+        auto replay_mismatch = [&](const char *what, uint32_t address, uint32_t rtl, uint32_t recorded) {
+            if (++replay_mismatches <= 20)
+                std::printf("REPLAY-MISMATCH %s %05x rtl=%x recorded=%x cycle=%llu\n", what, address, rtl, recorded,
+                            (unsigned long long)bench.cycles);
         };
         auto read_check = [&](const char *what, uint32_t address, uint8_t rtl, uint8_t ref) {
             if (rtl == ref) return;
@@ -246,7 +351,40 @@ int main(int argc, char **argv) {
             advance_to(event.cycle);
             if (event.kind == 'M') { marker = event.name; continue; }
             bool write = event.kind == 'O' || event.kind == 'W';
-            if (event.kind == 'I' || event.kind == 'O') {
+            if (VBE && (event.kind == 'I' || event.kind == 'O') && pc386::VgaReference::dispi(uint16_t(event.address))
+                && event.size == 2) {
+                // A DISPI register: one 16-bit cycle.
+                while (bench.top.io_busy) { bench.clock(); observe(); }
+                bench.top.io_valid = 1;
+                bench.top.io_write = write;
+                bench.top.io_port = uint16_t(event.address);
+                bench.top.io_size = 1;
+                bench.top.io_wdata = event.value;
+                bench.clock(); observe();
+                bench.top.io_valid = 0;
+                while (!bench.top.io_done) { bench.clock(); observe(); }
+                uint16_t port = uint16_t(event.address);
+                if (write) {
+                    reference->dispi_out(port, uint16_t(event.value));
+                    if (port == 0x1ce) dispi_index = uint16_t(event.value);
+                }
+                else {
+                    uint16_t rtl = uint16_t(bench.top.io_rdata), ref = reference->dispi_in(port);
+                    if (rtl != uint16_t(event.value)) replay_mismatch("dispi", port, rtl, uint16_t(event.value));
+                    if (rtl != ref) {
+                        // Bochs drops DISPI ENABLE bit 6 on readback; retain
+                        // the RTL/spec result and report only that difference.
+                        if (port == 0x1cf && dispi_index == 4 && rtl == uint16_t(ref | 0x40))
+                            ++counts["reads-divergence-dispi-enable-lfb"];
+                        else {
+                            ++read_mismatches;
+                            if (read_mismatches <= 20)
+                                std::printf("READ-MISMATCH dispi %03x rtl=%04x reference=%04x cycle=%llu\n", port, rtl,
+                                            ref, (unsigned long long)bench.cycles);
+                        }
+                    }
+                }
+            } else if (event.kind == 'I' || event.kind == 'O') {
                 while (bench.top.io_busy) { bench.clock(); observe(); }
                 bench.top.io_valid = 1;
                 bench.top.io_write = write;
@@ -257,7 +395,8 @@ int main(int argc, char **argv) {
                 bench.top.io_valid = 0;
                 while (!bench.top.io_done) { bench.clock(); observe(); }
                 uint32_t mask = event.size == 4 ? ~0u : (1u << (8 * event.size)) - 1;
-                if (!write && (bench.top.io_rdata & mask) != (event.value & mask)) ++replay_mismatches;
+                if (!write && (bench.top.io_rdata & mask) != (event.value & mask))
+                    replay_mismatch("port", event.address, bench.top.io_rdata & mask, event.value & mask);
                 for (unsigned k = 0; k < event.size; ++k) {
                     uint16_t port = uint16_t(event.address + k);
                     uint8_t byte = uint8_t(event.value >> (8 * k));
@@ -270,9 +409,11 @@ int main(int argc, char **argv) {
                     }
                 }
             } else {
+                const bool lfb = event.address >= pc386::VgaReference::LFB_BASE;
                 bench.top.mem_valid = 1;
                 bench.top.mem_write = write;
-                bench.top.mem_address = event.address >> 2;
+                bench.top.mem_lfb = lfb;
+                bench.top.mem_address = (lfb ? event.address - pc386::VgaReference::LFB_BASE : event.address) >> 2;
                 bench.top.mem_byteenable = event.size;
                 bench.top.mem_wdata = event.value;
                 for (;;) {
@@ -284,11 +425,12 @@ int main(int argc, char **argv) {
                 bench.top.mem_valid = 0;
                 if (!write) {
                     while (!bench.top.mem_rvalid) { bench.clock(); observe(); }
-                    if (bench.top.mem_rdata != event.value) ++replay_mismatches;
+                    if (bench.top.mem_rdata != event.value)
+                        replay_mismatch("memory", event.address, bench.top.mem_rdata, event.value);
                 }
                 for (unsigned k = 0; k < 4; ++k) {
                     if (!(event.size & (1u << k))) continue;
-                    uint32_t physical = 0xa0000 + event.address + k;
+                    uint32_t physical = event.address + k;
                     if (write) reference->mem_write(physical, uint8_t(event.value >> (8 * k)));
                     else read_check("memory", physical, uint8_t(bench.top.mem_rdata >> (8 * k)), reference->mem_read(physical));
                 }
@@ -301,7 +443,7 @@ int main(int argc, char **argv) {
         while (bench.cycles < end) { bench.clock(); observe(); }
         const uint8_t *expected = reference->vram();
         unsigned bad = 0;
-        for (uint32_t n = 0; n < 0x40000; ++n)
+        for (uint32_t n = 0; n < reference->vram_size(); ++n)
             if (bench.window.byte(pc386::VRAM_OFFSET + n) != expected[n] && bad++ < 8)
                 std::printf("VRAM-MISMATCH end offset=%04x plane=%u rtl=%02x reference=%02x\n", n >> 2, n & 3,
                             bench.window.byte(pc386::VRAM_OFFSET + n), expected[n]);
@@ -309,11 +451,21 @@ int main(int argc, char **argv) {
         for (const auto &[name, count] : counts) std::printf("REPLAY %s %u\n", name.c_str(), count);
         std::printf("REPLAY scanout_underflows %u\nREPLAY capture_drops %u\n", bench.top.scanout_underflows,
                     bench.top.capture_drops);
-        bool ok = !read_mismatches && !replay_mismatches && !vram_mismatches && !frame_mismatches;
+        bool lfb_contract_ok = true;
+        if (VBE) {
+            try {
+                check_dispi_lfb_contract();
+                std::puts("LFB-CONTRACT PASS");
+            } catch (const std::exception &error) {
+                lfb_contract_ok = false;
+                std::printf("LFB-CONTRACT-MISMATCH %s\n", error.what());
+            }
+        }
+        bool ok = !read_mismatches && !replay_mismatches && !vram_mismatches && !frame_mismatches && lfb_contract_ok;
         std::printf("SUMMARY %s events=%zu replay_mismatches=%llu read_mismatches=%llu vram_mismatches=%llu "
-                    "frame_mismatches=%llu end_vram_bytes_differing=%u\n",
+                    "frame_mismatches=%llu lfb_contract=%s end_vram_bytes_differing=%u\n",
                     ok ? "match" : "mismatch", events.size(), replay_mismatches, read_mismatches, vram_mismatches,
-                    frame_mismatches, bad);
+                    frame_mismatches, lfb_contract_ok ? "pass" : "fail", bad);
         return ok ? 0 : 1;
     } catch (const std::exception &error) {
         std::fprintf(stderr, "vga_replay_tb: %s\n", error.what());

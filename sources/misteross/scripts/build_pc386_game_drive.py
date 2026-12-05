@@ -25,7 +25,9 @@ goes to, in order, so a later entry (a sound setup's config folder) replaces
 files of an earlier one. `skip` drops a folder's subdirectories by name, and
 `flat` drops them all. A name that is not 8.3 is skipped and counted. A
 title's `config` entries put a file from the store's sidecars/ (named by its
-SHA-256: a config a game's own setup wrote) at a path on C:.
+SHA-256: a config a game's own setup wrote) at a path on C:. A config
+replaces a file the copy wrote, keeping its time; with `add = true` it is a
+file the source lacks, put beside files the copy wrote, with the fixed time.
 
 The drive is reproducible: file names are upper-cased short names (mtools
 writes no long names), a zip's files keep their zip times and a folder's take
@@ -295,9 +297,17 @@ def extract(data: dict, title: dict, files: Path) -> tuple[int, int]:
         if None in config_names:
             raise DriveError(f'{title["id"]}: config target {config["path"]!r} is not a DOS path')
         path = confined_path(files, config_names, f'{title["id"]}: unsafe config target {config["path"]!r}')
-        if path not in written:
+        if config.get('add'):
+            if path in written:
+                raise DriveError(f'{title["id"]}: config {config["path"]} adds a file the copy already wrote')
+            if not any(other.parent == path.parent for other in written):
+                raise DriveError(f'{title["id"]}: config {config["path"]} adds to a folder the copy did not write')
+            stamp = freedos.FILE_TIME
+            written.add(path)
+        elif path not in written:
             raise DriveError(f'{title["id"]}: config {config["path"]} replaces no file the copy wrote')
-        stamp = int(path.stat().st_mtime)
+        else:
+            stamp = int(path.stat().st_mtime)
         shutil.copyfile(sidecar, path)
         os.utime(path, (stamp, stamp))
     return len(written), skipped
