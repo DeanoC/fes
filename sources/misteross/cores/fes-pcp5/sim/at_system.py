@@ -52,6 +52,9 @@ def main():
     if args.quake_bench and (not args.build_only or args.clock != 'bringup'):
         parser.error('--quake-bench requires --build-only --clock bringup')
     sim.OUTPUT = ROOT / 'build/sim/fes-pcp5'
+    define = clocks.rtl_define(args.clock)
+    if define:
+        sim.OUTPUT /= args.clock
     rom = ROOT / 'build/firmware/pc386/pc386-rom.hex'
     if not rom.exists():
         sim.firmware.write_rom_hex(sim.firmware.images(args.download,args.jobs))
@@ -93,7 +96,7 @@ def main():
                  sim.CORE/'sim/system_tb.cpp', [], args.jobs, parameters,
                  include=(board.HERE/'generated',),
                  flags=(*board_lint, '-Wno-TIMESCALEMOD', '-Wno-PINCONNECTEMPTY', '--prefix','Vpc386_system',
-                        '-CFLAGS',bench_flags), defines=('FES_PC386_DE25',))
+                        '-CFLAGS',bench_flags), defines=('FES_PC386_DE25',) + ((define,) if define else ()))
     if args.quake_bench:
         binary = sim.OUTPUT/name/'obj/Vpc386_system'
         if any(sha(p) != digests[p.name] for p in inputs):

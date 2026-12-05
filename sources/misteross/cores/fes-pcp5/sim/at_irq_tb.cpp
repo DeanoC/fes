@@ -208,6 +208,22 @@ void stopped_irq() {
     }
 }
 
+void mmio_fetch_irq() {
+    Guest m({0xbc,0,0x70,0xfb,0x90,0xea,0,0,0,0xa0});
+    m.until([&]{return m.cpu.pc==0xa0000;});
+    check(m.cpu.eflags&0x200,"executable-MMIO IRQ test did not leave IF set");
+    // Raise IRQ on entry, before a staged translation samples the device
+    // page. Reusing the older RAM classification here can acknowledge it.
+    m.cpu.manual_intr=1;
+    m.until([&]{return bool(m.cpu.stopped);});
+    for (unsigned i=0; i<4; ++i) {
+        check(m.cpu.pc==0xa0000 && m.cpu.stopped && m.cpu.stop_reason==1 &&
+              !m.cpu.inta_req && !m.cpu.last_vector && !m.writes,
+              "IRQ outranked the newly classified executable-MMIO stop");
+        m.tick();
+    }
+}
+
 void flat_irq() {
     for (bool request_after_fault : {false,true}) {
         Guest m({0xfb,0x90,0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
@@ -277,11 +293,13 @@ void flat_packet_dma_write() {
     m.block_writes=true;
     m.cpu.dma_addr=loop+1; m.cpu.dma_wdata=0;
     m.cpu.dma_write=1; m.cpu.dma_valid=1;
-    m.until([&]{return m.cpu.av_write && m.cpu.av_wait && m.cpu.flat_packet_visible && (m.clocks+1)%7!=0;});
+    m.until([&]{return m.cpu.av_write && m.cpu.av_wait && m.cpu.flat_packet_visible && (m.clocks+1)%7!=0 &&
+                      (!m.cpu.staged_integer_decode || m.cpu.integer_decode_pending);});
     m.block_writes=false;
     m.tick();
     check(m.dma_accepted && !m.cpu.retire_count && m.cpu.pc==loop && !m.reg(3),
           "old flat packet issued on the DMA write edge");
+    check(!m.cpu.integer_decode_pending,"DMA write did not discard the staged integer descriptor");
     m.cpu.dma_valid=0;
     m.until([&]{return bool(m.cpu.stopped);});
     check(m.cpu.pc==loop+3 && m.cpu.stop_reason==1 && m.reg(3)==1,
@@ -317,12 +335,17 @@ void paged_packet_throughput() {
     check((m.cpu.cr0&0x80000000u) && m.cpu.retire_count==2,
           "resident paged packet did not retire the first pair");
     m.tick();
-    const bool consecutive=m.cpu.pc==start+4 && m.cpu.retire_count==2;
+    if (m.cpu.staged_integer_decode) {
+        check(m.cpu.pc==start+2 && !m.cpu.retire_count && m.cpu.integer_decode_pending,
+              "staged U/V retired before the registered decode boundary");
+        m.tick();
+    }
+    check(m.cpu.pc==start+4 && m.cpu.retire_count==2,
+          "resident paged U/V pair waited for a redundant packet capture");
     m.until([&]{return bool(m.cpu.stopped);});
     check(m.cpu.pc==start+4 && m.cpu.stop_reason==1 &&
           m.reg(0)==1 && m.reg(1)==1 && m.reg(2)==edx+1 && m.reg(3)==1,
           "consecutive packet test changed architectural results");
-    check(consecutive,"resident paged U/V pair waited for a redundant packet capture");
 }
 
 void paged_packet_branch(bool taken, bool split) {
@@ -1430,7 +1453,7 @@ int main() {
         shadow({0xbc,0,0x70,0xfb,0x90,0x16,0x17,0x43,0x90},7,8); // POP SS
         shadow({0xbc,0,0x70,0xfb,0x90,0x8e,0xd0,0x8e,0xd0,0x43},7,9); // two SS loads
         held_access(false); held_access(true);
-        reset_request(); stopped_irq(); flat_irq(); flat_system_reentry(0); flat_system_reentry(14);
+        reset_request(); stopped_irq(); mmio_fetch_irq(); flat_irq(); flat_system_reentry(0); flat_system_reentry(14);
         flat_packet_dma_write();
         for (bool split : {false,true}) {
             paged_packet_branch(false,split); paged_packet_branch(true,split);

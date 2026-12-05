@@ -13,7 +13,10 @@ constexpr std::array<const char*,CycleCount> cycle_names{
     "fetch_bytes_missing", "fetch_packet_missing", "other"
 };
 constexpr uint32_t span_base=0x10000000, directory=0x36000, identity_table=0x37000, span_tables=0x38000;
-constexpr unsigned reference_hz=61437908;
+#ifndef PCP5_SPAN_MACHINE_HZ
+#define PCP5_SPAN_MACHINE_HZ 61437908
+#endif
+constexpr unsigned reference_hz=PCP5_SPAN_MACHINE_HZ;
 struct Capture {
     std::vector<uint32_t> entry, final, retired;
     std::vector<uint8_t> ram;

@@ -3,7 +3,14 @@
 // acknowledge interface. A CPU reset drains accepted memory requests; the
 // board I/O bridge discards its own orphaned responses. The separate bus
 // reset marks a drained or reset external Avalon response epoch.
-module pcp5_at_cpu #(parameter bit EMS = 0) (
+module pcp5_at_cpu #(
+    parameter bit EMS = 0,
+`ifdef PCP5_HIGH_CLOCK
+    parameter bit FETCH_PIPELINE = 1
+`else
+    parameter bit FETCH_PIPELINE = 0
+`endif
+) (
     input logic clk, reset, cpu_reset, hold, pair_enable, a20m, intr,
     output logic idle, inta_req, x87_irq13,
     input logic inta_ack,
@@ -43,6 +50,7 @@ module pcp5_at_cpu #(parameter bit EMS = 0) (
     logic [55:0] insn_tail;
     logic [5:0] insn_extent;
     logic fetch_mmio, fetch_page_fault, cpu_fault, cpu_valid, cpu_write, cpu_write_intent, cpu_ready, exec_stopped;
+    logic fetch_class_ready, fetch_executable;
     logic [31:0] cpu_addr, cpu_rdata, cpu_wdata;
     logic [31:0] cr3, cr4, fault_linear;
     logic [6:0] cpu_span;
@@ -54,7 +62,7 @@ module pcp5_at_cpu #(parameter bit EMS = 0) (
     // the PIC the level may drop before the motherboard returns its vector.
     wire irq_boundary = !hold && !reset && !cpu_reset && !fetch_mmio && !interrupt_stop &&
                         !inta_pending && intr && eflags[9] && !irq_shadow && boundary &&
-                        !cpu_inflight && !access_wait;
+                        !cpu_inflight && !access_wait && (!FETCH_PIPELINE || fetch_class_ready);
     wire protected_irq = irq_boundary && cr0[0] && !protected_irq_enable;
     wire unhandled_fetch_fault = fetch_page_fault && !protected_irq_enable;
     wire fetch_exception = fetch_page_fault && protected_irq_enable && !hold &&
@@ -79,7 +87,11 @@ module pcp5_at_cpu #(parameter bit EMS = 0) (
     assign stop_reason = fetch_mmio ? 2'd1 : unhandled_fetch_fault ? 2'd2 : exec_stopped ? exec_reason :
                          protected_irq || interrupt_stop ? 2'd3 : exec_reason;
     logic mem_lock, fetch_invalidate;
-    wire front_block = interrupt_stop || irq_boundary || inta_pending;
+    // At a page/context transition, an older packet cannot provide
+    // permission for the new head. The existing claim bypass still lets a
+    // bus operand already accepted by the machine finish.
+    wire front_block = interrupt_stop || irq_boundary || inta_pending ||
+                       (FETCH_PIPELINE && !fetch_executable);
     pcp5_system_exec engine (
         .clk,.reset(reset || cpu_reset),.pair_enable(pair_enable && !a20m),.fetch_addr(pc),.eip,.insn_bytes(bytes),
         .insn_count(count),.insn_tail,.insn_extent,.front_block,.fetch_invalidate,.mem_valid(cpu_valid),.mem_write(cpu_write),.mem_lock,
@@ -92,12 +104,13 @@ module pcp5_at_cpu #(parameter bit EMS = 0) (
         .stopped(exec_stopped),.flat_active,.boundary,.stop_reason(exec_reason),.retire_count,
         .debug_reg,.debug_data,.eflags,.cs,.cr0,.cr3,.cr4,.tlb_flush
     );
-    pcp5_at_memory #(.EMS(EMS)) memory (
+    pcp5_at_memory #(.EMS(EMS),.FETCH_PIPELINE(FETCH_PIPELINE)) memory (
         .clk,.reset(reset || (cpu_reset && idle)),.hold(hold || cpu_reset),.a20m,.idle,.cpu_inflight,.pc,.insn_bytes(bytes),.insn_count(count),.insn_tail,.insn_extent,
         .paging(cr0[31]),.tlb_flush,.fetch_user(cs[1:0]==3),.data_user(cpu_user),
         .write_protect(cr0[16]),.page_size_extensions(cr4[4]),.directory(cr3[31:12]),.fetch_required,
         .fetch_page_fault,.cpu_fault,.fetch_invalidate,.fault_linear,.fault_code,
-        .fetch_mmio,.cpu_valid,.cpu_write,.cpu_write_intent,.cpu_addr,.cpu_wdata,.cpu_be,.cpu_span,.cpu_ready,.cpu_rdata,
+        .fetch_mmio,.fetch_class_ready,.fetch_executable,
+        .cpu_valid,.cpu_write,.cpu_write_intent,.cpu_addr,.cpu_wdata,.cpu_be,.cpu_span,.cpu_ready,.cpu_rdata,
         .dma_valid(dma_valid && !mem_lock),.dma_write,.dma_addr,.dma_wdata,.dma_done,.dma_rdata,
         .mmio_valid,.mmio_write,.mmio_addr,.mmio_wdata,.mmio_be,.mmio_ready,.mmio_rvalid,.mmio_rdata,
         .av_address,.av_read,.av_write,.av_be,.av_wdata,.av_wait,.av_rvalid,.av_rdata

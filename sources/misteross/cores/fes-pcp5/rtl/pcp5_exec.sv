@@ -2,8 +2,9 @@
 // Flat 32-bit execution engine. Supply a coherent, contiguous instruction
 // window starting at pc. mem_* is a single ordered byte-addressed data port;
 // writes take effect only at a successful handshake. This unit has no MMU.
-module pcp5_exec #(parameter bit REGISTERED_U_LENGTH = 0) (
+module pcp5_exec #(parameter bit REGISTERED_U_LENGTH = 0, REGISTERED_DECODE = 0) (
     input logic clk, reset, pair_enable,
+    input logic cancel_packet,
     input logic [3:1] fp_cr0,
     input logic bounded_x87,
     input logic [15:0] fp_cs, fp_ds, fp_ss,
@@ -200,8 +201,8 @@ module pcp5_exec #(parameter bit REGISTERED_U_LENGTH = 0) (
         end
     end
 
-    pcp5_uv #(.REGISTERED_U_LENGTH(REGISTERED_U_LENGTH)) integer_pipes (
-        .clk, .reset, .pair_enable, .scalar_gpr_we(scalar_gpr_we || store_ax), .scalar_flags_we,
+    pcp5_uv #(.REGISTERED_U_LENGTH(REGISTERED_U_LENGTH), .REGISTERED_DECODE(REGISTERED_DECODE)) integer_pipes (
+        .clk, .reset, .pair_enable, .cancel_packet, .scalar_gpr_we(scalar_gpr_we || store_ax), .scalar_flags_we,
         .scalar_gpr_addr(store_ax ? 3'd0 : scalar_gpr_addr),
         .scalar_gpr_data(store_ax ? {base_value[31:16],fp_status} : scalar_gpr_data),
         .scalar_flags_data, .redirect_valid, .advance_external(fp_handshake),

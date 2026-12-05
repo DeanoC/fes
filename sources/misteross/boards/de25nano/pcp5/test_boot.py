@@ -1,9 +1,12 @@
 """The executable fit and Verilator use the same board and CPU connections."""
 from fractions import Fraction
+from hashlib import sha256
 import importlib.util
 from pathlib import Path
 import tempfile
+from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
 from boards.de25nano.pcp5 import clocks, fit_boot as boot, fit_shell as fit, lean
 
@@ -25,6 +28,59 @@ class BootTests(unittest.TestCase):
             self.assertEqual(time_bases['ATA_RESET_CLOCKS'], 615)
         self.assertEqual(pc.model_clock(boot.fit.MODEL), perf)
 
+    def test_target100_uses_the_slowest_divider_above_100mhz_and_same_audio(self):
+        pc = boot.pc
+        dx = boot.fit.MODEL
+        normal_define = pc.MODELS[dx]
+        with clocks.select(pc, 'target100') as target:
+            self.assertEqual(pc.MODELS[dx], 'PCP5_HIGH_CLOCK')
+            self.assertEqual(target['clock'], pc.VCO / 31)
+            self.assertGreaterEqual(target['clock'], 100_000_000)
+            self.assertLess(pc.VCO / 32, 100_000_000)
+            self.assertEqual(target['hz'], 101075269)
+            self.assertEqual(target['pll_parameters']['gui_output_clock_frequency1'], '12.287582')
+            data = (boot.HERE / clocks.TARGET100['pll_ip']).read_bytes()
+            self.assertEqual(fit.sha(data), clocks.TARGET100['pll_ip_sha256'])
+            base = (boot.HERE / clocks.BRINGUP['pll_ip']).read_bytes()
+            self.assertEqual(data, base.replace(b'>61.437908<', b'>101.075269<'))
+            time_bases = pc.guest_rates(dx)
+            for name, rate in pc.sealer.GUEST_RATES.items():
+                ratio = Fraction(time_bases[name+'_N'], time_bases[name+'_D'])
+                self.assertEqual(ratio * target['clock'], pc.VCO / pc.CLOCKS.AUDIO_C / 256 if name=='AUDIO' else rate)
+        self.assertEqual(pc.MODELS[dx], normal_define)
+        self.assertEqual(clocks.DEFAULT_PROFILE, 'bringup')
+
+    def test_parent_review_accepts_the_interconnect_name_only(self):
+        def digest(data):
+            return sha256(data).hexdigest()
+
+        old = clocks.REFERENCE_WINDOW
+        new = b'peripheral_subsys_altera_mm_interconnect_1920_ab12cd3'
+        parent = b'  ' + old + b' mm_interconnect_4 (\n'
+        window = b'module ' + old + b' (input clk); endmodule\n'
+        names = SimpleNamespace(PARENT='parent.v', ORIGINAL_SHA256={'reset.v': digest(b'reset')})
+        with tempfile.TemporaryDirectory() as temp, \
+                patch.dict(clocks.BRINGUP, {'parent_sha256': digest(parent)}), \
+                patch.object(clocks, 'REFERENCE_WINDOW_SHA256', digest(window)):
+            project = Path(temp)
+            candidate_parent = parent.replace(old, new)
+            (project / names.PARENT).write_bytes(candidate_parent)
+            (project / 'reset.v').write_bytes(b'reset')
+            candidate_window = project / clocks.WINDOW_FOLDER / (new.decode() + '.v')
+            candidate_window.parent.mkdir(parents=True)
+            candidate_window.write_bytes(window.replace(old, new))
+            observed = clocks.review_generated_parent(project, names)
+            self.assertEqual(observed['parent_sha256'], digest(candidate_parent))
+            self.assertEqual(observed['window_module'], new.decode())
+            for path, error in ((project / names.PARENT, 'Qsys parent differs'),
+                                (candidate_window, 'Qsys window interconnect differs'),
+                                (project / 'reset.v', 'generated reset input differs')):
+                original = path.read_bytes()
+                path.write_bytes(original + b'changed')
+                with self.assertRaisesRegex(ValueError, error):
+                    clocks.review_generated_parent(project, names)
+                path.write_bytes(original)
+
     def test_routed_machine_and_media_clocks_match_the_selected_profile(self):
         report = ("; fes_machine_pll|machine_pll_outclk0 ; Generated ; 16.277 ; 61.44 MHz ;\n"
                   "; fes_machine_pll|machine_pll_outclk1 ; Generated ; 81.382 ; 12.29 MHz ;\n"
@@ -37,6 +93,8 @@ class BootTests(unittest.TestCase):
             fit.routed_clock_periods(report.splitlines(keepends=True)[0], 61437908)
         with self.assertRaisesRegex(ValueError, "unexpected period"):
             fit.routed_clock_periods(report.replace("81.382", "80.000"), 61437908)
+        self.assertEqual(fit.routed_clock_periods(report.replace("16.277", "9.894"), 101075269)
+                         ["fes_machine_pll|machine_pll_outclk0"], 9.894)
 
     def test_component_checkout_finds_all_synthesizable_cpu_sources(self):
         selected = boot.cpu_files("HEAD")

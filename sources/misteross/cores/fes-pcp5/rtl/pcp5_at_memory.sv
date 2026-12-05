@@ -4,7 +4,12 @@
 // aligned words with lane enables. DMA addresses bypass the CPU's A20 mask.
 module pcp5_at_memory #(
     parameter bit EMS = 0,
-    parameter logic [31:0] RAM_BASE = 32'h3400_0000
+    parameter logic [31:0] RAM_BASE = 32'h3400_0000,
+`ifdef PCP5_HIGH_CLOCK
+    parameter bit FETCH_PIPELINE = 1
+`else
+    parameter bit FETCH_PIPELINE = 0
+`endif
 ) (
     input logic clk, reset, hold, a20m,
     input logic paging, tlb_flush, fetch_user, data_user, write_protect, page_size_extensions,
@@ -19,7 +24,7 @@ module pcp5_at_memory #(
     output logic [4:0] insn_count,
     output logic [55:0] insn_tail,
     output logic [5:0] insn_extent,
-    output logic fetch_mmio,
+    output logic fetch_mmio, fetch_class_ready, fetch_executable,
     input logic cpu_valid, cpu_write, cpu_write_intent,
     input logic [31:0] cpu_addr, cpu_wdata,
     // A nonzero span translates the complete access before the first
@@ -100,12 +105,63 @@ module pcp5_at_memory #(
     end
     logic [1:0][31:0] fetch_phys, data_phys;
     logic [1:0] fetch_hit, fetch_denied, data_hit, data_denied;
-    wire [31:0] head = physical(fetch_phys[0],a20m);
-    wire [31:0] ahead = physical(fetch_phys[1],a20m);
-    wire head_valid = fetch_hit[0] && !fetch_denied[0];
-    wire ahead_valid = fetch_hit[1] && !fetch_denied[1];
+    wire [31:0] live_head = physical(fetch_phys[0],a20m);
+    wire [31:0] live_ahead = physical(fetch_phys[1],a20m);
+    wire live_head_mmio = kind(live_head) == DEVICE;
+    logic [31:0] head, ahead;
+    logic head_valid, ahead_valid, head_denied, ahead_denied, head_classified;
+    logic [31:0] if_fault_linear;
+    logic [3:0] if_fault_code;
+    if (FETCH_PIPELINE) begin : staged_fetch
+        // Register TLB results at page granularity. Offset bits still follow
+        // the current PC, so a warm page needs no edge per instruction or
+        // line. At a boundary, the former ahead page can be the new head.
+        logic [1:0][19:0] linear_page, physical_page;
+        logic [1:0] translated, denied, mmio_page;
+        logic stage_paging, stage_user;
+        // A PE/CR3 change with paging disabled does not change the
+        // identity map or device class. Keep an already classified head
+        // visible to interrupt admission on that edge. A20 always matters.
+        wire stage_flush = (paging && tlb_flush) || prior_a20 != a20m;
+        always_ff @(posedge clk) begin
+            if (reset || stage_flush) translated <= 0;
+            else begin
+                linear_page <= {fetch_linear[1][31:12],fetch_linear[0][31:12]};
+                physical_page <= {live_ahead[31:12],live_head[31:12]};
+                translated <= fetch_hit;
+                denied <= fetch_denied;
+                mmio_page <= {kind(live_ahead) == DEVICE,live_head_mmio};
+                stage_paging <= paging;
+                stage_user <= fetch_user;
+            end
+        end
+        wire same_context = stage_paging == paging && (!paging || stage_user == fetch_user) &&
+                            !stage_flush && !reset;
+        wire head_first = translated[0] && linear_page[0] == fetch_linear[0][31:12];
+        wire head_second = translated[1] && linear_page[1] == fetch_linear[0][31:12];
+        wire ahead_first = translated[0] && linear_page[0] == fetch_linear[1][31:12];
+        wire ahead_second = translated[1] && linear_page[1] == fetch_linear[1][31:12];
+        assign head_classified = same_context && (head_first || head_second);
+        assign head_denied = head_classified && (head_first ? denied[0] : denied[1]);
+        assign ahead_denied = same_context && (ahead_first || ahead_second) &&
+                              (ahead_first ? denied[0] : denied[1]);
+        assign head_valid = head_classified && !head_denied;
+        assign ahead_valid = same_context && (ahead_first || ahead_second) && !ahead_denied;
+        assign head = {head_first ? physical_page[0] : physical_page[1],fetch_linear[0][11:0]};
+        assign ahead = {ahead_first ? physical_page[0] : physical_page[1],fetch_linear[1][11:0]};
+        assign fetch_mmio = head_valid && (head_first ? mmio_page[0] : mmio_page[1]);
+    end else begin : live_fetch
+        assign head = live_head;
+        assign ahead = live_ahead;
+        assign head_classified = fetch_hit[0];
+        assign head_valid = fetch_hit[0] && !fetch_denied[0];
+        assign ahead_valid = fetch_hit[1] && !fetch_denied[1];
+        assign head_denied = fetch_denied[0];
+        assign ahead_denied = fetch_denied[1];
+        assign fetch_mmio = head_valid && live_head_mmio;
+    end
     wire kind_t if_kind = kind({fetch_line,4'd0});
-    assign fetch_mmio = head_valid && kind(head) == DEVICE;
+    assign fetch_executable = head_valid && !fetch_mmio;
     // Speculative lookahead must never read side-effecting VGA registers.
     // The core exposes execution from that aperture as an unsupported fetch.
     wire if_cached = if_kind == RAM || if_kind == ROM;
@@ -138,22 +194,34 @@ module pcp5_at_memory #(
     logic [31:0] walk_linear, walk_fault_linear, walker_addr, walker_write_data;
     logic [3:0] walker_fault_code;
     logic page_fault_cached;
+    logic [31:0] accepted_if_pc;
+    logic accepted_if_user, failed_if_user;
     logic [31:0] failed_if_pc;
     logic [19:0] failed_if_page;
     logic [3:0] failed_if_code;
     always_ff @(posedge clk) begin
         if (reset || translation_flush || !paging) page_fault_cached <= 0;
-        else if (walk_response && walk_fault && walk_is_if) begin
+        else if (walk_response && walk_fault && walk_is_if &&
+                 (!FETCH_PIPELINE || (accepted_if_pc == pc && accepted_if_user == fetch_user))) begin
             page_fault_cached <= 1;
             failed_if_pc <= pc;
             failed_if_page <= walk_fault_linear[31:12];
             failed_if_code <= walker_fault_code;
-        end else if (failed_if_pc != pc) page_fault_cached <= 0;
-        if (walk_request && walk_ready) walk_is_if <= walk_fetch;
+            failed_if_user <= fetch_user;
+        end else if (failed_if_pc != pc || (FETCH_PIPELINE && failed_if_user != fetch_user))
+            page_fault_cached <= 0;
+        if (walk_request && walk_ready) begin
+            walk_is_if <= walk_fetch;
+            if (walk_fetch) begin
+                accepted_if_pc <= pc;
+                accepted_if_user <= fetch_user;
+            end
+        end
     end
     // Keep an absent instruction page only for the current attempt. A handler
     // can install the mapping and return without reloading CR3.
-    wire current_fetch_fault = page_fault_cached && failed_if_pc == pc;
+    wire current_fetch_fault = page_fault_cached && failed_if_pc == pc &&
+                               (!FETCH_PIPELINE || failed_if_user == fetch_user);
     wire fault_at_head = current_fetch_fault && failed_if_page == fetch_linear[0][31:12];
     wire fault_at_ahead = current_fetch_fault && failed_if_page == fetch_linear[1][31:12];
     wire need_ahead = head_valid && fetch_required != 0 && insn_count != 0 && insn_count < fetch_required;
@@ -176,15 +244,46 @@ module pcp5_at_memory #(
         .mem_ready(walker_ready),.mem_rdata(cpu_rdata)
     );
     wire data_walk_fault = walk_response && walk_fault && !walk_is_if;
-    wire head_fault = paging && (fetch_denied[0] || fault_at_head);
-    wire ahead_fault = paging && need_ahead && (fetch_denied[1] || fault_at_ahead);
+    wire head_fault = paging && (head_denied || fault_at_head);
+    wire ahead_fault = paging && need_ahead && (ahead_denied || fault_at_ahead);
+    wire [31:0] live_if_fault_linear = head_fault ? pc : fetch_linear[1];
+    wire [3:0] live_if_fault_code = (head_fault ? head_denied : ahead_denied) ?
+                                    {1'b0,fetch_user,1'b0,1'b1} : failed_if_code;
+    if (FETCH_PIPELINE) begin : staged_fault
+        // Lookahead is only a fault when the current packet asks for the
+        // missing bytes. Keep that decision with its exact PC, not merely
+        // the page tag, and discard it if the code changes before delivery.
+        logic valid, user_mode;
+        logic [31:0] fault_pc, saved_linear;
+        logic [3:0] saved_code;
+        always_ff @(posedge clk) begin
+            if (reset || fetch_invalidate || !paging) valid <= 0;
+            else begin
+                valid <= head_fault || ahead_fault;
+                if (head_fault || ahead_fault) begin
+                    fault_pc <= pc;
+                    user_mode <= fetch_user;
+                    saved_linear <= live_if_fault_linear;
+                    saved_code <= live_if_fault_code;
+                end
+            end
+        end
+        assign fetch_page_fault = valid && fault_pc == pc && user_mode == fetch_user &&
+                                  paging && !fetch_invalidate && !reset;
+        assign if_fault_linear = saved_linear;
+        assign if_fault_code = saved_code;
+    end else begin : live_fault
+        assign fetch_page_fault = head_fault || ahead_fault;
+        assign if_fault_linear = live_if_fault_linear;
+        assign if_fault_code = live_if_fault_code;
+    end
+    assign fetch_class_ready = head_classified || fetch_page_fault;
     assign cpu_fault = phase==AVAILABLE && pending_cpu && (lookup_denied || data_walk_fault);
-    assign fetch_page_fault = head_fault || ahead_fault;
     assign fault_linear = cpu_fault ?
         (data_walk_fault ? walk_fault_linear : second_denied ? data_linear[1] : request_addr) :
-        (head_fault ? pc : fetch_linear[1]);
+        if_fault_linear;
     assign fault_code = cpu_fault ? (data_walk_fault ? walker_fault_code : {1'b0,data_user,request_write_access,1'b1}) :
-        ((head_fault ? fetch_denied[0] : fetch_denied[1]) ? {1'b0,fetch_user,1'b0,1'b1} : failed_if_code);
+        if_fault_code;
     assign cpu_inflight = (phase != AVAILABLE && !master_dma) || walk_pending || pending_cpu;
     logic [1:0] index;
     logic [3:0] enables;

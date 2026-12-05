@@ -343,10 +343,16 @@ module pcp5_system_exec (
         .cs,.ds_sel,.ss_sel,.ip(boot_ip),.cr0,.cr2(),.cr3,.cr4,.tlb_flush,
         .cs_base,.cs_limit,.ds_base,.ds_limit,.bounded_x87,.ss_base(),.ds_full(),.ss_full()
     );
-    pcp5_exec #(.REGISTERED_U_LENGTH(1'b1)) fast (
+`ifdef PCP5_HIGH_CLOCK
+    localparam bit STAGE_INTEGER_DECODE = 1;
+`else
+    localparam bit STAGE_INTEGER_DECODE = 0;
+`endif
+    pcp5_exec #(.REGISTERED_U_LENGTH(1'b1), .REGISTERED_DECODE(STAGE_INTEGER_DECODE)) fast (
         .bounded_x87(bounded_x87),.fp_cr0(cr0[3:1]),.fp_cs(cs),.fp_ds(ds_sel),.fp_ss(ss_sel),.fp_unavailable(flat_fp_unavailable),
         .fp_error_pending,.fp_error_wait(flat_fp_error_wait),
-        .clk,.reset,.pair_enable(pair_enable && !flat_shadow),.scalar_active(!flat_active),.scalar_read_a(read_a),.scalar_read_b(read_b),
+        .clk,.reset,.pair_enable(pair_enable && !flat_shadow),.cancel_packet(front_block || fetch_invalidate),
+        .scalar_active(!flat_active),.scalar_read_a(read_a),.scalar_read_b(read_b),
         .scalar_a(operand_a),.scalar_b(operand_b),.scalar_gpr_we(gpr_we),.scalar_flags_we(flags_we),
         .scalar_gpr_addr(write_reg),.scalar_gpr_data(write_data),.scalar_flags_data(write_flags),
         .redirect_valid(handoff && !flat_active),.redirect_pc(handoff_pc),.insn_bytes(front_bytes),

@@ -2,8 +2,9 @@
 // Instruction bytes start at pc. The producer keeps that window stable until
 // retirement or redirect. Memory transfers use byte addresses and low-justified
 // values; mem_fault cancels the transfer, including any store side effect.
-module pcp5_uv #(parameter bit REGISTERED_U_LENGTH = 0) (
+module pcp5_uv #(parameter bit REGISTERED_U_LENGTH = 0, REGISTERED_DECODE = 0) (
     input wire clk, reset, redirect_valid, advance_external, pair_enable,
+    input wire cancel_packet,
     input wire [31:0] redirect_pc,
     // Scalar operands and x87 effective addresses read the same register file
     // independently. A scalar write still holds U/V issue for that clock.
@@ -526,8 +527,52 @@ module pcp5_uv #(parameter bit REGISTERED_U_LENGTH = 0) (
         return r;
     endfunction
 
-    decoded_t u, v, memory_insn;
-    assign fetch_required = {1'b0,u.len};
+    decoded_t live_u, live_v, u, v, memory_insn;
+    always_comb begin
+        live_u = decode(insn_bytes, 1'b1);
+        if (REGISTERED_U_LENGTH) live_u.len = registered_u_length;
+        live_v = decode(insn_bytes >> {live_u.len,3'b000}, 1'b0);
+    end
+    // Missing instruction bytes still request the page containing the end
+    // of U. Only a complete head may enter the execution stage.
+    assign fetch_required = {1'b0,live_u.len};
+
+    logic decode_ready, pair_allowed;
+    logic [4:0] execute_count;
+    if (REGISTERED_DECODE) begin : staged
+        decoded_t decoded_u, decoded_v;
+        logic [4:0] decoded_count;
+        logic decoded_pair, valid, operand_started;
+        wire active_owner = insn_count != 0 && !redirect_valid && !advance_external &&
+                            !scalar_gpr_we && !scalar_flags_we;
+        assign u = decoded_u;
+        assign v = decoded_v;
+        assign execute_count = decoded_count;
+        assign pair_allowed = decoded_pair;
+        assign decode_ready = valid && active_owner && (operand_started || !cancel_packet);
+        always_ff @(posedge clk) begin
+            if (reset || !active_owner || stopped || packet_finish || (!operand_started && cancel_packet)) begin
+                valid <= 0;
+                operand_started <= 0;
+            end else if (!valid && {1'b0,live_u.len} <= insn_count) begin
+                decoded_u <= live_u;
+                decoded_v <= live_v;
+                decoded_count <= insn_count;
+                decoded_pair <= pair_enable;
+                valid <= 1;
+            end else if (mem_valid && !mem_ready) begin
+                // The arbiter saw a request. Keep the decoded group stable
+                // until completion, even if a DMA write invalidates fetch.
+                operand_started <= 1;
+            end
+        end
+    end else begin : direct
+        assign u = live_u;
+        assign v = live_v;
+        assign execute_count = insn_count;
+        assign pair_allowed = pair_enable;
+        assign decode_ready = 1;
+    end
     result_t ru, rv;
     logic issue, paired, memory_in_v;
     assign packet_finish = issue && !advance_external && (!mem_valid || mem_ready);
@@ -536,9 +581,6 @@ module pcp5_uv #(parameter bit REGISTERED_U_LENGTH = 0) (
     logic [31:0] vpc, nextpc, u_store_addr;
     logic patches_v, stack_limit;
     always_comb begin
-        u = decode(insn_bytes, 1'b1);
-        if (REGISTERED_U_LENGTH) u.len = registered_u_length;
-        v = decode(insn_bytes >> {u.len,3'b000}, 1'b0);
         ud = reg_id(u.dst, u.byte_size);
         vd = reg_id(v.dst, v.byte_size);
         vpc = pc + {28'b0,u.len};
@@ -550,10 +592,10 @@ module pcp5_uv #(parameter bit REGISTERED_U_LENGTH = 0) (
                      (vpc - u_store_addr < (u.byte_size ? 32'd1 : u.word_size ? 32'd2 : 32'd4)));
         // U must fit before pairing. Calculate the rest of the window
         // from U's length while the second instruction is being decoded.
-        v_available = insn_count - {1'b0,u.len};
-        issue = !reset && !redirect_valid && !scalar_gpr_we && !scalar_flags_we && !stopped &&
-                {1'b0,u.len} <= insn_count && u.supported;
-        paired = issue && pair_enable && !patches_v && v.supported && !u.stack_access && !v.stack_access &&
+        v_available = execute_count - {1'b0,u.len};
+        issue = !reset && !redirect_valid && !scalar_gpr_we && !scalar_flags_we && !stopped && decode_ready &&
+                {1'b0,u.len} <= execute_count && u.supported;
+        paired = issue && pair_allowed && !patches_v && v.supported && !u.stack_access && !v.stack_access &&
                  !u.word_size &&
                  {1'b0,v.len} <= v_available &&
                  v.op != SHL && v.op != SHR && v.op != SAR && v.op != JMP_INDIRECT &&
@@ -630,7 +672,7 @@ module pcp5_uv #(parameter bit REGISTERED_U_LENGTH = 0) (
                 retire_pc1 <= vpc;
                 pc <= nextpc;
             end
-        end else if (!stopped && !u.supported && {1'b0,u.len} <= insn_count) begin
+        end else if (!stopped && decode_ready && !u.supported && {1'b0,u.len} <= execute_count) begin
             stopped <= 1;
             stop_reason <= 1;
         end
