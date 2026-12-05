@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"path/filepath"
@@ -493,5 +494,25 @@ func TestRecoveredUnidentifiedZX81ExpectedStopPreservesPendingSave(t *testing.T)
 				t.Fatalf("stop=%d capture=%d ack=%d", client.stopCalls, client.captureCalls, client.acks)
 			}
 		})
+	}
+}
+
+func TestStopRetainsZX81CaptureDestinationReasonInLog(t *testing.T) {
+	service, client, _, _ := newZX81StopFixture(t)
+	const reason = "invalid ZX81 tape capture destination: directory permissions are not 0700"
+	client.err = &protocol.APIError{Code: protocol.CodeBadRequest, Message: reason}
+	logs := captureZX81SaveLogs(t)
+
+	_, err := service.Stop(context.Background())
+	var apiErr *protocol.APIError
+	if !errors.As(err, &apiErr) || apiErr.Code != protocol.CodeSaveFailed {
+		t.Fatalf("Stop error = %v, want SAVE_FAILED", err)
+	}
+	if client.stopCalls != 0 || client.acks != 0 {
+		t.Fatalf("failure must retain session and unacknowledged SAVE: stop=%d ack=%d", client.stopCalls, client.acks)
+	}
+	record := zx81LogRecord(t, logs)
+	if record["reason"] != "tape_capture_failed" || !strings.Contains(fmt.Sprint(record["error"]), reason) {
+		t.Fatalf("capture failure log = %+v", record)
 	}
 }

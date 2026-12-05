@@ -157,11 +157,28 @@ def native_upload_shell(params):
     return native_spectrum48(params) or native_c64(params)
 
 
+def _dreamcast_record(fields):
+    params = fields['parameters']
+    if (fields['recipe'], params.get('hps_initialization')) != (
+            'boards/de25nano/dreamcast/managed.py', 'HPS FIRST'):
+        return False
+    return (params.get('core_id'), params.get('diagnostic')) == ('fes.menu', 'dreamcast-lpddr4-readback') or (
+        params.get('core_id'), params.get('programming_profile'), params.get('firmware_transport'),
+        params.get('gdrom_transport'), params.get('dreamcast_video')) == (
+        'fes.dreamcast', 'de25-linux-dreamcast-v1', 'de25-hps-boot-v1',
+        'de25-hps-readonly-v1', 'bank-b-rgb565-xrgb8888-720p-v2')
+
+
+def managed_dreamcast(directory):
+    path = Path(directory).parent / 'build-inputs.json'
+    return path.is_file() and _dreamcast_record(json.loads(path.read_bytes()))
+
 def bindings(directory):
     directory = Path(directory)
     hps = directory / 'combined/hps'
     record = (directory.parent / 'build-inputs.json').read_bytes()
     fields = json.loads(record)
+    params = fields['parameters']
     selection = {'fes.menu': ('scanout', 'boards/de25nano/producers/build_menu_package.py'),
                  'fes.zx81': ('computer', 'boards/de25nano/producers/build_zx81_package.py'),
                  'fes.zx80': ('computer', 'boards/de25nano/producers/build_zx81_package.py'),
@@ -176,9 +193,11 @@ def bindings(directory):
                  'fes.c64': ('computer', 'boards/de25nano/producers/build_c64_package.py'),
                  'fes.pcxt-dos': ('computer', 'boards/de25nano/producers/build_pcxt_package.py'),
                  'fes.ramtest': ('computer', 'boards/de25nano/producers/build_ramtest_package.py'),
-                 }.get(fields['parameters']['core_id'])
+                 }.get(params['core_id'])
+    if _dreamcast_record(fields):
+        selection = ('scanout', fields['recipe'])
     require(selection is not None and fields['recipe'] == selection[1], 'unsupported canonical input-review core/recipe')
-    profile = 'standard_zx81' if fields['parameters'].get('standard_core') is True else selection[0]
+    profile = 'standard_zx81' if params.get('standard_core') is True else selection[0]
     inputs = json.loads((hps / 'inputs.json').read_text())
     if profile == 'standard_zx81':
         require((fields['parameters'].get('programming_profile') == 'de25-linux-computer-v1' or
@@ -239,7 +258,7 @@ def collect(directory, quartus_sta, *, vendor_archive=None):
     return output
 
 
-def verify(directory, review):
+def verify(directory, review, *, dreamcast_reset_rows=()):
     receipt = json.loads((Path(review) / 'receipt.json').read_text())
     require(receipt['bindings'] == bindings(directory), 'fitted input binding changed')
     require(sha(receipt['tool']['path']) == receipt['tool']['sha256'], 'STA tool binding changed')
@@ -254,7 +273,9 @@ def verify(directory, review):
     if video_outputs.selected(directory):
         result['video_output_timing'] = video_outputs.verify(directory, Path(review) / 'video-outputs')
     if output_reset.selected(directory):
-        result['output_reset_review'] = output_reset.verify(directory, Path(review) / 'output-reset')
+        require(not dreamcast_reset_rows or managed_dreamcast(directory), 'Dreamcast reset rows on a different recipe')
+        result['output_reset_review'] = output_reset.verify(directory, Path(review) / 'output-reset',
+                                                            dreamcast_reset_rows=dreamcast_reset_rows)
     if bridge_reset.selected(directory):
         require('output_reset_review' in result, 'the window bridge review needs the output-reset review')
         result['window_bridge_reset_review'] = bridge_reset.verify(

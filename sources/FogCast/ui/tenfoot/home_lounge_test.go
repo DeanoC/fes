@@ -612,13 +612,16 @@ func usedHeroPlan(c heroCopy, plan heroPlan) int {
 	if c.Meta != "" {
 		h += gfx.TextHeight(heroMetaPx)
 	}
-	if c.State != "" || c.Headline != "" {
+	if c.State != "" || (c.Headline != "" && !plan.headlineBelow) {
 		h += max(gfx.TextHeight(heroLinePx), gfx.TextHeightWeight(heroStatePx, gfx.WeightBold)+10) + 8
 	}
 	if plan.kicker {
 		h += gfx.TextHeightWeight(heroKickerPx, gfx.WeightBold) + 6
 	}
 	h += len(plan.titleLines) * lineStep(heroTitlePx, gfx.WeightBold)
+	if plan.headlineBelow {
+		h += len(plan.headlineLines) * lineStep(plan.headlinePx, gfx.WeightRegular)
+	}
 	h += (len(plan.explainLines) + len(plan.details)) * lineStep(heroExplainPx, gfx.WeightRegular)
 	if plan.ack {
 		h += lineStep(heroExplainPx, gfx.WeightBold) + 4

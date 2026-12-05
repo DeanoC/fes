@@ -126,7 +126,10 @@ struct Board {
         }
         next_sys += kSysHalfPs;
         if (machine_clock_stopped) return 0;
+        // The SDRAM model answers on the falling machine clock, so the PHY
+        // captures on the inverted clock (sim.py sets its read timing so).
         dut.machine_clk = !dut.machine_clk;
+        dut.dram_cap_clk = !dut.machine_clk;
         dut.eval();
         if (!dut.machine_clk) sdram_falling();
         return dut.machine_clk ? 1 : 0;

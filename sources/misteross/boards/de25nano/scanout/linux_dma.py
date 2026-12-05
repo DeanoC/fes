@@ -331,7 +331,7 @@ def verify_managed_debug_constraints(project):
     return receipt
 
 
-def _managed_fabric_graph(project, hps, window):
+def _managed_fabric_graph(project, hps, window, gdrom):
     import xml.etree.ElementTree as ET
     sopc = project / 'qsys_top/qsys_top.sopcinfo'
     tree = ET.parse(sopc)
@@ -345,7 +345,10 @@ def _managed_fabric_graph(project, hps, window):
             raise ValueError('managed fabric retains a maintenance initiator/translator/memory: ' + name)
     routes = [c for c in tree.findall('connection') if c.get('kind') == 'avalon']
     masters = {c.get('start') for c in routes}
-    if masters != set(MANAGED_MASTERS) | (set(WINDOW_MASTERS) if window else set()):
+    expected_masters = set(MANAGED_MASTERS) | (set(WINDOW_MASTERS) if window else set())
+    if gdrom:
+        expected_masters.add('subsys_periph_fes_gdrom_cdc.m0')
+    if masters != expected_masters:
         raise ValueError('managed fabric initiator inventory differs')
     ingress = [(c.get('start'), c.get('end')) for c in routes
                if (c.get('end') or '').startswith('subsys_hps_agilex_hps.')]
@@ -365,6 +368,12 @@ def _managed_fabric_graph(project, hps, window):
             raise ValueError('missing generated window constant: PERIPHERAL_OFFSET')
         control += (('subsys_periph_pb_cpu_0.m0', 'subsys_periph_fes_scanout.window', int(offsets[0], 16)),
                     ('subsys_periph_fes_scanout.win', 'subsys_periph_fes_win_cdc.s0', 0))
+    if gdrom:
+        control += (('subsys_periph_pb_cpu_0.m0', 'subsys_periph_fes_gdrom_cdc.s0', 0x10400),
+                    ('subsys_periph_fes_gdrom_cdc.m0', 'subsys_periph_fes_gdrom_port.avs', 0))
+        exported_master = [c.get('end') for c in routes if c.get('start') == 'subsys_periph_fes_gdrom_cdc.m0']
+        if exported_master != ['subsys_periph_fes_gdrom_port.avs']:
+            raise ValueError('Dreamcast diagnostic master must terminate at its private slave')
     for start, end, address in control:
         matches = [c for c in routes if c.get('end') == end]
         if (len(matches) != 1 or matches[0].get('start') != start or
@@ -404,12 +413,16 @@ def _managed_parent(data):
             if name.startswith(('fpga2hps_', 'hps2fpga_')) or name in ('fpga2hps', 'hps2fpga')}
 
 
-def verify_managed_fabric(project, hps, *, window=False):
+def verify_managed_fabric(project, hps, *, window=False, gdrom=False):
     """Check the complete graph and actual absence of the disabled interface.
 
     window: the build selected fes.fabric.de25-hps-window, whose master and
-    bridge join the initiator inventory and the control routes."""
-    graph = _managed_fabric_graph(project, hps, window)
+    bridge join the initiator inventory and the control routes.
+    gdrom: the private Dreamcast diagnostic adds its isolated HPS-to-device
+    bridge without adding an ingress into HPS."""
+    if window and gdrom:
+        raise ValueError('the Dreamcast diagnostic cannot select the standard HPS window')
+    graph = _managed_fabric_graph(project, hps, window, gdrom)
     top = project / 'qsys_top/synth/qsys_top.v'
     if _managed_parent(top.read_bytes()):
         raise ValueError('managed fabric generated parent retains unused F2H/H2F ports')

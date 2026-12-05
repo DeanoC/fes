@@ -31,6 +31,7 @@ enum class ProgrammingProfile {
 	// Selected by the DE25-only shared programming-profile row.
 	de25_hps_first_v1,
 	de25_linux_menu_v1,
+	de25_linux_dreamcast_v1,
 	de25_linux_computer_v1,
 	de25_linux_static_computer_v1,
 };
@@ -125,7 +126,7 @@ public:
 	CoreDriverRegistry(CoreDriver* fes_gp,
 		CoreDriver& contained, CoreDriver* de25 = nullptr,
 		NativePlatform platform = NativePlatform::de10_nano,
-		CoreDriver* de25_menu = nullptr, CoreDriver* megadrive = nullptr, CoreDriver* sms = nullptr, CoreDriver* gameboy = nullptr, CoreDriver* snes = nullptr, CoreDriver* nes = nullptr, CoreDriver* pce = nullptr, CoreDriver* megacd = nullptr, CoreDriver* gba = nullptr);
+		CoreDriver* de25_menu = nullptr, CoreDriver* megadrive = nullptr, CoreDriver* sms = nullptr, CoreDriver* gameboy = nullptr, CoreDriver* snes = nullptr, CoreDriver* nes = nullptr, CoreDriver* pce = nullptr, CoreDriver* megacd = nullptr, CoreDriver* gba = nullptr, CoreDriver* dreamcast = nullptr);
 	Error Resolve(const CoreDescriptor&, ProgrammingProfile*, CoreDriver**) const;
 	CoreDriver* Resolve(ProgrammingProfile) const;
 
@@ -133,6 +134,7 @@ private:
 	NativePlatform platform_;
 	CoreDriver* de25_;
 	CoreDriver* de25_menu_;
+	CoreDriver* dreamcast_;
 	CoreDriver* megadrive_;
 	CoreDriver* sms_;
 	CoreDriver* gameboy_;

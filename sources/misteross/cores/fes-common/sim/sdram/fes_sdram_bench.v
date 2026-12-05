@@ -7,7 +7,14 @@
 // (M_*), the controller may be given different numbers to check the checker.
 // DE25_PHY=1 puts the real DE25 board PHY (fes_sdram_de25) in place of the
 // controller and the modelled stages: the chips are clocked by its forwarded
-// clock, the inverted controller clock, and it captures read data itself.
+// clock, the inverted controller clock, and it captures read data itself on
+// cap_clk, which the driver places CAPTURE_PS after clk on a grid of STEPS
+// steps per clock. The word the PHY captures is the chip's, delayed on
+// step_clk (an edge every step) so that it holds one clock centred on
+// READ_SAMPLE_PS after the chip edge that launches it, to the step at or
+// before it: the bench checks that the PHY's capture edge and read depth meet
+// the word. The delay stands for the clock's path out and the word's path
+// back; who drives the bus is checked at the chip, undelayed.
 module fes_sdram_bench #(
     parameter integer CLK_PS = 10000,
     parameter integer CAS = 2,
@@ -25,6 +32,9 @@ module fes_sdram_bench #(
     parameter integer DQM_ON_ADDR = 0,
     parameter integer SHARED_DQM = 0,
     parameter integer DE25_PHY = 0,
+    parameter integer READ_SAMPLE_PS = CLK_PS,
+    parameter integer CAPTURE_PS = CLK_PS / 2,
+    parameter integer STEPS = 2,
     parameter integer OUT_REGS = 0,
     parameter integer IN_REGS = 0,
     // Tells the controller a wrong PHY depth, for checking the bench.
@@ -61,6 +71,8 @@ module fes_sdram_bench #(
                                (BURST == 8 ? 3 : BURST == 4 ? 2 : BURST == 2 ? 1 : 0)
 ) (
     input  wire              clk,
+    input  wire              cap_clk,
+    input  wire              step_clk,
     input  wire              reset,
     output wire              ready,
     input  wire              req_valid,
@@ -99,7 +111,7 @@ module fes_sdram_bench #(
     assign rd_data = {{(128 - DATA_W){1'b0}}, rdata};
 
     wire chip_clk;
-    wire [15:0] bus;
+    wire [15:0] bus, board_dq;
     generate
         if (DE25_PHY) begin : de25
             wire [1:0] phy_cs_n;
@@ -108,9 +120,9 @@ module fes_sdram_bench #(
                 .T_RCD_PS(T_RCD_PS), .T_RP_PS(T_RP_PS), .T_RAS_PS(T_RAS_PS), .T_RC_PS(T_RC_PS),
                 .T_RRD_PS(T_RRD_PS), .T_WR_PS(T_WR_PS), .T_RFC_PS(T_RFC_PS),
                 .T_MRD_PS(T_MRD_PS), .T_MRD_CK(T_MRD_CK), .T_REFI_PS(T_REFI_PS),
-                .T_INIT_PS(T_INIT_PS)
+                .T_INIT_PS(T_INIT_PS), .READ_SAMPLE_PS(READ_SAMPLE_PS), .CAPTURE_PS(CAPTURE_PS)
             ) phy (
-                .clk(clk), .reset(reset), .ready(ready),
+                .clk(clk), .cap_clk(cap_clk), .reset(reset), .ready(ready),
                 .req_valid(req_valid), .req_ready(req_ready), .req_write(req_write),
                 .req_addr(req_addr[ADDR_W-1:0]), .req_wdata(req_wdata[DATA_W-1:0]),
                 .req_be(req_be[2*BURST-1:0]),
@@ -118,7 +130,7 @@ module fes_sdram_bench #(
                 .stop(stop), .busy(busy),
                 .dram_clk(chip_clk), .dram_cke(cke), .dram_addr(a), .dram_ba(ba),
                 .dram_cs_n(phy_cs_n), .dram_dqm(dqm), .dram_ras_n(ras_n), .dram_cas_n(cas_n),
-                .dram_we_n(we_n), .dq_i(bus), .dq_o(dq_out), .dq_oe(dq_oe)
+                .dram_we_n(we_n), .dq_i(board_dq), .dq_o(dq_out), .dq_oe(dq_oe)
             );
             assign cs_n = phy_cs_n[CS_COUNT-1:0];
         end else begin : direct
@@ -238,6 +250,28 @@ module fes_sdram_bench #(
             bus_violations <= bus_violations + 1;
         end
     assign bus = chip_drive[0] ? chip_dq[0] : chip_drive[1] ? chip_dq[1] : chip_dq[0];
+
+    // The DE25 PHY's read path: the chip's word as the capture register sees it.
+    localparam integer RETURN_STEPS = DE25_PHY ? ((2 * READ_SAMPLE_PS - CLK_PS) * STEPS) / (2 * CLK_PS) : 0;
+    generate
+        if (DE25_PHY && RETURN_STEPS > 0) begin : de25_return
+            if (2 * READ_SAMPLE_PS < CLK_PS) begin : sample_too_early
+                fes_sdram_bench_read_sample_before_half_clock mismatch ();
+            end
+            // One stage per step; each edge takes the value from before it.
+            reg [15:0] stage [0:RETURN_STEPS-1];
+            integer index;
+            initial for (index = 0; index < RETURN_STEPS; index = index + 1) stage[index] = 16'd0;
+            always @(posedge step_clk or negedge step_clk) begin
+                stage[0] <= bus;
+                for (index = 1; index < RETURN_STEPS; index = index + 1)
+                    stage[index] <= stage[index - 1];
+            end
+            assign board_dq = stage[RETURN_STEPS - 1];
+        end else begin : no_return
+            assign board_dq = bus;
+        end
+    endgenerate
 
     // PHY input stages.
     reg [15:0] in_q [0:2];

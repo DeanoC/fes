@@ -2293,13 +2293,6 @@ bool FesGpCoreDriver::ValidData(const std::vector<std::uint16_t>& words) const
 		words[FesGpPongPaddleSpeedIndex] <= FesGpPongPaddleSpeedFast;
 }
 
-bool WallClockSynced(const std::tm& local)
-{
-	const int date[] = {local.tm_year + 1900, local.tm_mon + 1, local.tm_mday};
-	const int floor[] = {kWallClockSyncedFloorYear, kWallClockSyncedFloorMonth, kWallClockSyncedFloorDay};
-	return !std::lexicographical_compare(date, date + 3, floor, floor + 3);
-}
-
 std::tm WallClockSyncedFloor()
 {
 	std::tm floor{};

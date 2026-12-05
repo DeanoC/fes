@@ -52,7 +52,12 @@ def run():
           'fes_computer_mailbox.v'], 'hold_scan_tb.cpp'),
         ('video', 'fes_de25_ramtest_video', [], ['fes_de25_ramtest_video.v', 'fes_video_720p.v', 'ram_font.v'],
          'status_video_tb.cpp'),
-        ('standard', 'fes_de25_ramtest_standard', ['--public-flat-rw', '-GSDRAM_POWERUP_CYCLES=16', '-GSDRAM_TEST_BYTES=4096'],
+        # The bench's SDRAM answers on the falling machine clock: the
+        # 52.222 MHz CAS-2 timing with the capture on the inverted clock, at
+        # any model.
+        ('standard', 'fes_de25_ramtest_standard', ['--public-flat-rw', '-GSDRAM_POWERUP_CYCLES=16', '-GSDRAM_TEST_BYTES=4096',
+                                                   '-GSDRAM_CLK_PS=19148', '-GSDRAM_CAS=2',
+                                                   '-GSDRAM_READ_SAMPLE_PS=19148', '-GSDRAM_CAPTURE_PS=9574'],
          sorted(p.name for p in staged.glob('*.v')), 'standard_tb.cpp'),
     )
     for name, top, flags, inputs, bench in cases:

@@ -604,6 +604,10 @@ public:
 	virtual void ReportHardwareFault(HardwareFault fault) = 0;
 };
 
+struct DreamcastLaunchFiles {
+    std::string bios_path, gdi_path, flash_path;
+};
+
 class Hardware {
 public:
 	virtual ~Hardware() {}
@@ -687,6 +691,8 @@ public:
 	// inserted while the machine is held so the BIOS boots from A:.
 	virtual Error PreparePc386Floppies(AdmittedCorePackage*, const std::vector<InitialComputerMedia>&)
 	{ return {ErrorCode::unsupported_interface, "pc386 floppy drives unavailable", "admission"}; }
+    virtual Error PrepareDreamcast(AdmittedCorePackage*, const DreamcastLaunchFiles&)
+    { return {ErrorCode::unsupported_interface, "Dreamcast media unavailable", "admission"}; }
 	virtual Error PrepareInitialComputerMedia(AdmittedCorePackage*, const InitialComputerMedia&)
 	{ return {ErrorCode::unsupported_interface, "initial computer media unavailable", "admission"}; }
 	virtual Error RefreshInitialComputerMedia(AdmittedCorePackage*)
@@ -840,6 +846,8 @@ public:
  Error BeginMenuFrame(std::uint64_t,std::unique_ptr<MenuFrame>*);
  Error PresentMenuFrame(std::uint64_t,MenuFrame&,MenuDisplayInfo*);
 	Status status() const;
+    Error LoadDreamcastCore(const std::string& directory, const std::string& package_id,
+        const DreamcastLaunchFiles&);
 	Error LoadCore(const std::string& directory,
 		const std::string& expected_package_id, const InitialComputerMedia* initial_media = nullptr);
 	// The game ID keys a fes.computer package's per-game record.
@@ -920,6 +928,7 @@ public:
 	Error EjectMedia(const std::string& expected_package_id,
 		std::uint64_t expected_generation, std::uint8_t unit);
 	Error Stop();
+	Error StopDreamcast();
 	// Programs idle again after reboot_required. Stop does not.
 	Error RecoverIdle();
 	// Re-reads the live idle display about once a second and reprograms the
