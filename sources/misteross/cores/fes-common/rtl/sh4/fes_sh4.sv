@@ -1467,8 +1467,12 @@ module fes_sh4 #(
     assign store_accepted = mem_valid && mem_ready && mem_wstrb != 0;
 
     assign mmu_register_index = data_addr[5:2];
-    assign mmu_register = ccn_register_page &&
-                          (mmu_register_index inside {4'd0, 4'd1, 4'd2, 4'd3, 4'd4, 4'd13});
+    // Capture the CCN word class with the address. It must not be a
+    // second decode in the translation/exception/fetch-flush path.
+    function automatic logic [1:0] ccn_access_class(input logic [3:0] word_index);
+        return {word_index inside {4'd8, 4'd9, 4'd10, 4'd12},
+                word_index inside {4'd0, 4'd1, 4'd2, 4'd3, 4'd4, 4'd13}};
+    endfunction
     function automatic logic [3:0] classify_operand_array(input logic [7:0] page, input logic associative_selector);
         logic is_cache, is_mmu;
         is_cache = page inside {8'hf0, 8'hf1, 8'hf4, 8'hf5};
@@ -1497,8 +1501,6 @@ module fes_sh4 #(
     assign operand_ram = oc_enable && oc_ram_mode && data_region.ram_area;
     assign ccr_write = in_stage(stage, DATA_TRANSLATE) && !bad_data_region && ccr_register &&
                        longword_store;
-    assign ccn_status_register = ccn_register_page &&
-                            (mmu_register_index inside {4'd8, 4'd9, 4'd10, 4'd12});
     // These disjoint P4 addresses cannot enter the cache, SQ or MMU paths.
     // Their only DATA_TRANSLATE blocks are an address/size fault or debug.
     assign ccn_status_write = in_stage(stage, DATA_TRANSLATE) && ccn_status_register &&
@@ -1800,6 +1802,7 @@ module fes_sh4 #(
             {data_addr, data_addr_lane} <= effective_addr;
             data_region <= effective_region;
             {ccn_register_page, ubc_register_page} <= effective_p4_page;
+            {ccn_status_register, mmu_register} <= ccn_access_class(effective_addr[5:2]) & {2{effective_p4_page[1]}};
             {qacr_register, ccr_register} <= effective_ccn_subpage & {2{effective_p4_page[1]}};
             // Sample the array selects alongside the address. Ranges do
             // not wait on the wide data-address update and decode path.
@@ -1810,6 +1813,7 @@ module fes_sh4 #(
             {data_addr, data_addr_lane} <= mac_second_addr;
             data_region <= classify_operand_region(mac_second_addr[31:26]);
             {ccn_register_page, ubc_register_page} <= mac_p4_page;
+            {ccn_status_register, mmu_register} <= ccn_access_class(mac_second_addr[5:2]) & {2{mac_p4_page[1]}};
             {qacr_register, ccr_register} <= {mac_second_addr[5:3] == 3'd7, mac_second_addr[5:2] == 4'd7} &
                                              {2{mac_p4_page[1]}};
             {cache_array, ic_array, cache_assoc_addr, mmu_array} <=
@@ -1821,6 +1825,7 @@ module fes_sh4 #(
             // translation preserves bit 2. Selecting the second word need
             // not feed a carry or another enable into the upper address.
             data_addr[2] <= 1'b1;
+            {ccn_status_register, mmu_register} <= ccn_access_class({data_addr[5:3], 1'b1}) & {2{ccn_register_page}};
             data_index[2] <= 1'b1;
             ccr_register <= ccn_register_page && data_addr[5:3] == 3'd3;
         end else if (in_stage(stage, DATA_TLB_WAIT) && mmu_response &&
@@ -1828,6 +1833,7 @@ module fes_sh4 #(
             data_addr <= translated_data_addr;
             data_region <= classify_operand_region(translated_data_addr[31:26]);
             {ccn_register_page, ubc_register_page} <= classify_p4_page(translated_data_addr[31:6]);
+            {ccn_status_register, mmu_register} <= ccn_access_class(translated_data_addr[5:2]) & {2{translated_data_addr[31:6] == CCN_PAGE}};
             {qacr_register, ccr_register} <= {translated_data_addr[5:3] == 3'd7, translated_data_addr[5:2] == 4'd7} &
                                              {2{translated_data_addr[31:6] == CCN_PAGE}};
             {cache_array, ic_array, cache_assoc_addr, mmu_array} <=
