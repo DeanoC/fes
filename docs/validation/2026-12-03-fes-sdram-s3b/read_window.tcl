@@ -1,8 +1,8 @@
 # quartus_sta -t read_window.tcl <project dir> <revision> <out.tsv>
 #
 # Stage B's capture phase rule, step 1: on one check fit, for every DQ pin and
-# every operating condition, the worst setup and hold path from DRAM_CLK
-# through the pin to the read-capture registers, with its slack, launch and
+# every operating condition, the worst setup and hold path from the pin, launched
+# by DRAM_CLK, to the read-capture registers, with its slack, launch and
 # latch times and data arrival and required times (ns). read_window.py turns
 # these into the capture window. Run under the Quartus Pro lease.
 set project_dir [lindex $argv 0]
@@ -23,10 +23,12 @@ foreach condition [get_available_operating_conditions] {
     update_timing_netlist
     for {set pin 0} {$pin < 16} {incr pin} {
         foreach check {setup hold} {
-            set paths [get_timing_paths -from [get_clocks DRAM_CLK] -through [get_ports "DRAM_DQ\[$pin\]"] \
-                -to $capture -$check -npaths 1]
-            if {[get_collection_size $paths] != 1} {error "no $check path through DRAM_DQ\[$pin\] at $condition"}
+            # An input path starts at its port; the set_input_delay on it names DRAM_CLK as the launch clock.
+            set paths [get_timing_paths -from [get_ports "DRAM_DQ\[$pin\]"] -to $capture -$check -npaths 1]
+            if {[get_collection_size $paths] != 1} {error "no $check path from DRAM_DQ\[$pin\] at $condition"}
             foreach_in_collection path $paths {
+                set launch_clock [get_clock_info -name [get_path_info $path -from_clock]]
+                if {$launch_clock ne "DRAM_CLK"} {error "DRAM_DQ\[$pin\] $check path launched by $launch_clock"}
                 puts $out [join [list $condition $check $pin [get_path_info $path -slack] \
                     [get_path_info $path -launch_time] [get_path_info $path -latch_time] \
                     [get_path_info $path -arrival_time] [get_path_info $path -required_time] \
