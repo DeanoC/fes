@@ -198,6 +198,10 @@ fabric sound-boot path. The FPGA serves AICA G2 register and wave RAM
 requests and runs an ARM-state boot subset with banked FIQ handling. Its
 44.1 kHz timers run from the 100 MHz fabric clock. The 2 MiB wave RAM is
 shared with the ARM at physical Bank B offsets `0x00c00000–0x00dfffff`.
+The shared AXI adapter holds sixteen 32-byte wave RAM read lines. Hits can
+return while SH-4 or Holly traffic occupies the controller. G2, ARM and
+loader writes still go through the shared arbiter and invalidate that index
+before acknowledging the write.
 The loader's existing clear command clears this range after main RAM, before
 releasing the guest. The HPS still services GD-ROM media and non-AICA G2
 devices, but its AICA interpreter and timer loop are disabled in this mode.

@@ -69,9 +69,11 @@ module fes_dreamcast_frameburst_tb;
         end
         do begin
             @(posedge clk);
-            assert (!arvalid && !ready && !sys_ready && !loader_ready);
+            assert (!arvalid && !ready && !sys_ready && !loader_ready)
+                else $fatal(1, "Wave read %05x issued an unexpected AXI request or response", word_addr);
         end while (!wave_ready);
-        assert (wave_rdata == expected);
+        assert (wave_rdata == expected)
+            else $fatal(1, "Wave read %05x got %08x, expected %08x", word_addr, wave_rdata, expected);
         @(negedge clk);
         wave_valid = 0;
     endtask
@@ -94,6 +96,27 @@ module fes_dreamcast_frameburst_tb;
         @(negedge clk);
         wave_valid = 0;
         wave_write = 0;
+        awready = 0;
+        wready = 0;
+    endtask
+
+    task automatic aica_loader_write;
+        // A held-reset initialization write uses the same physical aperture.
+        loader_word = {4'b0110, 19'h7ffff};
+        loader_valid = 1;
+        loader_write = 1;
+        awready = 1;
+        wready = 1;
+        do @(posedge clk); while (!wvalid);
+        assert (awvalid && awaddr == 25'h0dfffe0 && awlen == 0 && wlast);
+        assert (wstrb == 32'h10000000);
+        @(negedge clk); bvalid = 1;
+        @(posedge clk); assert (bready);
+        @(negedge clk); bvalid = 0;
+        do @(posedge clk); while (!loader_ready);
+        @(negedge clk);
+        loader_valid = 0;
+        loader_write = 0;
         awready = 0;
         wready = 0;
     endtask
@@ -231,11 +254,33 @@ module fes_dreamcast_frameburst_tb;
         ram_read(24'h104, 1, 32'h11223344);
         aica_read(19'h7ffff, 1, 7);
         aica_read(19'h7fffe, 0, 6);
+        aica_read(19'h7fff0, 1, 32'hcafe1234);
+        aica_read(19'h7ffff, 0, 7);
+        // A wave read hit must not wait for an outstanding main-RAM miss.
+        sys_address = 24'h200;
+        sys_valid = 1;
+        do @(posedge clk); while (!arvalid);
+        assert (araddr == 25'h1000200);
+        @(negedge clk);
+        aica_read(19'h7fff0, 0, 32'hcafe1234);
+        rvalid = 1;
+        @(posedge clk); assert (rready);
+        @(negedge clk); rvalid = 0;
+        do @(posedge clk); while (!sys_ready);
+        @(negedge clk);
+        sys_valid = 0;
+        assert (sys_rvalid && sys_data == 32'hcafe1234);
         aica_write();
         read_beat[255:224] = 32'h00b200d4;
         aica_read(19'h7ffff, 1, 32'h00b200d4);
         aica_read(19'h7fffe, 0, 6);
-        $display("PASS AICA wave RAM aperture, byte strobes, and coherent line refill");
+        aica_read(19'h7fff0, 0, 32'hcafe1234);
+        aica_loader_write();
+        read_beat[255:224] = 32'h00b20000;
+        aica_read(19'h7ffff, 1, 32'h00b20000);
+        aica_read(19'h7ff7f, 1, 32'h00b20000); // Different tag, same cache index.
+        aica_read(19'h7ffff, 1, 32'h00b20000);
+        $display("PASS AICA wave RAM aperture, independent hit, replacement and byte-strobed write invalidation");
         ram_read(24'h124, 1, 32'h11223344);
         ram_read(24'h104, 1, 32'h11223344);
         $display("PASS full main-RAM beat reuse, line replacement and CPU/loader write invalidation");

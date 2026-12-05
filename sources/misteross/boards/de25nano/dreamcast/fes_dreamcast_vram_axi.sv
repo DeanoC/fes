@@ -45,6 +45,7 @@ module fes_dreamcast_vram_axi (
     logic [22:2] vram_word;
     logic [24:2] word_address, captured_address;
     logic system_owner, loader_owner, wave_owner, grant_wave, grant_system, selected_write;
+    logic wave_request, wave_cache_hit, wave_fast_ready, wave_bus_ready;
     logic [3:0] selected_mask;
     logic [31:0] selected_data;
     logic aw_pending, w_pending;
@@ -91,7 +92,7 @@ module fes_dreamcast_vram_axi (
     // In the interleaved aperture each bank contributes a four-byte word.
     assign vram_word = address[24] ? {address[21:2], address[22]} : address[22:2];
     // Alternate simultaneous requests. Keep the owner until its response.
-    assign grant_wave = wave_valid && ((!sys_valid && !valid) || !wave_owner);
+    assign grant_wave = wave_request && ((!sys_valid && !valid) || !wave_owner);
     assign grant_system = !grant_wave && sys_valid && (!valid || !system_owner);
     assign word_address = loader_valid ? loader_word :
                           grant_wave ? {4'b0110, wave_word} : // 0x00c00000–0x00dfffff.
@@ -115,8 +116,8 @@ module fes_dreamcast_vram_axi (
     assign loader_ready = !reset && state == DONE && loader_owner;
     assign ready = !reset && state == DONE && !loader_owner && !wave_owner && !system_owner;
     assign sys_ready = !reset && state == DONE && !loader_owner && !wave_owner && system_owner;
-    assign wave_ready = !reset && state == DONE && !loader_owner && wave_owner;
-    assign wave_rdata = rdata;
+    assign wave_bus_ready = !reset && state == DONE && !loader_owner && wave_owner;
+    assign wave_ready = wave_fast_ready || wave_bus_ready;
     assign sys_rdata = rdata;
     always_ff @(posedge clk)
         sys_rvalid <= !reset && sys_ready && sys_mask == 0;
@@ -141,22 +142,49 @@ module fes_dreamcast_vram_axi (
         end
     end
 
-    // Sequential ARM instruction fetches share a beat. G2 and ARM writes
-    // invalidate this line before either reader can request it again.
-    logic wave_line_valid;
-    logic [20:5] wave_line_tag;
-    logic [7:0][31:0] wave_line;
-    wire wave_line_hit = wave_line_valid && wave_line_tag == wave_word[20:5];
+    // Keep hot ARM code and its command/data lines resident together. A read
+    // hit retires on a separate path without taking a shared AXI owner slot.
+    // The AICA port holds its address until ready, and writes stay ordered
+    // through the shared arbiter rather than updating the cache speculatively.
+    (* ramstyle = "M20K" *) logic [267:0] wave_lines [0:15];
+    logic [267:0] wave_line_q;
+    logic [15:0] wave_valid_lines;
+    logic wave_looked_up, wave_line_valid_q;
+    wire [3:0] wave_index = wave_word[8:5];
+    wire [3:0] fill_index = captured_address[8:5];
+    wire loader_writes_wave = loader_started && loader_write && loader_word[24:21] == 4'b0110;
+    wire wave_lookup = wave_valid && !wave_write && !wave_looked_up && !loader_valid;
+    wire wave_refill = state == READ_REPLY && axi_rvalid && axi_rlast && axi_rresp == 0 &&
+                       !fault && wave_owner && !loader_owner;
+    assign wave_cache_hit = wave_line_valid_q && wave_line_q[267:256] == wave_word[20:9];
+    assign wave_request = wave_valid && (wave_write || (wave_looked_up && !wave_cache_hit));
+    assign wave_fast_ready = !reset && memory_ready && wave_valid && !wave_write && wave_looked_up &&
+                             wave_cache_hit && !loader_valid;
+    assign wave_rdata = wave_fast_ready ? wave_line_q[{1'b0, wave_word[4:2], 5'b0}+:32] : rdata;
+
     always_ff @(posedge clk) begin
-        if (reset) wave_line_valid <= 0;
-        else if (state == IDLE && memory_ready && selected_write && word_address[24:21] == 4'b0110 &&
-                 (loader_valid || grant_wave) && word_address[20:5] == wave_line_tag)
-            wave_line_valid <= 0;
-        else if (state == READ_REPLY && axi_rvalid && axi_rlast && axi_rresp == 0 &&
-                 !fault && wave_owner && !loader_owner) begin
-            wave_line <= axi_rdata;
-            wave_line_tag <= captured_address[20:5];
-            wave_line_valid <= 1;
+        if (wave_lookup) begin
+            wave_line_q <= wave_lines[wave_index];
+            wave_line_valid_q <= wave_valid_lines[wave_index];
+        end
+        if (wave_refill)
+            wave_lines[fill_index] <= {captured_address[20:9], axi_rdata};
+    end
+    always_ff @(posedge clk) begin
+        if (reset) begin
+            wave_valid_lines <= 0;
+            wave_looked_up <= 0;
+        end else begin
+            if (!wave_valid || wave_ready || loader_writes_wave)
+                wave_looked_up <= 0;
+            else if (wave_lookup)
+                wave_looked_up <= 1;
+            if (loader_writes_wave)
+                wave_valid_lines[loader_word[8:5]] <= 0;
+            else if (state == IDLE && memory_ready && !loader_valid && grant_wave && wave_write)
+                wave_valid_lines[wave_index] <= 0;
+            else if (wave_refill)
+                wave_valid_lines[fill_index] <= 1;
         end
     end
 
@@ -171,7 +199,7 @@ module fes_dreamcast_vram_axi (
             split_row <= 0;
         end else begin
             case (state)
-                IDLE: if ((valid || sys_valid || wave_valid || loader_valid) && memory_ready) begin
+                IDLE: if ((valid || sys_valid || wave_request || loader_valid) && memory_ready) begin
                     if (!loader_valid && !grant_wave)
                         system_owner <= grant_system;
                     loader_owner <= loader_valid;
@@ -218,9 +246,6 @@ module fes_dreamcast_vram_axi (
                             aw_pending <= 1;
                             w_pending <= 1;
                             state <= WRITE_BEAT;
-                        end else if (!loader_valid && grant_wave && wave_line_hit) begin
-                            rdata <= wave_line[wave_word[4:2]];
-                            state <= DONE;
                         end else if (!loader_valid && grant_system && sys_ram && ram_line_hit) begin
                             rdata <= ram_line[sys_address[4:2]];
                             state <= DONE;
