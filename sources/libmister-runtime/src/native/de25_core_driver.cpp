@@ -6,6 +6,13 @@
 #include "native/generated/fes_computer.hpp"
 #include "native/generated/fes_de25_computer.hpp"
 #include "native/linux/de25_menu.hpp"
+#include "native/hardware.hpp"
+#include "native/linux/mmio.hpp"
+#include "native/generated/fes_gp.hpp"
+#include "native/dreamcast/gdrom_host.h"
+
+#include <chrono>
+#include <stdexcept>
 namespace mister { namespace native {
 using namespace generated;
 VideoResult De25VideoBringup::BringUpCustom(std::uint64_t, bool)
@@ -215,5 +222,232 @@ CoreDriverResult De25MenuCoreDriver::Start(const CoreDriverContext& context, std
 {
 	Error error = Context(context);
 	return {error.ok() ? WaitVideoReady(deadline) : error, false, "fes.menu"};
+}
+namespace {
+constexpr unsigned kBootId = 0x10, kBootRead = 0x18, kBootCursor = 0x34, kBootData = 0x38;
+constexpr unsigned kButtons = 0x3c;
+constexpr std::uint32_t kUnclaimed = 0x44434231, kClaimed = 0xc4434231;
+constexpr std::uint32_t kClaim = 0x434c414d, kClear = 0x434c5221, kCleared = 0x57524102;
+constexpr std::uint32_t kStart = 0x52554e21, kStop = 0x53544f50;
+constexpr std::uint32_t kStatus = 4, kCommand = 8, kClearStatus = 24;
+constexpr std::uint32_t kFirmwareBase = 0x00800000;
+constexpr unsigned kBiosSize = 2 * 1024 * 1024, kFlashSize = 128 * 1024;
+constexpr const char* kCore = "fes.dreamcast";
+
+struct DreamcastDriveIo {
+    Mmio& mmio;
+    std::uint32_t read(unsigned address) {
+        std::uint32_t value = 0;
+        const Error error = mmio.Read32(DreamcastGdromHost::cpu_base + address, &value);
+        if (!error.ok()) throw std::runtime_error(error.message);
+        return value;
+    }
+    void write(unsigned address, std::uint32_t value) {
+        const Error error = mmio.Write32(DreamcastGdromHost::cpu_base + address, value);
+        if (!error.ok()) throw std::runtime_error(error.message);
+    }
+};
+}
+
+De25DreamcastMedia::De25DreamcastMedia() : drive(new DreamcastGdromHost) {}
+De25DreamcastMedia::~De25DreamcastMedia() = default;
+Error De25DreamcastMedia::Prepare(const DreamcastLaunchFiles& files, Clock& clock, std::uint64_t deadline)
+{
+    firmware.assign(kBiosSize + kFlashSize, 0xff);
+    const auto copy = [&](const std::string& path, unsigned size, unsigned offset) {
+        ComputerMediaSnapshot snapshot;
+        Error e = snapshot.Prepare(path, size, size, clock, deadline);
+        if (e.ok()) e = snapshot.Read(0, firmware.data() + offset, size, clock, deadline);
+        return e;
+    };
+    Error e = copy(files.bios_path, kBiosSize, 0);
+    if (e.ok() && !files.flash_path.empty()) e = copy(files.flash_path, kFlashSize, kBiosSize);
+    if (e.ok() && !drive->mount(files.gdi_path.c_str(), false, true))
+        e = {ErrorCode::invalid_request, "Dreamcast requires a read-only GDI with adjacent regular tracks", "admission"};
+    return e;
+}
+
+De25DreamcastCoreDriver::~De25DreamcastCoreDriver() { StopService(); }
+void De25DreamcastCoreDriver::StopService()
+{
+    stop_service_ = true;
+    if (service_.joinable()) service_.join();
+}
+void De25DreamcastCoreDriver::BeginSession()
+{
+    StopService();
+    std::lock_guard<std::mutex> guard(registers_);
+    media_.reset();
+    identified_ = claimed_ = false;
+}
+Error De25DreamcastCoreDriver::Read(unsigned address, std::uint32_t* value)
+{ return mmio_.Read32(DreamcastGdromHost::cpu_base + address, value); }
+Error De25DreamcastCoreDriver::Write(unsigned address, std::uint32_t value)
+{ return mmio_.Write32(DreamcastGdromHost::cpu_base + address, value); }
+Error De25DreamcastCoreDriver::WaitRegister(std::uint32_t address, std::uint32_t expected, std::uint64_t deadline)
+{
+    Error e = Write(kBootCursor, address);
+    while (e.ok() && clock_.NowMs() < deadline) {
+        std::uint32_t value = 0;
+        e = Read(kBootRead, &value);
+        if (!e.ok() || value == expected) return e;
+        if (value == 0xffffffffu || (address == kStatus && (value & 4)) ||
+            (address == kClearStatus && value == 0x57524103))
+            return {ErrorCode::io_failed, "Dreamcast boot loader reported a memory fault", "transport"};
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    return e.ok() ? Error{ErrorCode::io_failed, "Dreamcast boot loader deadline", "transport"} : e;
+}
+CoreDriverResult De25DreamcastCoreDriver::Identify(const CoreDriverContext& context, std::uint64_t deadline)
+{
+    if (!context.descriptor || context.expected_core != kCore)
+        return {{ErrorCode::core_mismatch, "wrong Dreamcast package context", "identity"}, false, ""};
+    std::array<std::uint32_t, 4> words{};
+    Error e = CheckDe25DreamcastContract(*context.descriptor);
+    if (e.ok()) e = De25BuildWords(context.descriptor->build.id, &words);
+    if (e.ok()) e = menu_.Bind(words, deadline);
+    if (!e.ok()) return {e, false, ""};
+    std::lock_guard<std::mutex> guard(registers_);
+    std::uint32_t id = 0;
+    e = Read(DreamcastGdromHost::Id, &id);
+    if (e.ok() && id != DreamcastGdromHost::id)
+        e = {ErrorCode::core_mismatch, "Dreamcast GD-ROM identity does not match", "identity"};
+    if (e.ok()) e = Read(kBootId, &id);
+    if (e.ok() && id != kUnclaimed)
+        e = {ErrorCode::core_mismatch, "Dreamcast boot identity is absent or already claimed", "identity"};
+    identified_ = e.ok();
+    CoreDriverResult result{e, false, e.ok() ? kCore : ""};
+    result.safe_to_quiesce = e.ok();
+    return result;
+}
+Error De25DreamcastCoreDriver::Install(std::unique_ptr<De25DreamcastMedia> media, std::uint64_t deadline)
+{
+    std::lock_guard<std::mutex> guard(registers_);
+    if (!identified_ || !media || media->firmware.size() != kBiosSize + kFlashSize)
+        return {ErrorCode::invalid_request, "Dreamcast firmware and GDI are not prepared", "admission"};
+    Error e = Write(kBootCursor, kClaim);
+    std::uint32_t value = 0;
+    if (e.ok()) e = Read(kBootId, &value);
+    if (e.ok() && value != kClaimed)
+        e = {ErrorCode::io_failed, "could not claim the held Dreamcast boot loader", "transport"};
+    if (!e.ok()) return e;
+    claimed_ = true;
+    e = WaitRegister(kStatus, 1, deadline);
+    if (e.ok()) e = Write(kBootCursor, kCommand);
+    if (e.ok()) e = Write(kBootData, kClear);
+    if (e.ok()) e = WaitRegister(kClearStatus, kCleared, deadline);
+    const auto word = [&](std::size_t i) {
+        const auto* b = media->firmware.data() + i;
+        return std::uint32_t(b[0]) | std::uint32_t(b[1]) << 8 |
+               std::uint32_t(b[2]) << 16 | std::uint32_t(b[3]) << 24;
+    };
+    for (const bool verify : {false, true}) {
+        if (e.ok()) e = Write(kBootCursor, kFirmwareBase);
+        for (std::size_t i = 0; e.ok() && i < media->firmware.size(); i += 4) {
+            if ((i & 4095) == 0 && clock_.NowMs() >= deadline)
+                return {ErrorCode::io_failed, "Dreamcast firmware staging deadline", "transport"};
+            if (!verify) e = Write(kBootData, word(i));
+            else {
+                e = Read(kBootRead, &value);
+                if (e.ok() && value != word(i))
+                    e = {ErrorCode::io_failed, "Dreamcast firmware readback differs", "transport"};
+            }
+        }
+    }
+    if (e.ok()) e = WaitRegister(kStatus, 1, deadline);
+    if (e.ok()) {
+        std::vector<std::uint8_t>().swap(media->firmware);
+        media_ = std::move(media);
+    }
+    return e;
+}
+Error De25DreamcastCoreDriver::WaitVideoReady(std::uint64_t deadline)
+{
+    Error e = menu_.Activate(true, false);
+    if (e.ok()) e = menu_.Configure(deadline);
+    if (e.ok()) e = menu_.Enable(deadline);
+    MenuDisplayInfo info;
+    if (e.ok()) e = menu_.ReadInfo(deadline, &info);
+    if (e.ok() && (!info.enabled || !info.configured || info.quiesced || info.pending ||
+                   info.faulted || info.underflows))
+        e = {ErrorCode::io_failed, "Dreamcast display bootstrap is not ready", "video"};
+    return e;
+}
+void De25DreamcastCoreDriver::RunService(CoreDriverContext context)
+{
+    const auto start = std::chrono::steady_clock::now();
+    DreamcastDriveIo io{mmio_};
+    try {
+        while (!stop_service_) {
+            const auto time = std::chrono::steady_clock::now() - start;
+            const auto cycle = std::chrono::duration_cast<std::chrono::nanoseconds>(time).count() / 5;
+            bool running;
+            {
+                std::lock_guard<std::mutex> guard(registers_);
+                if (stop_service_) break;
+                if (!media_->drive->poll(io, cycle))
+                    throw std::runtime_error("unsupported Dreamcast GD-ROM or G2 transaction");
+                running = io.read(DreamcastGdromHost::Status) & 1;
+            }
+            if (!running) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+    } catch (const std::exception& e) {
+        if (!stop_service_ && context.report_fault)
+            context.report_fault(context.generation, {ErrorCode::io_failed, e.what(), "transport"});
+    }
+}
+CoreDriverResult De25DreamcastCoreDriver::Start(const CoreDriverContext& context, std::uint64_t deadline)
+{
+    std::lock_guard<std::mutex> guard(registers_);
+    if (!claimed_ || !media_ || context.expected_core != kCore)
+        return {{ErrorCode::invalid_request, "Dreamcast launch has no staged inputs", "transport"}, false, ""};
+    try {
+        stop_service_ = false;
+        service_ = std::thread(&De25DreamcastCoreDriver::RunService, this, context);
+    } catch (const std::system_error&) {
+        return {{ErrorCode::io_failed, "could not start the Dreamcast disc service", "transport"}, false, kCore};
+    }
+    Error e = Write(kBootCursor, kCommand);
+    const bool release_attempted = e.ok();
+    if (e.ok()) e = Write(kBootData, kStart);
+    if (e.ok()) e = WaitRegister(kStatus, 3, deadline);
+    CoreDriverResult result{e, release_attempted, kCore};
+    result.execution_may_have_run = release_attempted;
+    return result;
+}
+CoreDriverResult De25DreamcastCoreDriver::Quiesce(const CoreDriverContext& context, std::uint64_t deadline)
+{
+    Error e;
+    bool held = false;
+    {
+        std::lock_guard<std::mutex> guard(registers_);
+        if (!identified_ || context.expected_core != kCore)
+            return {{ErrorCode::core_mismatch, "Dreamcast core was not identified", "identity"}, false, ""};
+        if (claimed_) {
+            held = true;
+            e = Write(kBootCursor, kCommand);
+            if (e.ok()) e = Write(kBootData, kStop);
+            if (e.ok()) e = WaitRegister(kStatus, 1, deadline);
+        }
+        stop_service_ = true;
+    }
+    StopService();
+    if (e.ok()) e = menu_.Quiesce(deadline);
+    if (e.ok()) media_.reset();
+    return {e, held, kCore};
+}
+CoreDriverResult De25DreamcastCoreDriver::NeutralizeButtons(const CoreDriverContext& c, std::uint64_t d)
+{ return SetButtons(c, 0, d); }
+CoreDriverResult De25DreamcastCoreDriver::SetButtons(const CoreDriverContext&, std::uint16_t buttons, std::uint64_t)
+{
+    std::lock_guard<std::mutex> guard(registers_);
+    if (!claimed_) return {{}, false, kCore};
+    // Maple active-high input bits: B/A/Start, then Up/Down/Left/Right.
+    const std::uint16_t maple =
+        ((buttons & FesGpButtonB) ? 2 : 0) | ((buttons & FesGpButtonA) ? 4 : 0) |
+        ((buttons & FesGpButtonStart) ? 8 : 0) | ((buttons & FesGpButtonUp) ? 16 : 0) |
+        ((buttons & FesGpButtonDown) ? 32 : 0) | ((buttons & FesGpButtonLeft) ? 64 : 0) |
+        ((buttons & FesGpButtonRight) ? 128 : 0);
+    return {Write(kButtons, maple), true, kCore};
 }
 } } // namespace mister::native

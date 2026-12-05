@@ -749,6 +749,22 @@ bool TryEncodeProtocol2Response(bool ok, const Status& status, const std::string
 
 } // namespace
 
+std::string EncodeDreamcastLaunch(const std::string& path, const std::string& id,
+	const DreamcastLaunchFiles& files)
+{
+	BoundedOutput output(kMaximumResponseLineBytes);
+	output.Append("{\"protocol\":2,\"operation\":\"load_dreamcast_core\"");
+	output.Append(",\"package_path\":"); AppendQuoted(&output, path);
+	output.Append(",\"package_id\":"); AppendQuoted(&output, id);
+	output.Append(",\"bios_path\":"); AppendQuoted(&output, files.bios_path);
+	output.Append(",\"gdi_path\":"); AppendQuoted(&output, files.gdi_path);
+	if (!files.flash_path.empty()) {
+		output.Append(",\"flash_path\":"); AppendQuoted(&output, files.flash_path);
+	}
+	output.Append("}");
+	return output.Take();
+}
+
 std::string EncodeResponse(std::int64_t, bool ok, const Status& status,
 	const std::string& version, const CorePackageInspection* inspected_package,
 	const CoreData* core_data, const MenuFrameReply* menu_frame, const MediaDataInspection* media_data,

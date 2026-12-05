@@ -354,6 +354,32 @@ it does not change the physical-DDR, firmware or package-admission boundaries.
 
 ## DE25-Nano board diagnostic
 
+The standalone [SH-4 diagnostic](../../cores/fes-common/rtl/sh4/README.md)
+uses a registered, little-endian memory interface. Its 8 KiB M20K instruction
+cache overlaps fetch with execution. The 16 KiB M20K operand cache supports
+write-through and copy-back modes. The pipelined MMU uses a 64-entry UTLB
+and four-entry ITLB. Exception vectors and the RTE delay slot let the guest
+populate the TLB and retry faulting accesses. The SH7091 wrapper adds
+interrupt arbitration, timers, RTC, bus-state and DMA registers, and bus
+ownership for CPU and DMA traffic. The DE25 virtual-pin diagnostic uses
+a 2 KiB unified M20K memory. The combined build selects the external-memory
+interface and attaches the Holly frame renderer.
+
+The [Dreamcast Holly tile diagnostic](../../cores/fes-common/rtl/holly/README.md)
+uses M20K for a 32×32 tile with color and reciprocal depth. The rasterizer
+uses DSP products to set up edge and depth planes, and walks the tile with
+incremental coverage and depth. The combined diagnostic takes TA words
+from channel-2 and Sort-DMA and stores opaque and textured translucent
+triangles in M20K. Its texture cache shares the external PVR port with
+CPU/DMA traffic and 640×480 RGB565 framebuffer writes. The frame-complete
+interrupt follows the last accepted write.
+The simulator supplies ROM, RAM and an 8 MiB shared VRAM pool. The
+[DE25 Dreamcast VRAM diagnostic](../../boards/de25nano/dreamcast/README.md)
+maps the same 8 MiB window to FPGA-side LPDDR4 bank B. SH-4 and DMA traffic,
+the texture cache and framebuffer writeback use the same 256-bit AXI adapter.
+Both Dreamcast apertures resolve to the interleaved physical layout. AXI
+functional simulation exercises this adapter with independent stalls.
+
 The standard DE25 pc386 build has separate 486SX and 486DX models. The SX
 disables x87; only the DX registers the derived `fes_i486dx_x87` source and
 enables it in the machine. Its production derivation selects a four-entry

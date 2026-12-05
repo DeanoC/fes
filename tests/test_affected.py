@@ -405,6 +405,20 @@ class AffectedTests(unittest.TestCase):
         self.assertEqual(result['cores'], [])
         self.assertFalse(any(result['test_modes'].values()))
 
+    def test_dreamcast_sources_select_the_combined_simulation(self):
+        for path in ('cores/fes-common/rtl/sh4/fes_sh4.sv',
+                     'cores/fes-common/rtl/holly/fes_holly_ta.sv',
+                     'boards/de25nano/dreamcast/build.py'):
+            with self.subTest(path=path):
+                result = plan(['sources/misteross/' + path])
+                self.assertEqual(result['cores'], ['sh4'])
+                self.assertEqual({lane for lane, selected in result['lanes'].items() if selected},
+                                 {'parent', 'fpga'})
+
+        result = plan(['sources/libmister-runtime/src/native/dreamcast/gdrom_host.h'])
+        self.assertTrue(result['lanes']['runtime'])
+        self.assertEqual(result['cores'], ['sh4'])
+
     def test_shared_sdram_controller_selects_its_bench_and_consumers(self):
         # Since #2451 S2 the DE10 RAM tester compiles fes_sdram through its
         # DE10 PHY, and since S3 the managed DE25 tester through its DE25

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "native/hardware.hpp"
+#include "native/de25_core_driver.hpp"
 #include "native/de25_ata_paged.hpp"
 #include "native/de25_hps_window.hpp"
 
@@ -346,6 +347,7 @@ public:
 	std::unique_ptr<PreparedInitialMedia> initial_media_;
 	// The verified firmware source of a launch-time upload package.
 	std::unique_ptr<ComputerMediaSnapshot> firmware_;
+	std::unique_ptr<De25DreamcastMedia> dreamcast_;
 	std::unique_ptr<PreparedAtaDisk> ata_disk_;
 	// pc386 launch disks, inserted held after the ATA disk.
 	std::vector<InitialComputerMedia> launch_floppies_;
@@ -361,7 +363,7 @@ NativeHardware::NativeHardware(ArtifactOpener& opener, FpgaManager& fpga,
 	LogSink& log, std::string idle_rbf, NativeTimeouts timeouts,
 	CoreDriver* fes_gp_driver, std::vector<std::string> package_roots,
 	IdleRecipe idle_recipe,MenuDisplay* menu_display,MenuMemory* menu_window,
-	DiskWindow* disk_window, NativePlatform platform, CoreDriver* de25_driver, CoreDriver* de25_menu_driver, CoreDriver* megadrive_driver, CoreDriver* sms_driver, CoreDriver* gameboy_driver, CoreDriver* snes_driver, CoreDriver* nes_driver, CoreDriver* pce_driver, CoreDriver* megacd_driver, CoreDriver* gba_driver)
+	DiskWindow* disk_window, NativePlatform platform, CoreDriver* de25_driver, CoreDriver* de25_menu_driver, CoreDriver* megadrive_driver, CoreDriver* sms_driver, CoreDriver* gameboy_driver, CoreDriver* snes_driver, CoreDriver* nes_driver, CoreDriver* pce_driver, CoreDriver* megacd_driver, CoreDriver* gba_driver, CoreDriver* dreamcast_driver)
 	: menu_display_(menu_display),menu_window_(menu_window),disk_window_(disk_window),opener_(opener), fpga_(fpga), idle_video_(idle_video),
 	  game_video_(game_video), input_(input), input_identity_(input_identity),
 	  clock_(clock), log_(log), idle_rbf_(std::move(idle_rbf)),
@@ -369,7 +371,7 @@ NativeHardware::NativeHardware(ArtifactOpener& opener, FpgaManager& fpga,
 	  timeouts_(timeouts),
 	  platform_(platform), de25_driver_(de25_driver), de25_menu_driver_(de25_menu_driver),
 	  megadrive_driver_(megadrive_driver), sms_driver_(sms_driver), gameboy_driver_(gameboy_driver), snes_driver_(snes_driver), nes_driver_(nes_driver), pce_driver_(pce_driver), megacd_driver_(megacd_driver), gba_driver_(gba_driver), fes_gp_driver_(fes_gp_driver), contained_driver_(),
-	  driver_registry_(fes_gp_driver_, contained_driver_, de25_driver_, platform_, de25_menu_driver_, megadrive_driver_, sms_driver_, gameboy_driver_, snes_driver_, nes_driver_, pce_driver_, megacd_driver_, gba_driver_),
+	  driver_registry_(fes_gp_driver_, contained_driver_, de25_driver_, platform_, de25_menu_driver_, megadrive_driver_, sms_driver_, gameboy_driver_, snes_driver_, nes_driver_, pce_driver_, megacd_driver_, gba_driver_, dreamcast_driver),
 	  package_roots_(std::move(package_roots)),
 	  active_driver_(nullptr), active_context_(), active_package_(),
 	  fault_sink_mutex_(), fault_sink_(nullptr),
@@ -380,6 +382,10 @@ NativeHardware::~NativeHardware()
 	SetFaultSink(nullptr);
 	ForgetAtaDisk();
 	if (input_open_) (void)StopInput(Deadline(clock_, timeouts_.core_io_ms));
+	// The driver is owned by the production adapter and outlives this
+	// lifecycle. Retire its worker before it can call back into this object.
+	if (auto* dreamcast = ResolveDriver(ProgrammingProfile::de25_linux_dreamcast_v1))
+		dreamcast->BeginSession();
 }
 
 void NativeHardware::SetHpsWindow(De25HpsWindow* window)
@@ -691,7 +697,8 @@ HardwareResult NativeHardware::QuiesceForReplacement(const char* operation,
 	// runs, so the machine is quiesced and its window released before REAP.
 	bool machine_quiesced = false;
 	CoreDriverResult early;
-	if (hps_window_ && hps_window_->IsOpen()) {
+	if ((hps_window_ && hps_window_->IsOpen()) ||
+		active_context_.expected_core == "fes.dreamcast") {
 		if (active_driver_ != nullptr) {
 			const auto deadline = Deadline(clock_, timeouts_.core_io_ms);
 			early = active_driver_->Quiesce(active_context_, deadline);
@@ -1070,12 +1077,16 @@ Capabilities NativeHardware::capabilities() const
    result.abis.push_back(std::move(computer));
   }
   if (de25_menu_driver_ && menu_display_ && menu_window_) {
+   const bool has_dreamcast = ResolveDriver(ProgrammingProfile::de25_linux_dreamcast_v1) != nullptr;
+   if (has_dreamcast) result.programming_profiles.push_back("de25-linux-dreamcast-v1");
    result.programming_profiles.push_back("de25-linux-menu-v1");
    SupportedABI application;
    application.id = generated::FesApplicationABIID; application.major = 1; application.minor = 0;
    application.interfaces = {{"fes.fabric.de25-scanout",1,3},
     {generated::FesApplicationInterfaceVideoFixed720p60ID,1,0},
-    {generated::FesApplicationInterfaceVideoMenuDisplayID,1,0}};
+	{generated::FesApplicationInterfaceVideoMenuDisplayID,1,0}};
+   if (has_dreamcast) application.interfaces.insert(application.interfaces.begin()+1,
+       {generated::FesApplicationInterfaceGamepadPortsID,1,0});
    // Protocol 2 requires ascending ABI identities. Driver construction puts
    // the computer first; the application belongs before it on the wire.
    result.abis.insert(result.abis.begin(), std::move(application));
@@ -2593,10 +2604,23 @@ Error NativeHardware::AttachROMsBitstream(AdmittedCorePackage* package,
 	return {};
 }
 
+Error NativeHardware::PrepareDreamcast(AdmittedCorePackage* package, const DreamcastLaunchFiles& files)
+{
+	auto* admitted = dynamic_cast<NativeAdmittedCore*>(package);
+	if (!admitted || admitted->profile_ != ProgrammingProfile::de25_linux_dreamcast_v1)
+		return {ErrorCode::unsupported_programming_profile, "not a DE25 Dreamcast WIP package", "admission"};
+	std::unique_ptr<De25DreamcastMedia> media(new De25DreamcastMedia);
+	const Error e = media->Prepare(files, clock_, Deadline(clock_, timeouts_.media_io_ms));
+	if (e.ok()) admitted->dreamcast_ = std::move(media);
+	return e;
+}
+
 Error NativeHardware::RecheckProgrammedBitstream(AdmittedCorePackage* package)
 {
 	auto* admitted = dynamic_cast<NativeAdmittedCore*>(package);
 	if (!admitted) return {ErrorCode::invalid_request, "invalid admitted package", "admission"};
+	if (admitted->profile_ == ProgrammingProfile::de25_linux_dreamcast_v1 && !admitted->dreamcast_)
+		return {ErrorCode::invalid_request, "Dreamcast launch must bind user BIOS and GDI", "admission"};
 	if (admitted->opened_.descriptor.format == 5) {
 		if (!admitted->static_composition_ || admitted->has_programmed_ || admitted->composition_)
 			return {ErrorCode::invalid_request, "static startup requires separate bound images", "admission"};
@@ -2679,8 +2703,9 @@ HardwareResult NativeHardware::LoadCoreInternal(
   admitted->profile_ == ProgrammingProfile::de25_linux_computer_v1 || static_load;
 	const bool mister_cartridge = IsMisterCartridgeProfile(admitted->profile_);
 	const bool managed = mister_cartridge || fes_gp || admitted->profile_ == ProgrammingProfile::de25_hps_first_v1 ||
-		admitted->profile_ == ProgrammingProfile::de25_linux_menu_v1;
-	const bool fes_gamepad = (fes_gp || mister_cartridge) &&
+		admitted->profile_ == ProgrammingProfile::de25_linux_menu_v1 ||
+		admitted->profile_ == ProgrammingProfile::de25_linux_dreamcast_v1;
+	const bool fes_gamepad = (fes_gp || mister_cartridge || admitted->profile_ == ProgrammingProfile::de25_linux_dreamcast_v1) &&
 		RequiresFesGamepad(admitted->opened_.descriptor);
 	error = StopInput(Deadline(clock_, timeouts_.core_io_ms));
 	log_.Write({"load_core", admitted->opened_.descriptor.core.system,
@@ -2870,6 +2895,12 @@ HardwareResult NativeHardware::LoadCoreInternal(
 		if (!error.ok()) return {WithPhase(error, "input"), true, identified.observed_core};
 	}
 	admitted->launch_floppies_.clear();
+	if (admitted->dreamcast_) {
+		auto* driver = dynamic_cast<De25DreamcastCoreDriver*>(admitted->driver_);
+		error = driver ? driver->Install(std::move(admitted->dreamcast_), Deadline(clock_, timeouts_.media_io_ms)) :
+			Error{ErrorCode::unsupported_interface, "Dreamcast boot loader is unavailable", "transport"};
+		if (!error.ok()) return {WithPhase(error, "transport"), true, identified.observed_core};
+	}
 	if (admitted->firmware_) {
 		// Identity proved the package's build; its endpoint names the image
 		// size. The machine is still held, and stays held until Start below.

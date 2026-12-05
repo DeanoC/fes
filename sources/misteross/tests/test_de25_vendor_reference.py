@@ -69,6 +69,15 @@ class VendorReferenceTests(unittest.TestCase):
             self.assertFalse(result['independent_pcb_timing_qualified'])
             self.assertFalse(result['hardware_acceptance'])
 
+    def test_dreamcast_wip_checks_the_managed_menu_hdmi_shell(self):
+        self.assertEqual(self.validate('fes.dreamcast'), self.validate('fes.menu'))
+        with self.assertRaises(reference.BuildError):
+            self.validate('fes.dreamcast-other')
+        qsf = self.project / 'golden_top.qsf'
+        qsf.write_text(qsf.read_text().replace('IP_FILE fes_combined/sys_pll.ip', 'IP_FILE sys_pll.ip'))
+        with self.assertRaisesRegex(reference.BuildError, 'checked video PLL'):
+            self.validate('fes.dreamcast')
+
     def test_standard_computer_selects_the_same_checked_board_clock_shell(self):
         for core in ('fes.zx81', 'fes.zx80', 'fes.ts1000', 'fes.ts1500', 'fes.spectrum128', 'fes.ramtest'):
             result=reference.validate_project(self.project,self.expected,core,standard_core=True)

@@ -106,7 +106,7 @@ public:
 		DiskWindow* disk_window = nullptr,
 		NativePlatform platform = NativePlatform::de10_nano,
 		CoreDriver* de25_driver = nullptr, CoreDriver* de25_menu_driver = nullptr,
-		CoreDriver* megadrive_driver = nullptr, CoreDriver* sms_driver = nullptr, CoreDriver* gameboy_driver = nullptr, CoreDriver* snes_driver = nullptr, CoreDriver* nes_driver = nullptr, CoreDriver* pce_driver = nullptr, CoreDriver* megacd_driver = nullptr, CoreDriver* gba_driver = nullptr);
+		CoreDriver* megadrive_driver = nullptr, CoreDriver* sms_driver = nullptr, CoreDriver* gameboy_driver = nullptr, CoreDriver* snes_driver = nullptr, CoreDriver* nes_driver = nullptr, CoreDriver* pce_driver = nullptr, CoreDriver* megacd_driver = nullptr, CoreDriver* gba_driver = nullptr, CoreDriver* dreamcast_driver = nullptr);
 	~NativeHardware();
 	// The DE25's fes.memory.hps-ddr: a window the kernel owner grants per
 	// session (fes.fabric.de25-hps-window). Without one, or where its owner
@@ -156,6 +156,7 @@ public:
 	Error AttachROMBitstream(AdmittedCorePackage*, const std::string&, const CoreROMLink&) override;
 	Error AttachFirmwareSource(AdmittedCorePackage*, const std::string&, const CoreROMLink&) override;
 	Error AttachROMsBitstream(AdmittedCorePackage*, const std::string&, const CoreROMLinks&) override;
+	Error PrepareDreamcast(AdmittedCorePackage*, const DreamcastLaunchFiles&) override;
 	Error RecheckProgrammedBitstream(AdmittedCorePackage*) override;
 	Capabilities capabilities() const override;
 	HardwareResult LoadCore(std::unique_ptr<AdmittedCorePackage>,

@@ -364,8 +364,8 @@ def tamago_input(path):
 # Application, z80, pc386 and the DE25 x87 backend are simulation-only
 # families; PC/XT also has a package producer.
 CORES = ('application', 'pong', 'zx81', 'coleco', 'sg1000', 'sms', 'apple2', 'c64', 'spectrum', 'menu', 'z80', 'atari-st', 'ramtest', 'riscv', 'pcxt',
-         'pc386', 'de25-x87', 'de25-ramtest', 'sdram')
-SIMULATION_ONLY_CORES = frozenset({'application', 'z80', 'pc386', 'de25-x87', 'de25-ramtest', 'sdram'})
+         'pc386', 'de25-x87', 'de25-ramtest', 'sh4', 'sdram')
+SIMULATION_ONLY_CORES = frozenset({'application', 'z80', 'pc386', 'de25-x87', 'de25-ramtest', 'sh4', 'sdram'})
 EXPANSION_ROOT = 'sources/misteross/expansion'
 EMBEDDED_CONTROL_INPUTS = frozenset({
     'sources/mister-packages/packages/fabric/fes_fabric_embedded_control.yaml',
@@ -650,6 +650,8 @@ def fpga_cores(path):
             return ('de25-ramtest', 'spectrum', 'atari-st', 'pcxt'), 'shared DE25 board SDRAM controller'
         if parts[2:4] == ('producers', 'build_ramtest_package.py'):
             return ('de25-ramtest',), 'DE25 managed RAM tester producer'
+        if parts[2] == 'dreamcast':
+            return ('sh4',), 'DE25 Dreamcast SH-4 and Holly simulation'
         if parts[2] == 'x87':
             return ('de25-x87',), 'standalone DE25 x87 arithmetic simulation'
         if len(parts) >= 4 and parts[2] == 'producers':
@@ -739,6 +741,8 @@ def fpga_cores(path):
                                 'tests/test_fes_hps_ddr_guard.py',
                                 'tests/test_sim_fes_ramtest_hook.py'):
         return ('ramtest',), 'shared HPS DDR guard simulation'
+    if parts[:3] == ('cores', 'fes-common', 'rtl') and parts[3:4] in {('sh4',), ('holly',)}:
+        return ('sh4',), 'Dreamcast SH-4 and Holly simulation'
     if len(parts) >= 3 and parts[0] == 'cores':
         # The x87 arithmetic backend is i386 RTL -- fes_i386_x87
         # instantiates fes_x87_core -- but the
@@ -1047,6 +1051,10 @@ def plan(paths):
             consumers, reason = fpga_cores(path)
             cores.update(consumers)
             reasons.append(f'{path}: {reason}')
+        elif owner == 'runtime' and path.startswith(MODULE_ROOTS['runtime'] + '/src/native/dreamcast/'):
+            selected.update(('parent', 'runtime', 'fpga'))
+            cores.add('sh4')
+            reasons.append(f'{path}: native Dreamcast media service and SH-4 simulation model')
         elif owner == 'runtime' and de25_combined_proof_source(path):
             selected.update(('parent', 'host', 'runtime', 'fpga'))
             cores.update(('menu', 'zx81'))

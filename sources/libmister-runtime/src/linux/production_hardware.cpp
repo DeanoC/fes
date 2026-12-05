@@ -182,6 +182,7 @@ public:
                 });
             fpga_.reset(de25_fpga_);
             de25_menu_driver_.reset(new native::De25MenuCoreDriver(*de25_menu_));
+            dreamcast_driver_.reset(new native::De25DreamcastCoreDriver(*de25_menu_, dreamcast_mmio_, clock_));
             de25_video_.reset(new native::De25VideoBringup);
             idle = de25_video_.get(); video = de25_video_.get();
             display = de25_menu_.get(); memory = de25_menu_.get();
@@ -198,7 +199,7 @@ public:
             MISTER_RUNTIME_IDLE_RBF, timeouts_, fes_gp_driver_.get(),
             package_roots,
             native::SplashIdle(), display, memory, disk_window_.get(), platform,
-            de25_driver_.get(), de25_menu_driver_.get(), megadrive_.get(), sms_.get(), gameboy_.get(), snes_.get(), nes_.get(), pce_.get(), megacd_.get(), gba_.get()));
+            de25_driver_.get(), de25_menu_driver_.get(), megadrive_.get(), sms_.get(), gameboy_.get(), snes_.get(), nes_.get(), pce_.get(), megacd_.get(), gba_.get(), dreamcast_driver_.get()));
         hardware_->SetHpsWindow(de25_window_.get());
     }
     Error PrepareDe25()
@@ -309,6 +310,9 @@ public:
 	Error AttachROMsBitstream(AdmittedCorePackage* package, const std::string& path,
 		const CoreROMLinks& links) override
 	{ return hardware_->AttachROMsBitstream(package, path, links); }
+	Error PrepareDreamcast(AdmittedCorePackage* package, const DreamcastLaunchFiles& files) override
+	{ return hardware_->PrepareDreamcast(package, files); }
+
 	Error RecheckProgrammedBitstream(AdmittedCorePackage* package) override
 	{ return hardware_->RecheckProgrammedBitstream(package); }
 	Capabilities capabilities() const override { return hardware_->capabilities(); }
@@ -408,6 +412,8 @@ private:
     std::unique_ptr<native::De25ComputerCoreDriver> de25_driver_;
     std::unique_ptr<native::LinuxDe25Menu> de25_menu_;
     std::unique_ptr<native::De25MenuCoreDriver> de25_menu_driver_;
+    native::LinuxMmio dreamcast_mmio_;
+    std::unique_ptr<native::De25DreamcastCoreDriver> dreamcast_driver_;
     std::unique_ptr<native::De25VideoBringup> de25_video_;
     native::LinuxInput input_device_;
     native::NativeTimeouts timeouts_;
