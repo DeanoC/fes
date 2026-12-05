@@ -77,6 +77,76 @@ module video_mailboxes_tb;
         .pixel_clk(pixel_clk), .pixel_reset(pixel_reset), .timing_reset(1'b0),
         .video(), .underflows(), .frames_shown()
     );
+
+    reg reply_pixel_clk = 0, reply_pixel_run = 1;
+    always #7 if (reply_pixel_run) reply_pixel_clk = !reply_pixel_clk;
+    reg display_request = 0, display_pixel_valid = 0, display_pixel_error = 0;
+    reg [15:0] display_argument = 0, display_pixel_data = 0;
+    wire display_incoming, display_valid, display_error;
+    wire [6:0] display_pixel_opcode;
+    wire [7:0] display_pixel_index;
+    wire [15:0] display_pixel_argument, display_data;
+    reg display_test_done = 0;
+    fes_display_cdc display (
+        .clk_sys(clk), .pixel_clk(reply_pixel_clk), .request(display_request),
+        .opcode(7'h57), .index(8'h96), .argument(display_argument),
+        .response_valid(display_valid), .response_error(display_error), .response_data(display_data),
+        .pixel_request(display_incoming), .pixel_opcode(display_pixel_opcode),
+        .pixel_index(display_pixel_index), .pixel_argument(display_pixel_argument),
+        .pixel_response_valid(display_pixel_valid), .pixel_response_error(display_pixel_error),
+        .pixel_response_data(display_pixel_data)
+    );
+    task automatic display_begin(input [15:0] word);
+        @(negedge clk);
+        display_request = 1;
+        display_argument = word;
+        wait (display_incoming);
+        @(negedge reply_pixel_clk);
+        if ({display_pixel_opcode, display_pixel_index, display_pixel_argument} != {7'h57, 8'h96, word})
+            $fatal(1, "original command fields changed");
+    endtask
+    task automatic display_complete(input [15:0] word, input error_flag);
+        @(negedge reply_pixel_clk);
+        display_pixel_data = word;
+        display_pixel_error = error_flag;
+        display_pixel_valid = 1;
+        @(negedge reply_pixel_clk);
+        // The RAM must give the snapshot from the acknowledgement edge,
+        // even after every bit of the source changes in the following pixel cycle.
+        display_pixel_data = ~word;
+        display_pixel_error = !error_flag;
+        display_pixel_valid = 0;
+        wait (display_valid);
+        @(negedge clk);
+        if ({display_error, display_data} != {error_flag, word})
+            $fatal(1, "display acknowledgement carried a torn or stale reply");
+        display_request = 0;
+        repeat (12) begin
+            @(negedge clk);
+            if (display_valid || display_incoming) $fatal(1, "display request completed twice");
+        end
+    endtask
+    initial begin
+        display_begin(16'hcd13);
+        display_complete(16'h9562, 1'b0);
+        display_begin(16'h3cf0);
+        // The crossing has no execution reset. Model the requester dropping
+        // its level while the pixel peer is held, then returning its error.
+        reply_pixel_run = 0;
+        @(negedge clk);
+        display_request = 0;
+        repeat (20) begin
+            @(negedge clk);
+            if (display_valid || !display_incoming || display_data != 16'h9562)
+                $fatal(1, "display transport lost the held request before the peer replied");
+        end
+        reply_pixel_run = 1;
+        display_complete(16'h6a9d, 1'b1);
+        display_begin(16'h76d2);
+        display_complete(16'h33cc, 1'b0);
+        display_test_done = 1;
+    end
+
     initial begin
         repeat (8) @(negedge clk);
         reset = 0;
@@ -129,6 +199,7 @@ module video_mailboxes_tb;
         repeat (12) @(negedge clk);
         if (presenter.f_height || presenter.fetch_inflight)
             $fatal(1, "simultaneous resets replayed the old window");
+        if (!display_test_done) $fatal(1, "display protocol cases did not finish");
         $display("video mailbox PASS");
         $finish;
     end

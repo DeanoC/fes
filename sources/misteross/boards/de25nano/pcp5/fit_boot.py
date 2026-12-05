@@ -108,6 +108,7 @@ def stage(args, profile, replay):
     lean_source = read(lean_path)
     lean_configure = pc.board.module({lean_path: lean_source}, lean_path, "pcp5_selected_lean_profile").configure
     mailboxes = None
+    display_reply = None
     # Older retained target100 measurements still replay their original fabric
     # bundles. New builds select the revision-bound video mailboxes at 101 MHz.
     if profile == "target100" and (replay is None or replay.get("video_mailboxes_sha256")):
@@ -116,6 +117,9 @@ def stage(args, profile, replay):
         mailbox_source = read(mailbox_path)
         mailboxes = pc.board.module({mailbox_path: mailbox_source}, mailbox_path, "pcp5_selected_video_mailboxes")
         core.update({name: read(mailbox_root + name) for name in mailboxes.RTL})
+        if hasattr(mailboxes, "derive_display_reply") and (replay is None or replay.get("display_reply_sha256")):
+            display_source = read(pc.board.COMMON + "rtl/" + mailboxes.DISPLAY_CDC)
+            display_reply = mailboxes.derive_display_reply(display_source)
     derivations = {}
     record = {
         "classification": fit.BOOT_CLASS, "arm": "boot", "motherboard_revision": revision,
@@ -129,6 +133,8 @@ def stage(args, profile, replay):
         record["derived_engine_sources"] = fp_derivations
     if mailboxes is not None:
         record["video_mailboxes_sha256"] = fit.sha(mailbox_source)
+    if display_reply is not None:
+        record["display_reply_sha256"] = fit.sha(display_reply)
     if profile in clocks.PRIVATE_PROFILES:
         clock = pc.model_clock(fit.MODEL)
         pll_sha256 = clocks.PRIVATE_PROFILES[profile]["pll_ip_sha256"]
@@ -149,6 +155,7 @@ def stage(args, profile, replay):
     pc.authenticate_front_end(cache_root=args.cache_root)
     elaborate = pc.machine_netlist
     standard = pc.component_files
+    standard_board = pc.board.component_files
 
     def component(sources, model):
         files, derived = standard(sources, model)
@@ -161,10 +168,22 @@ def stage(args, profile, replay):
                                          boot_motherboard_sha256=derivations)
         return files, derived
 
+    def board_component(spec, sources, *, native=False, model=None):
+        files, derived, display = standard_board(spec, sources, native=native, model=model)
+        if display_reply is not None:
+            name = mailboxes.DISPLAY_CDC
+            if files[name] != display_source:
+                raise ValueError("the P5 display reply did not consume the captured display crossing")
+            files[name] = display_reply
+            mailboxes.check_display_clocks(files)
+            derived[name] = {"upstream_sha256": fit.sha(display_source), "sha256": fit.sha(display_reply)}
+        return files, derived, display
+
     with patch.object(pc, "component_files", component), patch.object(
             pc, "machine_netlist", lambda *a: boot_netlist(*a, connect=connect, bus=bus, core=core,
                                                           lean_configure=lean_configure, elaborate=elaborate,
-                                                          derivations=derivations, mailboxes=mailboxes)):
+                                                          derivations=derivations, mailboxes=mailboxes)), patch.object(
+            pc.board, "component_files", board_component):
         output, *_ = pc.board.prepare(pc, args.vendor_archive, args.output, revision, fit.MODEL,
                                       package_build_id=build_id, seed=args.seed)
     netlist = output / "combined/hps/project/fes_mailbox/pc386_system.v"

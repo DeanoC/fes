@@ -223,6 +223,8 @@ def fit_prepared(output, quartus_root, *, observe_clock_parent=False):
     if record["classification"] not in (CLASS, BOOT_CLASS) or record["motherboard_revision"] != committed:
         raise ValueError("prepared shell belongs to a different control")
     selected = {**record["engine_sources_sha256"], "pc386_system.v": record["machine_netlist_sha256"]}
+    if display_reply_sha := record.get("display_reply_sha256"):
+        selected["fes_display_cdc.v"] = display_reply_sha
     staged = json.loads((directory / "inputs.json").read_bytes())[pc.board.RECORD]["staged_source_sha256"]
     for name, expected in staged.items():
         if sha((project / name).read_bytes()) != expected:
@@ -273,7 +275,7 @@ def fit_prepared(output, quartus_root, *, observe_clock_parent=False):
         if profile != "target100" or mailbox_source != sha(Path(video_mailboxes.__file__).read_bytes()):
             raise ValueError("prepared video mailbox derivation differs from the selected build")
         ram_report = (project / "output_files/golden_top.fit.rpt").read_text(errors="replace")
-        record["video_mailboxes_fitted"] = video_mailboxes.fit_evidence(ram_report)
+        record["video_mailboxes_fitted"] = video_mailboxes.fit_evidence(ram_report, bool(display_reply_sha))
     record.update(fitted_qsf_sha256=sha((project / "golden_top.qsf").read_bytes()),
                   quartus=version, resources=resources(project), timing=timing(project, record["machine_clock_hz"]),
                   fit_summary_sha256=sha((project / "output_files/golden_top.fit.summary").read_bytes()))
