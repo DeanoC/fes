@@ -12,6 +12,8 @@ module pcp5_system_exec (
     output logic [31:0] fetch_addr, eip,
     input logic [127:0] insn_bytes,
     input logic [4:0] insn_count,
+    input logic [55:0] insn_tail,
+    input logic [5:0] insn_extent,
     input logic front_block, fetch_invalidate,
     output logic [4:0] fetch_required,
     output logic mem_valid, mem_write, mem_write_intent, mem_lock, mem_user,
@@ -55,19 +57,50 @@ module pcp5_system_exec (
     logic [6:0] flat_span, boot_span;
     logic [4:0] flat_need, boot_need;
     wire [32:0] to_code_end = {1'b0,cs_limit} - {1'b0,flat_fetch};
-    wire [4:0] code_room = to_code_end[32] ? 5'd0 :
-                           |to_code_end[31:4] ? 5'd16 : {1'b0,to_code_end[3:0]} + 5'd1;
-    logic front_valid, front_claimed, flat_start, flat_finish;
+    wire [5:0] code_room = to_code_end[32] ? 6'd0 :
+                           (|to_code_end[31:5] || to_code_end[4:0] >= 5'd22) ? 6'd23 :
+                           {1'b0,to_code_end[4:0]} + 6'd1;
+    logic front_valid, front_claimed, front_reusable, flat_start, flat_finish;
     logic [31:0] front_eip;
-    logic [127:0] front_bytes;
-    logic [4:0] front_count, front_room;
-    logic [3:0] front_u_length, live_u_length;
-    wire front_matches = front_valid && front_eip == flat_fetch;
+    logic [28:0] front_next_group;
+    logic [183:0] front_window;
+    logic [7:0][4:0] front_counts, front_rooms;
+    logic [7:0][3:0] front_lengths;
+    logic [7:0] front_forward;
+    logic [2:0] held_offset;
+    wire [183:0] live_window = {insn_tail,insn_bytes};
+    wire [7:0][3:0] live_lengths;
+    wire [7:0][4:0] live_counts, live_rooms;
+    wire [7:0] live_forward;
+    for (genvar n=0; n<8; n++) begin : predecode
+        pcp5_u_length length (.bytes(live_window[n*8+:40]),.u_length(live_lengths[n]));
+        assign live_counts[n] = n == 0 ? insn_count : insn_extent >= 6'(16+n) ? 5'd16 :
+                                insn_extent <= 6'(n) ? 5'd0 : 5'(insn_extent - 6'(n));
+        assign live_rooms[n] = code_room >= 6'(16+n) ? 5'd16 :
+                               code_room <= 6'(n) ? 5'd0 : 5'(code_room - 6'(n));
+        // Avoid issuing through a very short saved suffix while the live
+        // window may have grown enough to supply a V instruction as well.
+        assign live_forward[n] = n != 0 && insn_extent >= 6'(10+n);
+    end
+    // The architectural EIP selects previously captured bytes, not the
+    // combinational issue result. Limit the fast advance to seven bytes.
+    // Split the tag and the low offset so there is no 32-bit delta on issue.
+    wire [3:0] step = {1'b0,flat_fetch[2:0]} - {1'b0,front_eip[2:0]};
+    wire within_window = step[3] ?
+                         flat_fetch[31:3] == front_next_group && !(&front_eip[31:3]) :
+                         flat_fetch[31:3] == front_eip[31:3];
+    wire [2:0] offset = front_claimed ? held_offset : step[2:0];
+    wire front_matches = front_valid &&
+                         (front_claimed || (within_window &&
+                          (offset == 0 || (front_reusable && front_forward[offset]))));
+    wire [127:0] front_bytes = 128'(front_window >> {offset,3'b000});
+    wire [4:0] front_count = front_counts[offset];
+    wire [4:0] front_room = front_rooms[offset];
+    wire [3:0] front_u_length = front_lengths[offset];
     wire front_visible = flat_active && front_matches &&
                          (front_claimed || !(front_block || fetch_invalidate));
     wire [4:0] fast_raw_count = front_visible ? front_count : 5'd0;
     wire [4:0] fast_count = front_visible ? (front_count < front_room ? front_count : front_room) : 5'd0;
-    pcp5_u_length predecode (.bytes(insn_bytes[39:0]), .u_length(live_u_length));
     wire [7:0] first_opcode = front_bytes[7:0];
     wire [7:0] cw_modrm = front_bytes[23:16];
     wire cw_prefix = fast_count >= 2 && front_bytes[15:0] == 16'hd966 &&
@@ -158,29 +191,39 @@ module pcp5_system_exec (
                    (flat_active && (reclaim_exception || reclaim_fp_unavailable || reclaim_fp_error))));
     assign x87_irq13 = fp_error_pending && !cr0[5];
 
-    // Capture only the current architectural PC. Never feed the late issue
-    // result back into this clock's byte selection. Once a request starts,
-    // keep the exact operand group through stalls and all x87 transfer beats.
+    // Refresh from the live window while the decoder uses registered bytes.
+    // The extra bytes cover a short advance within the translated window.
+    // A short residual window is restaged rather than denying U/V bytes.
+    // Invalidation can precede completion by several cycles. Drop the
+    // unissued tail immediately without tearing down a claimed operand.
     always_ff @(posedge clk) begin
-        if (reset) begin
+        if (reset || !flat_active || reclaim) begin
             front_valid <= 0;
             front_claimed <= 0;
-            front_u_length <= 4'd1;
-        end else if (!flat_active || reclaim || flat_finish) begin
-            front_valid <= 0;
-            front_claimed <= 0;
-        end else if (flat_start) begin
-            front_claimed <= 1;
-        end else if (!front_claimed) begin
-            if (front_block || fetch_invalidate) front_valid <= 0;
-            else if (!front_matches || front_count != insn_count) begin
+            front_reusable <= 0;
+            if (reset) front_lengths <= {8{4'd1}};
+        end else begin
+            if (flat_finish) front_claimed <= 0;
+            else if (flat_start && !front_claimed) begin
+                front_claimed <= 1;
+                held_offset <= offset;
+            end
+            if (front_block || fetch_invalidate) begin
+                front_reusable <= 0;
+                if (!front_claimed || flat_finish) front_valid <= 0;
+            end else if (front_claimed) begin
+                if (flat_finish && !front_reusable) front_valid <= 0;
+            end else if (!flat_start && (flat_finish || !front_matches || front_count != insn_count)) begin
                 front_valid <= insn_count != 0;
+                front_reusable <= insn_count != 0;
                 if (insn_count != 0) begin
                     front_eip <= flat_fetch;
-                    front_bytes <= insn_bytes;
-                    front_count <= insn_count;
-                    front_room <= code_room;
-                    front_u_length <= live_u_length;
+                    front_next_group <= flat_fetch[31:3] + 29'd1;
+                    front_window <= live_window;
+                    front_counts <= live_counts;
+                    front_rooms <= live_rooms;
+                    front_lengths <= live_lengths;
+                    front_forward <= live_forward;
                 end
             end
         end

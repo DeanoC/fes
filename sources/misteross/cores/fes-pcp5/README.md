@@ -58,7 +58,7 @@ The combined `a62a995bbc` build ran original Quake's short quit control through 
 
 The full timedemo on `a62a995bbc` scored 5.0 FPS in 195.0 guest seconds with Sound Blaster audio and returned to the FreeCOM prompt. Over the same 969 frame intervals it used 15.86% more clocks than `0ff834ef`. The `--clock performance` profile targets 111.904762 MHz and was not used for this measurement. [Full fixed-clock comparison](../../../../docs/validation/2026-12-02-pcp5-quake-host/summary.md#full-timedemo-and-dos-return-on-the-combined-build)
 
-1. Recover steady-state fetch throughput at 61.437908 MHz. The paged 16-pixel replay places the slowdown at fetch-packet staging. Keep the timing register and measure whether an independently staged sequential packet can remove the bubbles. This replay is a cycle check, not a full FPS score. [Paged span comparison](../../../../docs/validation/2026-12-02-pcp5-quake-host/summary.md#paged-16-pixel-replay)
+1. Recover steady-state fetch throughput at 61.437908 MHz. The registered successor window takes 866 clocks, down from 894, in the paged paired 16-pixel replay. The register still separates live fetch from issue. This replay is a cycle check, not a full FPS score. [Fetch-window comparison](../../../../docs/validation/2026-12-02-pcp5-quake-host/summary.md#registered-successor-window)
 2. Seal the executable board and run two fresh audible 969-frame demos and a muted control on J8G. The acceptance driver captures HDMI, reads the saved DOS console and verifies kit restore. [Benchmark protocol](../../../../docs/validation/2026-12-02-de25-pcp5-quake-control/summary.md)
 
 ## What the shell costs

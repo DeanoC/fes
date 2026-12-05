@@ -161,6 +161,14 @@ Fetch staging added 129 clocks at 126 distinct instruction offsets where the AT 
 
 The faster paged L1 path did engage. It took three grant-edge hits with backpressure and four without. With backpressure the two fewer clocks classified under data reads shifted to missing fetch bytes with zero net gain. Without backpressure the four hits saved four net clocks. The cycle buckets classify the observed activity on non-retiring edges, so a change in one bucket is not necessarily a change in the intrinsic request latency. The replay isolates a front-end penalty on this renderer iteration and does not apportion the full timedemo's 15.86% clock increase. No full guest boot, new fit or kit run was needed for this comparison. [Paged span receipt](span16-paged.json)
 
+### Registered successor window
+
+The fast front end stages the current fetch window plus up to seven more bytes, with separate predecoded lengths and bounds for each possible head. Only the committed EIP selects a saved head. An issued operand retains its original packet during waits. Writes, translation changes and interrupt admission revoke unissued bytes, even if an operand is still outstanding. A short suffix is restaged when too few valid bytes remain for useful pairing.
+
+At the same 61,437,908 Hz reference clock, the paged paired span improves from 894 to **866 clocks** with periodic backpressure and from 845 to **820 clocks** without it. It still retires 173 instructions in 126 issue groups, including 47 pairs, and matches all 67 reads, 30 writes, pixels, flags and x87 state. Fetch-ready packet gaps fall from 129 to 87 in both paged arms. The matched flat control and U-only replay also improve. These are execution cycles for one renderer iteration, not a timedemo FPS measurement. [Replay receipt](fetch-window-recovery.json)
+
+The focused AT tests cover taken and untaken branches, an unmapped next code page, and stalled writes through a paging alias of younger code. The new resident-line case retires two paged U/V groups on consecutive clocks. The older registered front end matches the final architectural state but fails the consecutive-clock assertion. The P5 suite passed without a full guest boot.
+
 ## What counts
 
 The frame probe observes two original instructions in CL_GetDemoMessage. It matches their bytes in the protected guest fetch window and requires retirement at the matching instruction address, on either integer pipe. The first confirmed event records the guest control registers and selects the expected privilege level for the installed DOS extender. The store of EDX to td_lastframe begins at EIP 3AADh, file offset 32ADh. The successful-message return begins at EIP 3BA2h, file offset 33A2h. Their linear addresses are 10003AADh and 10003BA2h in both original DPMI hosts. The QEMU plugin independently matches the same execution addresses and instruction bytes.

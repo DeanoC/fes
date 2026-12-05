@@ -288,6 +288,123 @@ void flat_packet_dma_write() {
           "same-EIP refill failed to execute the DMA replacement exactly once");
 }
 
+void paged_packet_entry(Guest& m, unsigned target, unsigned eax=0) {
+    m.put(0x200,{23,0,0,3,0,0});
+    m.put(0x308,{0xff,0xff,0,0,0,0x9a,0xcf,0,0xff,0xff,0,0,0,0x92,0xcf,0});
+    m.put(0x100,{0xb8,16,0,0,0,0x8e,0xd8,0x8e,0xc0,0x8e,0xd0,
+                 0xb8,0,0x90,0,0,0x0f,0x22,0xd8,      // MOV CR3,9000h
+                 0xb8,0x11,0,0x01,0xe0,0x0f,0x22,0xc0, // MOV CR0,PG|WP|PE
+                 0xb8,0,0,0,0,0xe9,0,0,0,0});       // MOV EAX,imm32; JMP target
+    m.put_dword(0x11c,eax);
+    m.put_dword(0x121,target-0x125);
+    m.put_dword(0x9000,0xa023);
+    m.put_dword(0xa000,0x63); // setup
+    m.put_dword(0xa00c,0x3063); // code
+    m.put_dword(0xa018,0x3063); // writable linear alias of code
+    m.put_dword(0xa01c,0x7063); // data
+}
+
+void paged_packet_throughput() {
+    Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
+             0x66,0xea,0,1,0,0,8,0});
+    constexpr unsigned start=0x3000;
+    paged_packet_entry(m,start);
+    // Both independent U/V groups fit in the same resident line.
+    m.put(start,{0x43,0x41,0x42,0x40,0xf4}); // INC EBX/ECX, INC EDX/EAX, HLT
+    m.until([&]{return m.cpu.pc==start;});
+    const auto edx=m.reg(2);
+    m.until([&]{return m.cpu.pc==start+2;});
+    check((m.cpu.cr0&0x80000000u) && m.cpu.retire_count==2,
+          "resident paged packet did not retire the first pair");
+    m.tick();
+    const bool consecutive=m.cpu.pc==start+4 && m.cpu.retire_count==2;
+    m.until([&]{return bool(m.cpu.stopped);});
+    check(m.cpu.pc==start+4 && m.cpu.stop_reason==1 &&
+          m.reg(0)==1 && m.reg(1)==1 && m.reg(2)==edx+1 && m.reg(3)==1,
+          "consecutive packet test changed architectural results");
+    check(consecutive,"resident paged U/V pair waited for a redundant packet capture");
+}
+
+void paged_packet_branch(bool taken, bool split) {
+    Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
+             0x66,0xea,0,1,0,0,8,0});
+    const unsigned start=split ? 0x300f : 0x3000;
+    paged_packet_entry(m,start,taken);
+    m.put(start,{0x85,0xc0,0x75,0x05, // TEST EAX,EAX; JNE start+9
+                 0x43,0xeb,0x06,      // INC EBX; JMP start+13
+                 0xf4,0xf4,
+                 0x41,0xeb,0x01,      // INC ECX; JMP start+13
+                 0xf4,
+                 0x42,0xf4});         // INC EDX; HLT (diagnostic stop)
+    m.until([&]{return m.cpu.pc==start;});
+    check(m.cpu.cr0&0x80000000u,"packet branch ran without paging");
+    const auto edx=m.reg(2);
+    unsigned retired=0;
+    bool branch_paired=false;
+    do {
+        const auto pc=m.cpu.pc;
+        m.tick();
+        retired+=m.cpu.retire_count;
+        if (pc==start && m.cpu.retire_count==2) branch_paired=true;
+    } while (!m.cpu.stopped);
+    check((split || branch_paired) && retired==5 && m.cpu.stop_reason==1 &&
+          m.cpu.pc==start+14 && m.reg(3)==!taken && m.reg(1)==taken && m.reg(2)==edx+1,
+          "fast paged branch paired incorrectly or executed a stale fall-through packet");
+}
+
+void paged_packet_branch_page_end(bool taken) {
+    Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
+             0x66,0xea,0,1,0,0,8,0});
+    paged_packet_entry(m,0x3ffc,taken);
+    m.put(0x3ff8,{0x42,0xf4});         // INC EDX; HLT (diagnostic stop)
+    m.put(0x3ffc,{0x85,0xc0,0x75,0xf8}); // TEST EAX,EAX; JNE 3FF8h
+    // The following page at 4000h is absent. Only the untaken branch may
+    // demand it; a prepared sequential packet cannot raise its fault early.
+    m.until([&]{return m.cpu.pc==0x3ffc;});
+    const auto edx=m.reg(2);
+    unsigned retired=0;
+    do {
+        m.tick();
+        retired+=m.cpu.retire_count;
+    } while (!m.cpu.stopped);
+    check((taken && retired==3 && m.cpu.pc==0x3ff9 && m.cpu.stop_reason==1 && m.reg(2)==edx+1) ||
+          (!taken && retired==2 && m.cpu.pc==0x4000 && m.cpu.stop_reason==2 && m.reg(2)==edx),
+          "paged branch speculated across a missing code page or lost its demanded fetch fault");
+}
+
+void paged_packet_alias_write(bool split) {
+    Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
+             0x66,0xea,0,1,0,0,8,0});
+    const unsigned start=split ? 0x3008 : 0x3004;
+    const auto patch=start+9; // middle of the following MOV's displacement
+    const auto alias=patch+0x3000;
+    paged_packet_entry(m,start);
+    m.put(start,{0xc6,0x05,uint8_t(alias),uint8_t(alias>>8),0,0,4, // MOV byte [alias],4
+                 0x8b,0x1d,0,0x70,0,0, // MOV EBX,[7000h]; changes to 7004h
+                 0x41,0xf4}); // INC ECX; HLT (diagnostic stop)
+    m.put_dword(0x7000,0xdeadbeef);
+    m.put_dword(0x7004,0x12345678);
+    m.until([&]{return m.cpu.pc==start;});
+    check(m.cpu.cr0&0x80000000u,"packet alias store ran without paging");
+    const auto writes=m.writes;
+    m.block_writes=true;
+    m.until([&]{return m.cpu.av_write && m.cpu.av_wait;});
+    for (unsigned i=0;i<5;++i) {
+        m.tick();
+        check(m.cpu.pc==start && !m.cpu.retire_count && !m.ram[patch] && !m.reg(3),
+              "younger instruction executed while its code patch was still held");
+    }
+    m.block_writes=false;
+    unsigned retired=0;
+    do {
+        m.tick();
+        retired+=m.cpu.retire_count;
+    } while (!m.cpu.stopped);
+    check(retired==3 && m.cpu.pc==start+14 && m.cpu.stop_reason==1 &&
+          m.ram[patch]==4 && m.writes==writes+1 && m.reg(3)==0x12345678 && m.reg(1)==1,
+          "paged alias store did not invalidate the next instruction bytes exactly once");
+}
+
 void scalar_same_linear_mode_switch() {
     Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
              0x66,0xea,0,1,0,0,0x10,0});
@@ -1315,6 +1432,11 @@ int main() {
         held_access(false); held_access(true);
         reset_request(); stopped_irq(); flat_irq(); flat_system_reentry(0); flat_system_reentry(14);
         flat_packet_dma_write();
+        for (bool split : {false,true}) {
+            paged_packet_branch(false,split); paged_packet_branch(true,split);
+            paged_packet_alias_write(split);
+        }
+        paged_packet_branch_page_end(false); paged_packet_branch_page_end(true);
         scalar_same_linear_mode_switch();
         protected_gate(false); protected_gate(true); protected_gate(false,false); protected_gate(true,false);
         protected_port_io(); protected_string_side_exit(); protected_memory_stack_side_exit();
@@ -1350,6 +1472,7 @@ int main() {
             protected_page_fault(access);
         protected_page_fault(PagedAccess::SplitEnvironment,true);
         protected_page_fault(PagedAccess::SplitInteger,true);
+        paged_packet_throughput();
         std::cout<<"PASS PCP5 AT IRQ and faults: 8259, protected frames, IRET/EOI, held accesses, flags, and paged restart\n";
     } catch (const std::exception& error) {
         std::cerr<<"FAIL "<<error.what()<<"\n"; return 1;

@@ -29,7 +29,7 @@ module pcp5_cached_exec (
         .clk,.reset,.pc,.head(pc[31:4]),.ahead(pc[31:4]+28'd1),.head_valid(1'b1),.ahead_valid(1'b1),
         .snoop,.snoop_line,.store_pulse,.store_line,.data_valid,.data_ready,
         .if_valid,.requested_line,.if_ready,.if_data,
-        .insn_bytes(window_bytes),.insn_count(window_count)
+        .insn_bytes(window_bytes),.insn_count(window_count),.insn_tail(),.insn_extent()
     );
     pcp5_exec exec (
         .bounded_x87(1'b0),.fp_cr0(3'd0),.fp_cs(16'd0),.fp_ds(16'd0),.fp_ss(16'd0),
@@ -69,7 +69,9 @@ module pcp5_fetch_window (
     input logic if_ready,
     input logic [127:0] if_data,
     output logic [127:0] insn_bytes,
-    output logic [4:0] insn_count
+    output logic [4:0] insn_count,
+    output logic [55:0] insn_tail,
+    output logic [5:0] insn_extent
 );
     logic [127:0] line_buf [2];
     logic [27:0] line_tag [2];
@@ -82,14 +84,18 @@ module pcp5_fetch_window (
     assign requested_line = have_head ? ahead : head;
     assign if_valid = have_head ? ahead_valid && !have_ahead : head_valid;
     wire [255:0] stream = {line_buf[!bank],line_buf[bank]};
-    wire [127:0] window_bytes = 128'(stream >> {pc[3:0],3'b000});
-    wire [4:0] window_count = !have_head ? 5'd0 :
-                              have_ahead ? 5'd16 : 5'd16 - {1'b0,pc[3:0]};
+    wire [183:0] window = 184'(stream >> {pc[3:0],3'b000});
+    wire [5:0] window_extent = !have_head ? 6'd0 :
+                               (have_ahead ? 6'd32 : 6'd16) - {2'b0,pc[3:0]};
+    wire [4:0] window_count = window_extent >= 6'd16 ? 5'd16 : window_extent[4:0];
     logic locked;
     logic [127:0] locked_bytes;
     logic [4:0] locked_count;
-    assign insn_bytes = locked ? locked_bytes : window_bytes;
+    assign insn_bytes = locked ? locked_bytes : window[127:0];
     assign insn_count = locked ? locked_count : window_count;
+    // A held operand may use its old bytes but cannot seed lookahead.
+    assign insn_tail = window[183:128];
+    assign insn_extent = locked ? 6'd0 : window_extent;
     always_ff @(posedge clk) begin
         if (reset) begin
             line_valid <= 0;
@@ -108,7 +114,7 @@ module pcp5_fetch_window (
             // Freeze the decoded instruction group across waits, even if
             // the lookahead completes or the store modifies its own code.
             if (!locked && data_valid && !data_ready) begin
-                locked_bytes <= window_bytes;
+                locked_bytes <= window[127:0];
                 locked_count <= window_count;
                 locked <= 1;
             end else if (data_ready) locked <= 0;
