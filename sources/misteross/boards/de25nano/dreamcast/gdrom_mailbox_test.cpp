@@ -6,6 +6,29 @@
 #include <filesystem>
 #include <fstream>
 
+static void check_aica_release_irq() {
+    AicaStartup aica;
+    constexpr uint32_t base = 0x00700000;
+    uint32_t reply;
+    auto write = [&](unsigned offset, unsigned data) {
+        assert(aica.access(base + offset, true, true, 3, data, reply));
+    };
+    write(0x2c00, 0x301);
+    write(0x28a8, 0x20);
+    write(0x289c, 0x20);
+    write(0x28a0, 0x20);
+    write(0x2c00, 0x300);
+    assert(!aica.arm_fiq());
+    assert(aica.access(base + 0x28a0, true, false, 3, 0, reply));
+    assert(reply == 0x20 && !aica.arm_fiq());
+    write(0x28b8, 0x20);
+    assert(!aica.arm_fiq());
+    aica.arm_write(0x802d04, 2, 1);
+    assert(!aica.arm_fiq());
+    aica.tick(false);
+    assert(aica.arm_fiq() && aica.arm_read(0x802d00, 2) == 1);
+}
+
 static void check_arm_fiq_return() {
     struct Bus {
         std::array<uint32_t, 0x404 / 4> ram{};
@@ -50,7 +73,7 @@ static void check_arm_fiq_return() {
 
 class Test {
 public:
-    Test() {
+    explicit Test(bool native_aica = false) {
         dut_.reset = 1;
         dut_.running = 0;
         dut_.host_address = dut_.host_read = dut_.host_write = 0;
@@ -58,6 +81,9 @@ public:
         dut_.host_byteenable = 15;
         dut_.pio_valid = dut_.pio_address = dut_.pio_mask = dut_.pio_write = 0;
         dut_.g2_valid = dut_.g2_pio = dut_.g2_write = dut_.g2_address = dut_.g2_mask = dut_.g2_wdata = 0;
+        dut_.aica_native = native_aica;
+        dut_.aica_running = dut_.aica_fault = dut_.aica_release = 0;
+        dut_.aica_pc = dut_.aica_mailbox = dut_.aica_fault_op = 0;
         dut_.pio_wdata = dut_.dma_ready = 0;
         dut_.maple_tx_valid = dut_.maple_tx_last = dut_.maple_cancel = dut_.maple_rx_ready = 0;
         dut_.maple_port = dut_.maple_tx_operation = dut_.maple_tx_data = 0;
@@ -282,6 +308,17 @@ public:
         assert(recovered == ((initial + due_at(recovered_cycle) - due_at(initial_cycle)) & 0xff));
         assert((g2(timer_b, false) & 0xff) == 220);
         check_word(true, 0x65, 4);
+    }
+
+    void check_native_aica() {
+        assert(read(DreamcastGdromHost::Status) & 8);
+        assert(g2(0x00600004, false) == 0x10); // Modem stays on the HPS.
+        cycle_ += 2'000'000;
+        poll();
+        assert(drive_.native_aica() && !drive_.boot_status(cycle_).sample_debt);
+        const std::array<uint8_t, 12> read_sector{0x30, 0x24, 0, 0xb0, 0x5e, 0, 0, 0, 0, 0, 1};
+        send(true, read_sector);
+        check_word(true, 0x65, 0);
     }
 
     void check_aica_trace() {
@@ -557,6 +594,7 @@ private:
 };
 
 int main(int argc, char** argv) {
+    check_aica_release_irq();
     assert(argc == 2);
     check_arm_fiq_return();
     const auto media = std::filesystem::path(argv[1]);
@@ -606,6 +644,11 @@ int main(int argc, char** argv) {
         Test arm_dma;
         arm_dma.mount(argv[1]);
         arm_dma.check_dma_aica_slice();
+    }
+    {
+        Test native(true);
+        native.mount(argv[1]);
+        native.check_native_aica();
     }
     test.check_aica_trace();
     test.check_c2_trace();

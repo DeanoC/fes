@@ -23,6 +23,11 @@ module fes_dreamcast_frameburst_tb;
     logic [3:0] sys_mask;
     logic [24:2] loader_word;
     logic [31:0] sys_data;
+    logic wave_valid, wave_write;
+    logic [20:2] wave_word;
+    logic [3:0] wave_mask;
+    logic [31:0] wave_wdata, wave_rdata;
+    logic wave_ready;
     logic [255:0] read_beat = READ_BEAT;
     fes_dreamcast_vram_axi dut (
         .clk, .reset, .memory_ready(1'b1), .valid, .write(writing),
@@ -31,6 +36,7 @@ module fes_dreamcast_frameburst_tb;
         .sys_valid, .sys_ram(1'b1), .sys_flash(1'b0), .sys_address,
         .sys_mask, .sys_wdata(32'hff), .sys_ready,
         .sys_rvalid, .sys_rdata(sys_data),
+        .wave_valid, .wave_write, .wave_word, .wave_mask, .wave_wdata, .wave_ready, .wave_rdata,
         .loader_valid, .loader_write, .loader_word, .loader_mask(4'b0001),
         .loader_wdata('0), .loader_started, .loader_ready, .idle,
         .axi_awaddr(awaddr), .axi_awlen(awlen), .axi_araddr(araddr), .axi_awvalid(awvalid),
@@ -49,6 +55,47 @@ module fes_dreamcast_frameburst_tb;
         do @(posedge clk); while (!ready);
         @(negedge clk);
         valid = 0;
+    endtask
+
+    task automatic aica_read(input logic [20:2] word_addr, input bit miss, input logic [31:0] expected);
+        wave_word = word_addr;
+        wave_valid = 1;
+        if (miss) begin
+            do @(posedge clk); while (!arvalid);
+            assert (araddr == {4'b0110, word_addr[20:5], 5'b0});
+            @(negedge clk); rvalid = 1;
+            @(posedge clk); assert (rready);
+            @(negedge clk); rvalid = 0;
+        end
+        do begin
+            @(posedge clk);
+            assert (!arvalid && !ready && !sys_ready && !loader_ready);
+        end while (!wave_ready);
+        assert (wave_rdata == expected);
+        @(negedge clk);
+        wave_valid = 0;
+    endtask
+
+    task automatic aica_write;
+        wave_word = 19'h7ffff;
+        wave_valid = 1;
+        wave_write = 1;
+        wave_mask = 4'b0101;
+        wave_wdata = 32'ha1b2c3d4;
+        awready = 1;
+        wready = 1;
+        do @(posedge clk); while (!wvalid);
+        assert (awvalid && awaddr == 25'h0dfffe0 && awlen == 0 && wlast);
+        assert (wstrb == 32'h50000000 && wdata[255:224] == wave_wdata);
+        @(negedge clk); bvalid = 1;
+        @(posedge clk); assert (bready);
+        @(negedge clk); bvalid = 0;
+        do @(posedge clk); while (!wave_ready);
+        @(negedge clk);
+        wave_valid = 0;
+        wave_write = 0;
+        awready = 0;
+        wready = 0;
     endtask
 
     task automatic burst(input bit bank, input int first, last, input bit data_first);
@@ -182,6 +229,13 @@ module fes_dreamcast_frameburst_tb;
         ram_write(1);
         read_beat[63:32] = 32'h11223344;
         ram_read(24'h104, 1, 32'h11223344);
+        aica_read(19'h7ffff, 1, 7);
+        aica_read(19'h7fffe, 0, 6);
+        aica_write();
+        read_beat[255:224] = 32'h00b200d4;
+        aica_read(19'h7ffff, 1, 32'h00b200d4);
+        aica_read(19'h7fffe, 0, 6);
+        $display("PASS AICA wave RAM aperture, byte strobes, and coherent line refill");
         ram_read(24'h124, 1, 32'h11223344);
         ram_read(24'h104, 1, 32'h11223344);
         $display("PASS full main-RAM beat reuse, line replacement and CPU/loader write invalidation");

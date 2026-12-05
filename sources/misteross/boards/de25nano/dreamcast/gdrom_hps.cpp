@@ -50,7 +50,8 @@ private:
 // uploads or GD-ROM data words, which can fill a trace before the BIOS handoff.
 class BootTrace {
 public:
-    void observe(DreamcastGdromHost& drive, const DreamcastGdromHost::Transaction& transaction, uint64_t cycle) {
+    void observe(MediaRegisters& regs, DreamcastGdromHost& drive,
+                 const DreamcastGdromHost::Transaction& transaction, uint64_t cycle) {
         const auto time = static_cast<unsigned long long>(cycle);
         if (const auto& [request, address, data, reply, valid] = transaction; valid && (request & 0x10)) {
             const bool g2 = request & 0x40;
@@ -60,7 +61,26 @@ public:
                             time, g2 ? "aica" : "gdrom", unsigned(address), unsigned(request & 0xf),
                             unsigned(data), unsigned(reply));
         }
-        const auto status = drive.boot_status(cycle);
+        auto status = drive.boot_status(cycle);
+        if (drive.native_aica()) {
+            if (cycle >= next_aica_sample_) {
+                next_aica_sample_ = cycle + 1'000'000; // 5 ms, without loading the DMA poll loop.
+                aica_mailbox_ = regs.trace(0xad);
+                aica_pc_ = regs.trace(0xac);
+                aica_flags_ = regs.trace(0xae);
+                if ((aica_flags_ & 2) && !aica_fault_reported_) {
+                    aica_fault_reported_ = true;
+                    std::printf("BOOT_AICA_FAULT cycle=%llu pc=%08x op=%08x\n",
+                                time, unsigned(aica_pc_), unsigned(regs.trace(0xaf)));
+                } else if (!(aica_flags_ & 2)) {
+                    aica_fault_reported_ = false;
+                }
+            }
+            status.arm_mailbox = aica_mailbox_;
+            status.arm_pc = aica_pc_;
+            status.arm_running = (aica_flags_ & 1) != 0;
+            status.arm_fault = (aica_flags_ & 2) != 0;
+        }
         if (status.arm_mailbox != mailbox_) {
             mailbox_ = status.arm_mailbox;
             std::printf("BOOT_AICA_MAILBOX cycle=%llu pc=%08x value=%08x\n",
@@ -82,9 +102,9 @@ public:
     }
 
 private:
-    uint64_t next_snapshot_ = 0;
-    uint32_t mailbox_ = 0;
-    bool dma_active_ = false;
+    uint64_t next_snapshot_ = 0, next_aica_sample_ = 0;
+    uint32_t mailbox_ = 0, aica_mailbox_ = 0, aica_pc_ = 0, aica_flags_ = 0;
+    bool dma_active_ = false, aica_fault_reported_ = false;
 };
 
 void video_boot_control(MediaRegisters& regs, std::string_view command) {
@@ -196,7 +216,7 @@ int main(int argc, char* argv[]) {
             if (!(registers.read(DreamcastGdromHost::Status) & 1)) {
                 std::this_thread::sleep_for(1ms);
             } else if (trace_boot) {
-                boot.observe(drive, transaction, cycle);
+                boot.observe(registers, drive, transaction, cycle);
             }
         }
     } catch (const std::exception& error) {

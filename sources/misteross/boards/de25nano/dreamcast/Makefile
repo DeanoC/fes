@@ -5,6 +5,7 @@ VENDOR_ARCHIVE ?= /data/fes-vendor/de25/DE25-Nano_revB_v.1.0.0_ResourcePackage.z
 MANAGED_PACKAGE ?= 0
 MANAGED_SEED ?= 1
 MANAGED_GDROM ?= 0
+MANAGED_NATIVE_AICA ?= 0
 MANAGED_LIVE_VIDEO ?= 0
 HPS_CXX ?= aarch64-linux-g++
 VERILATOR ?= verilator
@@ -14,7 +15,7 @@ JOBS := ../../../scripts/quartus_jobs.py
 SH4 := ../../../cores/fes-common/rtl/sh4
 RUNTIME := $(abspath ../../../../libmister-runtime)
 
-.PHONY: project fit fit-managed sim readback-images test-readback test-loader test-wram-clear test-gdrom-mailbox test-live-video test-frameburst gdrom-hps
+.PHONY: project fit fit-managed sim readback-images test-readback test-loader test-wram-clear test-gdrom-mailbox test-aica-boot-io test-aica-boot test-live-video test-frameburst gdrom-hps
 project:
 	$(PYTHON) build.py project --output "$(BUILD)/project" --vendor-archive "$(VENDOR_ARCHIVE)"
 
@@ -33,6 +34,7 @@ fit-managed:
 		$(PYTHON) managed.py build --output "$(BUILD)/fit-managed" \
 		--vendor-archive "$(VENDOR_ARCHIVE)" --quartus-root "$(QUARTUS_ROOTDIR)" --seed "$(MANAGED_SEED)" \
 		$(if $(filter 1,$(MANAGED_PACKAGE)),--package) $(if $(filter 1,$(MANAGED_GDROM)),--gdrom) \
+		$(if $(filter 1,$(MANAGED_NATIVE_AICA)),--native-aica) \
 		$(if $(filter 1,$(MANAGED_LIVE_VIDEO)),--live-video)
 
 test-frameburst:
@@ -59,6 +61,21 @@ test-gdrom-mailbox:
 		--Mdir "$(BUILD)/gdrom-mailbox" -CFLAGS "-UNDEBUG -I$(abspath $(SH4))" \
 		fes_dreamcast_gdrom.sv fes_dreamcast_aica_trace.sv fes_dreamcast_menu_controller.sv "$(abspath gdrom_mailbox_test.cpp)"
 	"$(BUILD)/gdrom-mailbox/Vfes_dreamcast_gdrom" "$(BUILD)/gdrom-mailbox/diagnostic.gdi"
+
+test-aica-boot-io:
+	mkdir -p "$(BUILD)/aica-boot-io"
+	$(VERILATOR) --cc --exe --build -j 2 -Wall --top-module fes_aica_boot_io \
+		--Mdir "$(BUILD)/aica-boot-io" -CFLAGS "-UNDEBUG -I$(abspath $(SH4))" \
+		"$(SH4)/fes_aica_boot_io.sv" "$(abspath aica_boot_io_test.cpp)"
+	"$(BUILD)/aica-boot-io/Vfes_aica_boot_io"
+
+test-aica-boot:
+	mkdir -p "$(BUILD)/aica-boot"
+	$(VERILATOR) --cc --exe --build -j 2 -Wall --top-module fes_aica_boot \
+		--Mdir "$(BUILD)/aica-boot" -CFLAGS -UNDEBUG \
+		"$(SH4)/fes_aica_boot_io.sv" "$(SH4)/fes_aica_arm_boot.sv" "$(SH4)/fes_aica_boot.sv" \
+		"$(abspath aica_boot_test.cpp)"
+	"$(BUILD)/aica-boot/Vfes_aica_boot" $(if $(AICA_WAVE_IMAGE),"$(AICA_WAVE_IMAGE)")
 
 gdrom-hps:
 	mkdir -p "$(BUILD)"

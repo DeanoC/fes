@@ -1,6 +1,8 @@
 // The board JTAG master can stage firmware and clear WRAM with the SH-4 in reset.
 // After launch the host can read the guest's work RAM and VRAM.
-module fes_dreamcast_loader (
+module fes_dreamcast_loader #(
+    parameter bit CLEAR_WAVE = 0
+) (
     input  logic clk, reset, memory_reset, memory_ready, memory_fault, memory_idle,
     input  logic [31:0] host_address, host_writedata,
     input  logic [3:0] host_byteenable,
@@ -26,8 +28,10 @@ module fes_dreamcast_loader (
     transfer_t transfer;
     typedef enum logic [1:0] {NOT_CLEARED, CLEARING, CLEARED, CLEAR_FAILED} clear_t;
     clear_t clear_status;
-    logic [21:0] clear_offset;
+    logic [22:0] clear_offset;
     wire clear_active = clear_status == CLEARING;
+    wire clear_wave = CLEAR_WAVE && clear_offset[22];
+    wire clear_last = clear_offset == (CLEAR_WAVE ? 23'h47ffff : 23'h3fffff);
 
     assign firmware = host_address >= 32'h0080_0000 && host_address < 32'h00a2_0000;
     assign work_ram = host_address >= 32'h0100_0000 && host_address < 32'h0200_0000;
@@ -45,7 +49,7 @@ module fes_dreamcast_loader (
     assign memory_write = clear_active || host_write;
     // Expose the linear framebuffer view of VRAM. LPDDR4 interleaves the
     // two Dreamcast banks in four-byte units.
-    assign memory_word = clear_active ? {1'b1, clear_offset} :
+    assign memory_word = clear_active ? (clear_wave ? {4'b0110, clear_offset[18:0]} : {1'b1, clear_offset[21:0]}) :
                          video_ram ? {2'b0, host_address[21:2], host_address[22]} : host_address[24:2];
     assign memory_mask = clear_active ? 4'hf : host_byteenable;
     assign memory_wdata = clear_active ? '0 : host_writedata;
@@ -63,10 +67,10 @@ module fes_dreamcast_loader (
                      (memory_reset || !memory_ready || memory_fault)) begin
             clear_status <= CLEAR_FAILED;
         end else if (clear_active) begin
-            // Count successful responses, including the final word at
-            // 0x01fffffc. Never wrap into another memory region.
+            // Count successful responses. The optional wave clear follows
+            // main RAM but uses its separate physical region in bank B.
             if (transfer == TRANSFER && memory_done) begin
-                if (&clear_offset) clear_status <= CLEARED;
+                if (clear_last) clear_status <= CLEARED;
                 else clear_offset <= clear_offset + 1'b1;
             end
         end else if (clear_command && !running && !host_waitrequest && !memory_reset && memory_ready &&

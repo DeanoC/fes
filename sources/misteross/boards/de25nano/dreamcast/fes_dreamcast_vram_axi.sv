@@ -17,6 +17,12 @@ module fes_dreamcast_vram_axi (
     input  logic [31:0] sys_wdata,
     output logic sys_ready, sys_rvalid,
     output logic [31:0] sys_rdata,
+    input  logic wave_valid, wave_write,
+    input  logic [20:2] wave_word,
+    input  logic [3:0] wave_mask,
+    input  logic [31:0] wave_wdata,
+    output logic wave_ready,
+    output logic [31:0] wave_rdata,
     input  logic loader_valid, loader_write,
     input  logic [24:2] loader_word,
     input  logic [3:0] loader_mask,
@@ -38,7 +44,7 @@ module fes_dreamcast_vram_axi (
     state_t state;
     logic [22:2] vram_word;
     logic [24:2] word_address, captured_address;
-    logic system_owner, loader_owner, grant_system, selected_write;
+    logic system_owner, loader_owner, wave_owner, grant_wave, grant_system, selected_write;
     logic [3:0] selected_mask;
     logic [31:0] selected_data;
     logic aw_pending, w_pending;
@@ -85,14 +91,16 @@ module fes_dreamcast_vram_axi (
     // In the interleaved aperture each bank contributes a four-byte word.
     assign vram_word = address[24] ? {address[21:2], address[22]} : address[22:2];
     // Alternate simultaneous requests. Keep the owner until its response.
-    assign grant_system = sys_valid && (!valid || !system_owner);
+    assign grant_wave = wave_valid && ((!sys_valid && !valid) || !wave_owner);
+    assign grant_system = !grant_wave && sys_valid && (!valid || !system_owner);
     assign word_address = loader_valid ? loader_word :
+                          grant_wave ? {4'b0110, wave_word} : // 0x00c00000–0x00dfffff.
                           !grant_system ? {2'b0, vram_word} :
                           sys_ram ? {1'b1, sys_address[23:2]} :
                                     {3'b010, sys_address[21:2]};
-    assign selected_write = loader_valid ? loader_write : grant_system ? |sys_mask : write;
-    assign selected_mask = loader_valid ? loader_mask : grant_system ? sys_mask : mask;
-    assign selected_data = loader_valid ? loader_wdata : grant_system ? sys_wdata : wdata;
+    assign selected_write = loader_valid ? loader_write : grant_wave ? wave_write : grant_system ? |sys_mask : write;
+    assign selected_mask = loader_valid ? loader_mask : grant_wave ? wave_mask : grant_system ? sys_mask : mask;
+    assign selected_data = loader_valid ? loader_wdata : grant_wave ? wave_wdata : grant_system ? sys_wdata : wdata;
     assign axi_awaddr = {captured_address[24:5], 5'b0};
     assign axi_araddr = axi_awaddr;
     assign axi_awlen = burst ? {6'b0, (last_beat - first_beat)} : 8'b0;
@@ -105,8 +113,10 @@ module fes_dreamcast_vram_axi (
     assign idle = !reset && state == IDLE;
     assign loader_started = idle && memory_ready && loader_valid;
     assign loader_ready = !reset && state == DONE && loader_owner;
-    assign ready = !reset && state == DONE && !loader_owner && !system_owner;
-    assign sys_ready = !reset && state == DONE && !loader_owner && system_owner;
+    assign ready = !reset && state == DONE && !loader_owner && !wave_owner && !system_owner;
+    assign sys_ready = !reset && state == DONE && !loader_owner && !wave_owner && system_owner;
+    assign wave_ready = !reset && state == DONE && !loader_owner && wave_owner;
+    assign wave_rdata = rdata;
     assign sys_rdata = rdata;
     always_ff @(posedge clk)
         sys_rvalid <= !reset && sys_ready && sys_mask == 0;
@@ -131,23 +141,44 @@ module fes_dreamcast_vram_axi (
         end
     end
 
+    // Sequential ARM instruction fetches share a beat. G2 and ARM writes
+    // invalidate this line before either reader can request it again.
+    logic wave_line_valid;
+    logic [20:5] wave_line_tag;
+    logic [7:0][31:0] wave_line;
+    wire wave_line_hit = wave_line_valid && wave_line_tag == wave_word[20:5];
+    always_ff @(posedge clk) begin
+        if (reset) wave_line_valid <= 0;
+        else if (state == IDLE && memory_ready && selected_write && word_address[24:21] == 4'b0110 &&
+                 (loader_valid || grant_wave) && word_address[20:5] == wave_line_tag)
+            wave_line_valid <= 0;
+        else if (state == READ_REPLY && axi_rvalid && axi_rlast && axi_rresp == 0 &&
+                 !fault && wave_owner && !loader_owner) begin
+            wave_line <= axi_rdata;
+            wave_line_tag <= captured_address[20:5];
+            wave_line_valid <= 1;
+        end
+    end
+
     always_ff @(posedge clk) begin
         if (reset) begin
             state <= IDLE;
             system_owner <= 0;
             loader_owner <= 0;
+            wave_owner <= 0;
             fault <= 0;
             burst <= 0;
             split_row <= 0;
         end else begin
             case (state)
-                IDLE: if ((valid || sys_valid || loader_valid) && memory_ready) begin
-                    if (!loader_valid)
+                IDLE: if ((valid || sys_valid || wave_valid || loader_valid) && memory_ready) begin
+                    if (!loader_valid && !grant_wave)
                         system_owner <= grant_system;
                     loader_owner <= loader_valid;
+                    if (!loader_valid) wave_owner <= grant_wave;
                     programming <= 0;
                     erasing <= 0;
-                    if (valid && framebuffer_write && !grant_system && !loader_valid) begin
+                    if (valid && framebuffer_write && !grant_system && !grant_wave && !loader_valid) begin
                         row_group <= address[22:6];
                         first_lane <= address[5:1];
                         split_row <= framebuffer_last_lane < address[5:1];
@@ -174,7 +205,7 @@ module fes_dreamcast_vram_axi (
                     end else if (!loader_valid && grant_system && sys_flash && flash_id) begin
                         rdata <= {8'h00, 7'b0, sys_address[16:13] == 4'hd, 16'hb004};
                         state <= DONE;
-                    end else if (!loader_valid &&
+                    end else if (!loader_valid && !grant_wave &&
                                  ((!grant_system && (address[23] || !(address[28:24] inside {5'h04, 5'h05}) || address[1:0] != 0)) ||
                                   (grant_system && (sys_address[1:0] != 0 || (selected_write && !sys_ram))))) begin
                         rdata <= '1;
@@ -187,6 +218,9 @@ module fes_dreamcast_vram_axi (
                             aw_pending <= 1;
                             w_pending <= 1;
                             state <= WRITE_BEAT;
+                        end else if (!loader_valid && grant_wave && wave_line_hit) begin
+                            rdata <= wave_line[wave_word[4:2]];
+                            state <= DONE;
                         end else if (!loader_valid && grant_system && sys_ram && ram_line_hit) begin
                             rdata <= ram_line[sys_address[4:2]];
                             state <= DONE;

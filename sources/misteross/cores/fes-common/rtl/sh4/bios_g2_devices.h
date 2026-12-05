@@ -27,6 +27,8 @@ class AicaStartup {
     std::array<uint32_t, 2> irq_enable_{};
     std::array<uint32_t, 2> irq_pending_{};
     std::array<uint32_t, 3> irq_level_{};
+    uint32_t arm_irq_input_level_ = 0;
+    bool arm_irq_input_ = false;
     uint32_t arm_irq_latch_ = 0;
     bool arm_irq_pending_ = false;
     AicaArm arm_;
@@ -45,7 +47,8 @@ class AicaStartup {
 public:
     template<class Archive> void checkpoint(Archive& a) {
         a(wave_ram_, master_control_, arm_video_control_, timers_, dividers_, irq_enable_, irq_pending_,
-          irq_level_, arm_irq_latch_, arm_irq_pending_, arm_, voices_, effect_output_, coefficients_, addresses_, program_, dsp_work_);
+          irq_level_, arm_irq_input_level_, arm_irq_input_, arm_irq_latch_, arm_irq_pending_,
+          arm_, voices_, effect_output_, coefficients_, addresses_, program_, dsp_work_);
     }
     void tick(bool clock_arm = true) {
         if (clock_arm)
@@ -62,7 +65,7 @@ public:
         }
         for (auto& pending : irq_pending_)
             pending |= events;
-        arm_interrupt_latch();
+        update_arm_interrupt();
     }
 
     bool interrupt() const {
@@ -72,18 +75,27 @@ public:
     bool arm_fiq() const { return arm_irq_pending_; }
     const AicaArm& arm() const { return arm_; }
 
-    void arm_interrupt_latch() {
-        const uint32_t pending = irq_pending_[0] & irq_enable_[0];
-        if (arm_irq_pending_ || !pending) return;
-        unsigned source = 0;
-        while (!(pending & (1u << source))) ++source;
-        if (source > 7) source = 7; // Sources 8–10 share the last level selector.
-        arm_irq_latch_ = 0;
-        for (unsigned i = 0; i < 3; ++i)
-            arm_irq_latch_ |= ((irq_level_[i] >> source) & 1) << i;
+private:
+    void latch_arm_interrupt() {
+        if (arm_irq_pending_ || !arm_irq_input_) return;
+        arm_irq_latch_ = arm_irq_input_level_;
         arm_irq_pending_ = true;
     }
 
+    void update_arm_interrupt() {
+        const uint32_t pending = irq_pending_[0] & irq_enable_[0];
+        arm_irq_input_ = pending != 0;
+        if (!pending) return;
+        unsigned source = 0;
+        while (!(pending & (1u << source))) ++source;
+        if (source > 7) source = 7; // Sources 8–10 share the last level selector.
+        arm_irq_input_level_ = 0;
+        for (unsigned i = 0; i < 3; ++i)
+            arm_irq_input_level_ |= ((irq_level_[i] >> source) & 1) << i;
+        latch_arm_interrupt();
+    }
+
+public:
     uint32_t arm_read(uint32_t address, unsigned width) {
         address &= 0x00ffffff;
         if (address < wave_base) {
@@ -113,7 +125,7 @@ public:
         if (offset == 0x2d04) {
             if (value & 1) {
                 arm_irq_pending_ = false;
-                arm_interrupt_latch();
+                latch_arm_interrupt();
             }
             return;
         }
@@ -164,15 +176,18 @@ public:
             break;
         case 0x28a0:
         case 0x28b8:
-            if (write)
-                irq_pending_[irq] |= wdata & lanes & (1u << 5);
-            arm_interrupt_latch();
+            if (write && (wdata & lanes & (1u << 5))) {
+                irq_pending_[irq] |= 1u << 5;
+                if (irq == 0) update_arm_interrupt();
+            }
             rdata = irq_pending_[irq];
             return true;
         case 0x28a4:
         case 0x28bc:
-            if (write)
+            if (write) {
                 irq_pending_[irq] &= ~(wdata & lanes & 0x7ff);
+                if (irq == 0) update_arm_interrupt();
+            }
             rdata = 0;
             return true;
         case 0x28a8:
@@ -186,7 +201,9 @@ public:
             if (write) {
                 arm_video_control_ = (arm_video_control_ & ~selected) | (wdata & selected);
                 if (selected & 1) {
-                    if (!arm_.enabled() || (wdata & 1)) {
+                    if (!arm_.enabled() && !(wdata & 1)) {
+                        arm_irq_input_ = false;
+                        arm_irq_input_level_ = 0;
                         arm_irq_pending_ = false;
                         arm_irq_latch_ = 0;
                     }
@@ -231,7 +248,7 @@ public:
         if (write) {
             const uint32_t selected = lanes & writable;
             *reg = (*reg & ~selected) | (wdata & selected);
-            if (offset == 0x289c) arm_interrupt_latch();
+            if (offset == 0x289c) update_arm_interrupt();
         }
         rdata = *reg;
         return true;

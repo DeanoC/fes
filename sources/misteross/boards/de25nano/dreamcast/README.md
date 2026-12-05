@@ -193,6 +193,25 @@ sample debt instead of skipping timer ticks. On ARM reset release, only new
 sample periods execute the newly released program. This path does not synthesize
 sound. The board supplies the headless PVR and RTC ticks.
 
+Set `MANAGED_GDROM=1 MANAGED_NATIVE_AICA=1` for the experimental
+fabric sound-boot path. The FPGA serves AICA G2 register and wave RAM
+requests and runs an ARM-state boot subset with banked FIQ handling. Its
+44.1 kHz timers run from the 100 MHz fabric clock. The 2 MiB wave RAM is
+shared with the ARM at physical Bank B offsets `0x00c00000–0x00dfffff`.
+The loader's existing clear command clears this range after main RAM, before
+releasing the guest. The HPS still services GD-ROM media and non-AICA G2
+devices, but its AICA interpreter and timer loop are disabled in this mode.
+This path does not implement Thumb, synthesis, mixing or the AICA effects DSP.
+`--boot-trace` reads the fabric ARM PC, fault and wave mailbox for this profile.
+
+`make test-aica-boot-io` checks timer counts and both interrupt interfaces
+against the corrected headless model, including reset, IRQ latch/acknowledge
+and a host-service gap. `make test-aica-boot` runs a synthetic ARM driver
+through G2 with wave-traffic backpressure. Optionally set `AICA_WAVE_IMAGE` to
+an operator-supplied 2 MiB replay image that posts `EXEC` at wave offset
+`0xf8`. For the complete DE25 AXI simulation, set
+`BIOS_BOARD_GDROM=1 BIOS_NATIVE_AICA=1` on the SH-4 `bios-lpddr4-model` target.
+
 `make test-gdrom-mailbox` drives the Verilated endpoint from the same
 GDI reader used in the diagnostic service and checks PIO and DMA sector
 reads after interrupting a transfer by either device reset path. It also checks

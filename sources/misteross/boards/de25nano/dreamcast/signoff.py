@@ -41,7 +41,7 @@ REPORTS = {'loads.tsv', 'paths.tsv', 'divider.tsv', 'gdrom-release-copy.tsv'}
 SOURCES = {
     'dreamcast/clocks.sdc': 'a5683509e1f198a93f666a22e00365df8f312d29b5f597b929bda92aab1b60f4',
     'dreamcast/de25nano_dreamcast.sv': '80584fa03e794da7f43e40cb23b9dbd39577f6829f84016f55e4c3556fb1926d',
-    'dreamcast/fes_de25_dreamcast_system.sv': '8872fad6feb5013568f74d0ca525afac0ea19905164006ecc280db5758394502',
+    'dreamcast/fes_de25_dreamcast_system.sv': '2a7b7c89eae4d3e420b76f12046db581d7392577b6c1b723899f890bfe5cd1bd',
     'dreamcast/axil_driver_calibration.sv': 'e859792d2200835ee81b01d05637f0d03eb7a1f8583b183d96cbe58bd22ffa0c',
     'dreamcast/fes_holly_texture.sv': '24293ea7049bcce43a06b4c011a4663d152dbac24936dd635ff8f0c73e57a0d4',
     'dreamcast/dreamcast_emif_b/synth/dreamcast_emif_b.v': '0e3f9fb4535abe6aa2698e07014f08c149c53f089037dc4774f1e4de490b8c41',
@@ -62,8 +62,14 @@ GDROM_WRAPPERS = {
     'dreamcast/de25nano_dreamcast.sv': 'ce59b6882316e3c6972402bc139e574eaea6377f54abc5457bca39d6cbe3e007',
     # The boot trace and 239-line enable stay on the existing Holly clock.
     # The reviewed resets, clock crossings and G2/AICA wiring are unchanged.
-    'dreamcast/fes_de25_dreamcast_system.sv': '1bb8b4aad95c266cd2adcc75d69b8bb340a890deef9ffb1b020444956d0fc8cf',
+    'dreamcast/fes_de25_dreamcast_system.sv': '739b2728b6c0739e3cb9ed713f68a445fe33420086093d9c521f2d92e4adb1ba',
 }
+
+NATIVE_AICA_WRAPPERS = {
+    # AICA, its wave port and the diagnostic probes stay on the Holly clock.
+    'dreamcast/fes_de25_dreamcast_system.sv': 'e780c604b5fee8b26a5d6c7d158aa2b1521f31cdb0a273084b86f0363b9c5519',
+}
+NATIVE_AICA_SOURCES = ('fes_aica_boot.sv', 'fes_aica_boot_io.sv', 'fes_aica_arm_boot.sv')
 
 LIVE_VIDEO_WRAPPERS = {
     'dreamcast/de25nano_dreamcast.sv': 'fb4c773e32ffefd72c53bc1b05783d59ad0f0d190ac2e335a641573ba053001a',
@@ -244,8 +250,9 @@ def review_findings(drc, loads):
     return findings
 
 
-def reviewed_sources(gdrom, live_video):
-    return SOURCES | (GDROM_WRAPPERS if gdrom else {}) | (LIVE_VIDEO_WRAPPERS if live_video else {})
+def reviewed_sources(gdrom, live_video, native_aica=False):
+    return (SOURCES | (GDROM_WRAPPERS if gdrom else {}) | (LIVE_VIDEO_WRAPPERS if live_video else {}) |
+            (NATIVE_AICA_WRAPPERS if native_aica else {}))
 
 
 def verify_reviewed_source(project, name, expected):
@@ -254,8 +261,8 @@ def verify_reviewed_source(project, name, expected):
             'reviewed compiled source changed: ' + name)
 
 
-def verify_wrappers(project, *, gdrom, live_video):
-    sources = reviewed_sources(gdrom, live_video)
+def verify_wrappers(project, *, gdrom, live_video, native_aica=False):
+    sources = reviewed_sources(gdrom, live_video, native_aica)
     for name in ('dreamcast/de25nano_dreamcast.sv', 'dreamcast/fes_de25_dreamcast_system.sv'):
         verify_reviewed_source(project, name, sources[name])
 
@@ -267,7 +274,8 @@ def bindings(directory):
     record = json.loads((directory.parent / 'build-inputs.json').read_bytes())
     gdrom = record['parameters'].get('gdrom_transport') == 'de25-hps-readonly-v1'
     live_video = record['parameters'].get('dreamcast_video') == 'bank-b-rgb565-xrgb8888-720p-v2'
-    sources = reviewed_sources(gdrom, live_video)
+    native_aica = record['parameters'].get('dreamcast_aica') == 'fabric-arm-boot-bank-b-v1'
+    sources = reviewed_sources(gdrom, live_video, native_aica)
     for name, expected in sources.items():
         verify_reviewed_source(project, name, expected)
     inputs = record['source_inputs']
@@ -291,6 +299,9 @@ def bindings(directory):
     if live_video:
         for name in ('fes_dreamcast_scanout.sv', 'fes_dreamcast_video_read.sv', 'live-video.sdc'):
             board_inputs['dreamcast/' + name] = 'boards/de25nano/dreamcast/' + name
+    if native_aica:
+        for name in NATIVE_AICA_SOURCES:
+            board_inputs['dreamcast/' + name] = 'cores/fes-common/rtl/sh4/' + name
     for compiled, source in board_inputs.items():
         path = project / compiled
         require(path.is_file() and not path.is_symlink() and a.sha(path) == inputs.get(source),
