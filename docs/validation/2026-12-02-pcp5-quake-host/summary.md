@@ -233,6 +233,8 @@ Two successive fetch cuts address the scalar address-shape fit's late live-count
 
 The FRNDINT candidate computes the incremented significand and exponent carry before the rounding decision. It does not stage x87 issue, change which formats are supported, or move exception admission. The full writeback value and flags match the old equations for all extended-real inputs, and directed cases in the focused executor pass for both profiles. The 16 Quake replay rows remain unchanged on that exact source. Physical timing is still pending. [FRNDINT simulation receipt](target100-frndint-sim.json)
 
+The target100 trig candidate captures ST0 on the existing launch edge. The transcendentals first consume that value in their next state, so launch and completion cadence are unchanged. The focused case covers successive signed FSIN, FCOS zero, and reset while a nonzero FCOS is in flight. It takes 999 clocks in both profiles. The exact Quake replay still matches all 16 rows. [Trig snapshot simulation receipt](target100-trig-snapshot-sim.json)
+
 ## What counts
 
 The frame probe observes two original instructions in CL_GetDemoMessage. It matches their bytes in the protected guest fetch window and requires retirement at the matching instruction address, on either integer pipe. The first confirmed event records the guest control registers and selects the expected privilege level for the installed DOS extender. The store of EDX to td_lastframe begins at EIP 3AADh, file offset 32ADh. The successful-message return begins at EIP 3BA2h, file offset 33A2h. Their linear addresses are 10003AADh and 10003BA2h in both original DPMI hosts. The QEMU plugin independently matches the same execution addresses and instruction bytes.
