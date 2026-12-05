@@ -157,16 +157,18 @@ def native_upload_shell(params):
     return native_spectrum48(params) or native_c64(params)
 
 
-def _dreamcast_record(fields):
-    params = fields['parameters']
-    if (fields['recipe'], params.get('hps_initialization')) != (
-            'boards/de25nano/dreamcast/managed.py', 'HPS FIRST'):
-        return False
+def dreamcast_parameters(params):
     return (params.get('core_id'), params.get('diagnostic')) == ('fes.menu', 'dreamcast-lpddr4-readback') or (
         params.get('core_id'), params.get('programming_profile'), params.get('firmware_transport'),
         params.get('gdrom_transport'), params.get('dreamcast_video')) == (
         'fes.dreamcast', 'de25-linux-dreamcast-v1', 'de25-hps-boot-v1',
         'de25-hps-readonly-v1', 'bank-b-rgb565-xrgb8888-720p-v2')
+
+
+def _dreamcast_record(fields):
+    params = fields['parameters']
+    return ((fields['recipe'], params.get('hps_initialization')) ==
+            ('boards/de25nano/dreamcast/managed.py', 'HPS FIRST') and dreamcast_parameters(params))
 
 
 def managed_dreamcast(directory):

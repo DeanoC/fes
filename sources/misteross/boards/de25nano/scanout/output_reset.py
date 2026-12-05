@@ -20,6 +20,40 @@ HEADS = {STAGES[0], 'soc_inst|rst_controller_001|alt_rst_sync_uq1|altera_reset_s
 SOURCES = {'fes_video_inst|first_lock_seen', 'fes_video_inst|config_reset|sync_regs[1]',
            'fes_video_inst|visible_allow'}
 REPORTS = {'reset-inventory.tsv', 'reset-paths.tsv'}
+SPLIT_RELEASE = 'first-lock-split-v1'
+
+
+def separate_scanout_reset(source):
+    """Keep the live protocol enable and physical reset on distinct flops."""
+    changes = (
+        ("    (* preserve, dont_merge *) reg first_lock_seen = 1'b0;",
+         "    (* preserve, dont_merge *) reg first_lock_seen = 1'b0;\n"
+         "    (* preserve, dont_merge *) reg scanout_release = 1'b0;"),
+        ("    assign scanout_reset_n = first_lock_seen;",
+         "    // Mirror first-lock acceptance on the same edge. No protocol\n"
+         "    // enable is driven from the register that asserts bridge reset.\n"
+         "    always @(posedge system_clk or negedge top_reset_n)\n"
+         "        if (!top_reset_n) scanout_release <= 1'b0;\n"
+         "        else scanout_release <= first_lock_seen ||\n"
+         "            (monitor_ready_sync[1] && system_ack == system_epoch_sync[1]);\n"
+         "    assign scanout_reset_n = scanout_release;"),
+    )
+    for before, after in changes:
+        if source.count(before) != 1:
+            raise ValueError('scanout first-lock reset source changed')
+        source = source.replace(before, after)
+    return source
+
+
+def split_release(params):
+    from boards.de25nano.scanout import async_inputs as a
+    requested = params.get('dreamcast_scanout_reset')
+    if requested is not None:
+        a.require(requested == SPLIT_RELEASE and a.dreamcast_parameters(params) and
+                  params.get('dreamcast_aica') == 'fabric-arm-boot-board-sdram-v1',
+                  'unknown Dreamcast split first-lock profile')
+        return True
+    return a.native_upload_shell(params)
 
 
 def selected(directory):
@@ -30,7 +64,7 @@ def selected(directory):
     return policy == POLICY
 
 
-def findings(drc, bridge=False, *, native_spectrum=False, dreamcast_reset_rows=()):
+def findings(drc, bridge=False, *, split_first_lock=False, dreamcast_reset_rows=()):
     from boards.de25nano.scanout import async_inputs as a
     sections = [s for s in drc.split('Status:')[1:] if '; RDC-50003 -' in s]
     a.require(len(sections) == 1, 'missing/ambiguous output-reset RDC detail')
@@ -51,10 +85,10 @@ def findings(drc, bridge=False, *, native_spectrum=False, dreamcast_reset_rows=(
         rows = [row for row in rows if row not in dreamcast_reset_rows]
     a.require(len(rows) == 1, 'only one output-reset RDC domain is reviewed')
     clock, count, heads, sources, waived = rows[0]
-    # Native Spectrum splits the identical first-lock assertion into a
-    # reset-only register. The allowed pixel domain and heads stay exact.
+    # The reset-only register mirrors first-lock on the same edge. The
+    # allowed pixel domain and heads stay exact.
     expected_sources = SOURCES
-    if native_spectrum:
+    if split_first_lock:
         expected_sources = SOURCES - {'fes_video_inst|first_lock_seen'} | {'fes_video_inst|scanout_release'}
     a.require(clock == CLOCK and count == '2' and not waived and
               set(heads.split()) == HEADS and len(heads.split()) == len(HEADS) and
@@ -99,9 +133,8 @@ def bindings(directory):
     params = json.loads((directory.parent / 'build-inputs.json').read_bytes())['parameters']
     board = directory / 'combined/hps/project/fes_mailbox/fes_de25_scanout_board.v'
     reference = (HERE / board.name).read_bytes()
-    if a.native_upload_shell(params):
-        from boards.de25nano.spectrum import native_hps
-        reference = native_hps.separate_scanout_reset(reference.decode()).encode()
+    if split_release(params):
+        reference = separate_scanout_reset(reference.decode()).encode()
     a.require(not board.is_symlink() and board.read_bytes() == reference,
               'compiled output-reset board differs from reviewed source')
     return {'fit': fit, 'compiled_board_sha256': a.sha(board)}
@@ -144,5 +177,5 @@ def verify(directory, output, *, dreamcast_reset_rows=()):
     from boards.de25nano.scanout import bridge_reset
     params = json.loads((Path(directory).parent / 'build-inputs.json').read_bytes())['parameters']
     return dict(result, finding=findings(drc, bridge=bridge_reset.selected(directory),
-                                         native_spectrum=a.native_upload_shell(params),
+                                         split_first_lock=split_release(params),
                                          dreamcast_reset_rows=dreamcast_reset_rows))

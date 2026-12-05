@@ -5,17 +5,20 @@ VENDOR_ARCHIVE ?= /data/fes-vendor/de25/DE25-Nano_revB_v.1.0.0_ResourcePackage.z
 MANAGED_PACKAGE ?= 0
 MANAGED_SEED ?= 1
 MANAGED_GDROM ?= 0
+MANAGED_NATIVE_AICA ?= 0
+MANAGED_AICA_SDRAM ?= 0
 MANAGED_LIVE_VIDEO ?= 0
 MANAGED_WIP ?= 0
 HPS_CXX ?= aarch64-linux-g++
 VERILATOR ?= verilator
+VERILATOR_WAIVERS = $(shell $(PYTHON) ../../../scripts/verilator_waivers.py "$(VERILATOR)")
 BUILD_DIR ?= ../../../../../out/de25-dreamcast
 BUILD := $(abspath $(BUILD_DIR))
 JOBS := ../../../scripts/quartus_jobs.py
 SH4 := ../../../cores/fes-common/rtl/sh4
 RUNTIME := $(abspath ../../../../libmister-runtime)
 
-.PHONY: project fit fit-managed sim readback-images test-readback test-loader test-wram-clear test-gdrom-mailbox test-live-video test-frameburst gdrom-hps
+.PHONY: project fit fit-managed sim readback-images test-readback test-loader test-wram-clear test-gdrom-mailbox test-aica-boot-io test-aica-boot test-aica-sdram test-live-video test-frameburst gdrom-hps
 project:
 	$(PYTHON) build.py project --output "$(BUILD)/project" --vendor-archive "$(VENDOR_ARCHIVE)"
 
@@ -34,6 +37,8 @@ fit-managed:
 		$(PYTHON) managed.py build --output "$(BUILD)/fit-managed" \
 		--vendor-archive "$(VENDOR_ARCHIVE)" --quartus-root "$(QUARTUS_ROOTDIR)" --seed "$(MANAGED_SEED)" \
 		$(if $(filter 1,$(MANAGED_PACKAGE)),--package) $(if $(filter 1,$(MANAGED_GDROM)),--gdrom) \
+		$(if $(filter 1,$(MANAGED_NATIVE_AICA)),--native-aica) \
+		$(if $(filter 1,$(MANAGED_AICA_SDRAM)),--aica-sdram) \
 		$(if $(filter 1,$(MANAGED_LIVE_VIDEO)),--live-video) $(if $(filter 1,$(MANAGED_WIP)),--wip)
 
 test-frameburst:
@@ -60,6 +65,32 @@ test-gdrom-mailbox:
 		--Mdir "$(BUILD)/gdrom-mailbox" -CFLAGS "-UNDEBUG -I$(RUNTIME)/src" \
 		fes_dreamcast_gdrom.sv fes_dreamcast_aica_trace.sv fes_dreamcast_menu_controller.sv "$(abspath gdrom_mailbox_test.cpp)"
 	"$(BUILD)/gdrom-mailbox/Vfes_dreamcast_gdrom" "$(BUILD)/gdrom-mailbox/diagnostic.gdi"
+
+test-aica-boot-io:
+	mkdir -p "$(BUILD)/aica-boot-io"
+	$(VERILATOR) --cc --exe --build -j 2 -Wall --top-module fes_aica_boot_io \
+		--Mdir "$(BUILD)/aica-boot-io" -CFLAGS "-UNDEBUG -I$(RUNTIME)/src" \
+		"$(SH4)/fes_aica_boot_io.sv" "$(abspath aica_boot_io_test.cpp)"
+	"$(BUILD)/aica-boot-io/Vfes_aica_boot_io"
+
+test-aica-boot:
+	mkdir -p "$(BUILD)/aica-boot"
+	$(VERILATOR) --cc --exe --build -j 2 -Wall --top-module fes_aica_boot \
+		--Mdir "$(BUILD)/aica-boot" -CFLAGS -UNDEBUG \
+		"$(SH4)/fes_aica_boot_io.sv" "$(SH4)/fes_aica_arm_boot.sv" "$(SH4)/fes_aica_boot.sv" \
+		"$(abspath aica_boot_test.cpp)"
+	"$(BUILD)/aica-boot/Vfes_aica_boot" $(if $(AICA_WAVE_IMAGE),"$(AICA_WAVE_IMAGE)")
+
+SDRAM := $(SH4)/../sdram
+SDRAM_SIM := $(SH4)/../../sim/sdram
+test-aica-sdram:
+	mkdir -p "$(BUILD)/aica-sdram"
+	$(VERILATOR) $(VERILATOR_WAIVERS) --binary --timing --timescale 1ps/1ps --assert -Wall -Wno-PINCONNECTEMPTY -Wno-BLKSEQ \
+		-Wno-WIDTHEXPAND -Wno-WIDTHTRUNC -Wno-UNUSEDSIGNAL --top-module fes_dreamcast_wave_sdram_tb \
+		--Mdir "$(BUILD)/aica-sdram" "$(SDRAM)/fes_sdram.v" "$(SDRAM)/fes_sdram_de25.v" \
+		"$(SDRAM_SIM)/fes_sdram_chip.v" "$(SDRAM_SIM)/fes_sdram_bench.v" \
+		fes_dreamcast_wave_sdram.sv fes_dreamcast_wave_sdram_tb.sv
+	"$(BUILD)/aica-sdram/Vfes_dreamcast_wave_sdram_tb"
 
 gdrom-hps:
 	mkdir -p "$(BUILD)"

@@ -1,7 +1,7 @@
 // Exercise the exact loader and board AXI adapter, using nonzero RAM contents.
 module fes_dreamcast_wram_clear_tb;
     localparam logic [31:0] CLR = 32'h434c5221, RUN = 32'h52554e21, WRAM = 32'h57524100;
-    localparam int WORDS = 1 << 22;
+    localparam int MAIN_WORDS = 1 << 22, WORDS = MAIN_WORDS + (1 << 19);
     bit clk, reset, memory_reset, mem_ready, hold_reply, bad_reply;
     always #5 clk <= !clk;
 
@@ -13,7 +13,7 @@ module fes_dreamcast_wram_clear_tb;
     wire [24:2] loader_word;
     wire [3:0] loader_mask;
     wire [31:0] loader_wdata, loader_rdata;
-    fes_dreamcast_loader loader (
+    fes_dreamcast_loader #(.CLEAR_WAVE(1)) loader (
         .clk, .reset, .memory_reset, .memory_ready(mem_ready), .memory_fault(fault), .memory_idle(idle),
         .host_address, .host_writedata, .host_byteenable, .host_read, .host_write,
         .fb_control('0), .fb_size('0), .fb_address('0), .fb_field(1'b0),
@@ -39,6 +39,8 @@ module fes_dreamcast_wram_clear_tb;
         .ready(), .fault, .rdata(loader_rdata), .read_line(),
         .sys_valid(1'b0), .sys_ram(1'b0), .sys_flash(1'b0), .sys_address('0), .sys_mask('0),
         .sys_wdata('0), .sys_ready(), .sys_rvalid(), .sys_rdata(),
+        .wave_valid(1'b0), .wave_write(1'b0), .wave_word('0), .wave_mask('0),
+        .wave_wdata('0), .wave_ready(), .wave_rdata(),
         .loader_valid, .loader_write, .loader_word, .loader_mask, .loader_wdata, .loader_started,
         .loader_ready(loader_done), .idle,
         .axi_awaddr(awaddr), .axi_araddr(), .axi_awvalid(awvalid), .axi_arvalid(), .axi_wvalid(wvalid),
@@ -64,7 +66,9 @@ module fes_dreamcast_wram_clear_tb;
                 writes <= 0;
             if (awvalid && allow_write) begin
                 assert (wvalid && wlast && awlen == 0 && !running && !pending_reply && !bvalid);
-                assert (writes < WORDS && awaddr == {1'b1, writes[21:3], 5'b0});
+                assert (writes < WORDS);
+                assert (awaddr == (writes < MAIN_WORDS ? {1'b1, writes[21:3], 5'b0} :
+                                                         {4'b0110, writes[18:3], 5'b0}));
                 assert (wdata == '0 && wstrb == (32'hf << {writes[2:0], 2'b0}));
                 ram[writes] <= wdata[{writes[2:0], 5'b0}+:32];
                 writes <= writes + 1;
@@ -158,7 +162,7 @@ module fes_dreamcast_wram_clear_tb;
         command(CLR);
         repeat (6) @(negedge clk);
         assert (running && writes == WORDS);
-        $display("PASS loader cleared all 16 MiB under reset through AXI, propagated faults and fenced launch until retry completed");
+        $display("PASS loader cleared 16 MiB main + 2 MiB wave RAM under reset, propagated faults and fenced launch");
         $finish;
     end
 
