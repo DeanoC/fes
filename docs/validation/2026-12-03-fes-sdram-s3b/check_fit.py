@@ -7,7 +7,9 @@ build/s3b/check-MODEL, then runs read_window.tcl with quartus_sta on that fit's
 project, writing build/s3b/window-MODEL.tsv. The DE25 vendor package is taken
 from whichever of the build hosts' locations holds it. Given PROJECT, an
 earlier check fit's Quartus project, it skips the fit and runs only the
-read-window report on that project.
+read-window report on that project. The report is also printed between
+WINDOW BEGIN and WINDOW END lines, since a build host may slim the run
+directory once the job ends.
 """
 import os
 import subprocess
@@ -40,6 +42,11 @@ def main():
     sta = subprocess.run([str(QUARTUS / 'bin/quartus_sta'), '-t', str(HERE / 'read_window.tcl'),
                           str(project.resolve()), 'golden_top', str(window.resolve())], env=env)
     print('STA EXIT', sta.returncode, flush=True)
+    # A build host may slim the run directory once the job ends; the job log keeps the report.
+    if window.is_file():
+        print('WINDOW BEGIN', flush=True)
+        print(window.read_text(), end='', flush=True)
+        print('WINDOW END', flush=True)
     return fit_exit or sta.returncode
 
 
