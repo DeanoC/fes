@@ -46,7 +46,219 @@ TAMAGO_CI_INPUTS = frozenset({
     'sources/libmister-runtime/src/runtime.cpp',
 })
 FOGCAST_MODULE_PREFIX = 'github.com/DeanoC/FogCast'
-_FOGCAST_IMPORT_RE = re.compile(r'"(github\.com/DeanoC/FogCast(?:/[A-Za-z0-9._-]+)*)"')
+_GO_KEYWORDS = frozenset({
+    'break', 'default', 'func', 'interface', 'select', 'case', 'defer', 'go',
+    'map', 'struct', 'chan', 'else', 'goto', 'package', 'switch', 'const',
+    'fallthrough', 'if', 'range', 'type', 'continue', 'for', 'import', 'return', 'var',
+})
+
+
+def _unquote_go_string(literal, quote='"'):
+    """Unquote one interpreted Go string or rune literal."""
+    if len(literal) < 2 or literal[0] != quote or literal[-1] != quote:
+        raise ValueError('invalid Go literal')
+    result = []
+    index = 1
+    end = len(literal) - 1
+    simple = {'a': '\a', 'b': '\b', 'f': '\f', 'n': '\n', 'r': '\r',
+              't': '\t', 'v': '\v', '\\': '\\', '"': '"', "'": "'"}
+    while index < end:
+        char = literal[index]
+        if char != '\\':
+            if char == '\n' or 0xD800 <= ord(char) <= 0xDFFF:
+                raise ValueError('invalid character in Go literal')
+            result.append(char)
+            index += 1
+            continue
+
+        index += 1
+        if index >= end:
+            raise ValueError('incomplete Go escape')
+        escape = literal[index]
+        if escape in simple:
+            result.append(simple[escape])
+            index += 1
+            continue
+        if escape in '01234567':
+            digits = literal[index:index + 3]
+            if len(digits) != 3 or any(digit not in '01234567' for digit in digits):
+                raise ValueError('invalid Go octal escape')
+            value = int(digits, 8)
+            if value > 0xff:
+                raise ValueError('Go octal escape is out of range')
+            result.append(chr(value))
+            index += 3
+            continue
+        if escape in 'xuU':
+            width = {'x': 2, 'u': 4, 'U': 8}.get(escape)
+            if width is None:
+                raise ValueError('invalid Go escape')
+            digits = literal[index + 1:index + 1 + width]
+            if len(digits) != width or any(digit not in '0123456789abcdefABCDEF' for digit in digits):
+                raise ValueError('invalid Go hexadecimal escape')
+            value = int(digits, 16)
+            if escape != 'x' and (value > 0x10ffff or 0xd800 <= value <= 0xdfff):
+                raise ValueError('invalid Unicode code point in Go escape')
+            result.append(chr(value))
+            index += width + 1
+            continue
+        raise ValueError('unknown Go escape')
+    return ''.join(result)
+
+
+def _go_tokens(source):
+    """Return Go lexical tokens, or None when a literal/comment is malformed."""
+    tokens = []
+    index = 0
+    line = 1
+    while index < len(source):
+        char = source[index]
+        if char in ' \t\r\n':
+            if char == '\n':
+                line += 1
+            index += 1
+            continue
+        if source.startswith('//', index):
+            end = source.find('\n', index)
+            if end < 0:
+                break
+            index = end
+            continue
+        if source.startswith('/*', index):
+            end = source.find('*/', index + 2)
+            if end < 0:
+                return None
+            line += source[index:end + 2].count('\n')
+            index = end + 2
+            continue
+
+        start = index
+        start_line = line
+        if char == '`':
+            end = source.find('`', index + 1)
+            if end < 0:
+                return None
+            literal = source[index:end + 1]
+            value = literal[1:-1].replace('\r', '')
+            line += literal.count('\n')
+            tokens.append(('string', value, start_line, line))
+            index = end + 1
+            continue
+        if char in ('"', "'"):
+            index += 1
+            escaped = False
+            while index < len(source):
+                current = source[index]
+                if current == '\n':
+                    return None
+                if escaped:
+                    escaped = False
+                    index += 1
+                    continue
+                if current == '\\':
+                    escaped = True
+                    index += 1
+                    continue
+                if current == char:
+                    break
+                index += 1
+            if index >= len(source):
+                return None
+            literal = source[start:index + 1]
+            try:
+                value = _unquote_go_string(literal, char)
+            except ValueError:
+                return None
+            if char == "'":
+                if len(value) != 1:
+                    return None
+                tokens.append(('other', '', start_line, start_line))
+            else:
+                tokens.append(('string', value, start_line, start_line))
+            index += 1
+            continue
+        if char == '_' or char.isalpha():
+            index += 1
+            while index < len(source) and (
+                    source[index] == '_' or source[index].isalpha() or source[index].isdecimal()):
+                index += 1
+            tokens.append(('ident', source[start:index], start_line, start_line))
+            continue
+        tokens.append(('punct', char, start_line, start_line))
+        index += 1
+    return tokens
+
+
+def _parse_go_imports(source):
+    """Parse import declarations and return paths, or None if they are ambiguous."""
+    tokens = _go_tokens(source)
+    if tokens is None:
+        return None
+
+    def parse_spec(index):
+        if index >= len(tokens):
+            return None
+        token = tokens[index]
+        if token[0] == 'string':
+            return token[1], index + 1, token
+        if ((token[0] == 'ident' and token[1] not in _GO_KEYWORDS) or
+                token[:2] == ('punct', '.')):
+            alias = token
+            index += 1
+            if index >= len(tokens) or tokens[index][0] != 'string':
+                return None
+            path = tokens[index]
+            if path[2] != alias[3]:
+                return None
+            return path[1], index + 1, path
+        return None
+
+    imports = []
+    index = 0
+    while index < len(tokens):
+        if tokens[index][:2] != ('ident', 'import'):
+            index += 1
+            continue
+        index += 1
+        if index < len(tokens) and tokens[index][:2] == ('punct', '('):
+            index += 1
+            while True:
+                if index >= len(tokens):
+                    return None
+                if tokens[index][:2] == ('punct', ')'):
+                    close = tokens[index]
+                    index += 1
+                    break
+                spec = parse_spec(index)
+                if spec is None:
+                    return None
+                path, index, path_token = spec
+                imports.append(path)
+                if index < len(tokens) and tokens[index][:2] == ('punct', ';'):
+                    index += 1
+                    continue
+                if index < len(tokens) and tokens[index][:2] == ('punct', ')'):
+                    continue
+                if index < len(tokens) and tokens[index][2] > path_token[3]:
+                    continue
+                return None
+            if index < len(tokens):
+                if tokens[index][:2] == ('punct', ';'):
+                    index += 1
+                elif tokens[index][2] <= close[3]:
+                    return None
+            continue
+
+        spec = parse_spec(index)
+        if spec is None:
+            return None
+        path, index, path_token = spec
+        imports.append(path)
+        if index < len(tokens) and tokens[index][:2] == ('punct', ';'):
+            index += 1
+        elif index < len(tokens) and tokens[index][2] <= path_token[3]:
+            return None
+    return tuple(imports)
 
 
 def _rel_dir(path, base):
@@ -72,18 +284,33 @@ def tamago_fogcast_packages(root=ROOT):
         return None
 
     queue = {'cmd/fogcast-embedded-host'}
+
+    def add_imports(src):
+        try:
+            text = src.read_text(encoding='utf-8')
+        except (OSError, UnicodeError):
+            return False
+        imports = _parse_go_imports(text)
+        if imports is None:
+            return False
+        for imp in imports:
+            if imp == FOGCAST_MODULE_PREFIX:
+                queue.add('')
+            elif imp.startswith(FOGCAST_MODULE_PREFIX + '/'):
+                rel = imp[len(FOGCAST_MODULE_PREFIX) + 1:]
+                if not rel or any(part in ('', '.', '..') for part in rel.split('/')):
+                    return False
+                queue.add(rel)
+        return True
+
     for src in tamago_dir.rglob('*.go'):
-        text = src.read_text(encoding='utf-8', errors='ignore')
-        for imp in _FOGCAST_IMPORT_RE.findall(text):
-            rel = imp.removeprefix(FOGCAST_MODULE_PREFIX).lstrip('/')
-            queue.add(rel)
+        if not add_imports(src):
+            return None
     for src in embedded_host.glob('*.go'):
         if src.name.endswith('_test.go'):
             continue
-        text = src.read_text(encoding='utf-8', errors='ignore')
-        for imp in _FOGCAST_IMPORT_RE.findall(text):
-            rel = imp.removeprefix(FOGCAST_MODULE_PREFIX).lstrip('/')
-            queue.add(rel)
+        if not add_imports(src):
+            return None
 
     imported = set()
     while queue:
@@ -97,11 +324,8 @@ def tamago_fogcast_packages(root=ROOT):
         for src in pkg_dir.glob('*.go'):
             if src.name.endswith('_test.go'):
                 continue
-            text = src.read_text(encoding='utf-8', errors='ignore')
-            for imp in _FOGCAST_IMPORT_RE.findall(text):
-                rel = imp.removeprefix(FOGCAST_MODULE_PREFIX).lstrip('/')
-                if rel not in imported:
-                    queue.add(rel)
+            if not add_imports(src):
+                return None
     return frozenset(imported), frozenset(known_pkgs)
 
 

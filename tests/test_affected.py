@@ -7,9 +7,11 @@ import stat
 import tempfile
 from pathlib import Path, PurePosixPath
 import unittest
+from unittest.mock import patch
 
 from scripts.affected import (changed_paths, plan, LANES, CORES, MODULE_ROOTS,
-                               FPGA_SOFTWARE_TESTS, PARENT_ROOTS, CI_BROAD_INPUTS)
+                               FPGA_SOFTWARE_TESTS, PARENT_ROOTS, CI_BROAD_INPUTS,
+                               tamago_fogcast_input, tamago_fogcast_packages)
 
 
 from scripts.affected import native_compatibility_input
@@ -1160,6 +1162,59 @@ class AffectedTests(unittest.TestCase):
 
 
 
+
+    def test_tamago_fogcast_closure_parses_go_import_literals_and_specs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            tamago = root / 'platform/embedded/tamago'
+            embedded_host = root / 'sources/FogCast/cmd/fogcast-embedded-host'
+            tamago.mkdir(parents=True)
+            embedded_host.mkdir(parents=True)
+            (embedded_host / 'main.go').write_text('package main\n')
+            (tamago / 'imports.go').write_text(
+                'package main\n'
+                'import `github.com/DeanoC/FogCast/rawpkg`\n'
+                'import "github.com/DeanoC/FogCast/escaped\\x50kg"\n'
+                'import (\n'
+                '    // The alias is part of this import spec.\n'
+                '    alias "github.com/DeanoC/FogCast/grouped"\n'
+                '    /* A comment between grouped specs. */\n'
+                '    . "github.com/DeanoC/FogCast/dotpkg"\n'
+                '    _ `github.com/DeanoC/FogCast/blankpkg`\n'
+                ')\n'
+                '// import "github.com/DeanoC/FogCast/commented"\n'
+                '/* import "github.com/DeanoC/FogCast/block-commented" */\n'
+                'var _ = "import \\"github.com/DeanoC/FogCast/quoted-text\\""\n')
+            packages = ('rawpkg', 'escapedPkg', 'grouped', 'dotpkg', 'blankpkg',
+                        'commented', 'block-commented', 'quoted-text')
+            for package in packages:
+                package_dir = root / 'sources/FogCast' / package
+                package_dir.mkdir(parents=True)
+                (package_dir / 'fixture.go').write_text('package fixture\n')
+
+            closure = tamago_fogcast_packages(root)
+            self.assertIsNotNone(closure)
+            imported, _ = closure
+            self.assertTrue({'cmd/fogcast-embedded-host', 'rawpkg', 'escapedPkg',
+                             'grouped', 'dotpkg', 'blankpkg'} <= imported)
+            self.assertNotIn('commented', imported)
+            self.assertNotIn('block-commented', imported)
+            self.assertNotIn('quoted-text', imported)
+
+    def test_tamago_fogcast_import_parse_errors_widen_to_tamago(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            tamago = root / 'platform/embedded/tamago'
+            embedded_host = root / 'sources/FogCast/cmd/fogcast-embedded-host'
+            tamago.mkdir(parents=True)
+            embedded_host.mkdir(parents=True)
+            (embedded_host / 'main.go').write_text('package main\n')
+            (tamago / 'bad_import.go').write_text(
+                'package main\nimport (\n alias "github.com/DeanoC/FogCast/known"\n broken\n)\n')
+            self.assertIsNone(tamago_fogcast_packages(root))
+
+        with patch('scripts.affected.tamago_fogcast_packages', return_value=None):
+            self.assertTrue(tamago_fogcast_input('sources/FogCast/internal/input/local.go'))
 
     def test_de25_combined_proof_captured_inputs_select_the_lane_that_checks_them(self):
         """Every captured input of the receipt must select the fpga lane.
