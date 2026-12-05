@@ -11,6 +11,7 @@ package pcp5_fp_geometry_pkg;
         logic [2:0] displacement_bytes;
         pcp5_fp_format_pkg::format_t memory_format;
         logic qword_integer_store;
+        pcp5_fp_format_pkg::action_t action;
     } geometry_t;
 endpackage
 
@@ -62,6 +63,7 @@ module pcp5_exec #(
     logic [7:0] fp_latched_opcode, fp_latched_modrm;
     pcp5_fp_format_pkg::format_t fp_latched_format, fp_selected_format;
     logic fp_latched_qword_store;
+    pcp5_fp_format_pkg::action_t fp_latched_action;
     logic [3:0] fp_latched_length;
     logic [31:0] fp_latched_address;
     logic [15:0] fp_latched_selector;
@@ -91,6 +93,7 @@ module pcp5_exec #(
     wire [7:0] format_modrm = wide_operand_active ? fp_latched_modrm : insn_bytes[15:8];
     assign fp_selected_format = wide_operand_active ? fp_latched_format : fp_geometry.memory_format;
     wire fp_selected_qword_store = wide_operand_active ? fp_latched_qword_store : fp_geometry.qword_integer_store;
+    wire pcp5_fp_format_pkg::action_t fp_selected_action = wide_operand_active ? fp_latched_action : fp_geometry.action;
     wire [7:0] sib = fp_bytes[23:16];
     // Only a memory operand can reach the latched continuation state.
     wire is_wait = !wide_operand_active && fp_geometry.is_wait;
@@ -236,6 +239,7 @@ module pcp5_exec #(
             if (REGISTERED_FP_GEOMETRY) begin
                 fp_latched_format <= fp_geometry.memory_format;
                 fp_latched_qword_store <= fp_geometry.qword_integer_store;
+                fp_latched_action <= fp_geometry.action;
             end
             fp_latched_length <= length;
             fp_latched_address <= addr;
@@ -265,6 +269,7 @@ module pcp5_exec #(
     pcp5_fp #(.PREDECODED_FORMAT(REGISTERED_FP_GEOMETRY)) floats (
         .clk, .reset, .opcode, .modrm, .format_opcode, .format_modrm,
         .predecoded_format(fp_selected_format),.predecoded_qword_store(fp_selected_qword_store),
+        .predecoded_action(fp_selected_action),
         .mem_rdata(fp_operand_low), .mem_upper(fp_operand_upper), .issue(fp_handshake),
         .register_issue(fp_request && !has_operand),
         .env_read({fp_env_read,mem_rdata}),.env_index(fp_word),.instruction_offset(pc),.data_offset(fp_operand_address),
@@ -322,4 +327,12 @@ module pcp5_fp_geometry (
     // DF /5 is also INT64 but loads, and 66 D9 only admits control words.
     assign geometry.qword_integer_store = bytes[7:0] == 8'hdf &&
                                           bytes[15:14] != 3 && bytes[13:11] == 3'd7;
+    // Decode the two header interpretations in parallel. On a captured
+    // control-word prefix the normalized opcode is always D9, even when
+    // the count/room still makes its ModR/M speculative.
+    wire pcp5_fp_format_pkg::control_t unprefixed_control =
+        pcp5_fp_format_pkg::decode_control(bytes[7:0],bytes[15:8]);
+    wire pcp5_fp_format_pkg::control_t prefixed_control =
+        pcp5_fp_format_pkg::decode_control(8'hd9,prefix_modrm);
+    assign geometry.action = cw_prefix ? prefixed_control.action : unprefixed_control.action;
 endmodule

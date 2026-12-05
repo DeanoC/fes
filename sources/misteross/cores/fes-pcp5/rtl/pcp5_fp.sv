@@ -3,6 +3,7 @@
 // arithmetic results use the physical destination captured before FXCH/pop.
 // Only the head of the queue applies condition codes and sticky exceptions.
 package pcp5_fp_format_pkg;
+    import fes_x87_pkg::*;
     typedef enum logic [2:0] {REAL32, REAL64, REAL80, INT16, INT32, INT64} format_t;
 
     function automatic format_t decode_format(input logic [7:0] op, rm_byte);
@@ -24,60 +25,24 @@ package pcp5_fp_format_pkg;
         endcase
         return REAL32;
     endfunction
-endpackage
 
-module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
-    input logic clk, reset,
-    input logic [7:0] opcode, modrm,
-    input logic [7:0] format_opcode, format_modrm,
-    input pcp5_fp_format_pkg::format_t predecoded_format,
-    input logic predecoded_qword_store,
-    input logic [31:0] mem_rdata,
-    input logic [47:0] mem_upper,
-    input logic [223:0] env_read,
-    input logic [2:0] env_index,
-    input logic [31:0] instruction_offset, data_offset,
-    input logic [15:0] code_selector, data_selector,
-    input logic issue, register_issue,
-    output logic supported, ready, busy, error_pending, waits_for_error,
-    output logic [3:0] mem_be,
-    output logic [2:0] mem_extra_words,
-    output logic mem_store, mem_env, mem_load_env,
-    output logic [6:0] operand_span,
-    output logic [31:0] mem_wdata,
-    output logic [47:0] mem_upper_wdata,
-    output logic [15:0] status, control_word,
-    output logic [79:0] st0,
-    output logic st0_valid
-);
-    import fes_x87_pkg::*;
-    import fes_x87_trans_pkg::*;
-    import pcp5_fp_format_pkg::*;
+    // Pure instruction control, shared by live decode and the fetch taps.
     typedef enum logic [4:0] {
         INVALID, LOAD, EXCHANGE, ARITH, STORE_INT, LOAD_CONTROL, STORE_CONTROL,
         INIT, CLEAR_FLAGS, WAIT_FP, STORE_STATUS, SIGN_CHANGE, STORE_REAL, STORE_REGISTER, ROUND_INTEGER, STORE_REAL80,
         LOAD_ENV, STORE_ENV, TRIG
     } action_t;
-    action_t action;
-    op_t operation;
-    logic [79:0] regs [8];
-    logic [2:0] names [8];
-    logic [7:0] valid, pending;
-    logic [2:0] top, index, src0, srci, destination, push_reg;
-    logic memory, pop, reverse_args, compare_op, compare_pop2, to_i;
-    format_t format;
-    logic load_copy, load_one, load_zero;
+    typedef struct packed {
+        action_t action;
+        fes_x87_pkg::op_t operation;
+        logic pop,reverse_args,compare_op,compare_pop2,to_i,load_copy,load_one,load_zero;
+    } control_t;
 
-    assign memory = modrm[7:6] != 3;
-    assign index = top + modrm[2:0];
-    assign src0 = names[top];
-    assign srci = names[index];
-    assign push_reg = names[top - 3'd1];
-    assign destination = to_i ? srci : src0;
-
-    assign format = PREDECODED_FORMAT ? predecoded_format : decode_format(format_opcode,format_modrm);
-
-    always_comb begin
+    function automatic control_t decode_control(input logic [7:0] opcode, modrm);
+        action_t action;
+        fes_x87_pkg::op_t operation;
+        logic memory,pop,reverse_args,compare_op,compare_pop2,to_i,load_copy,load_one,load_zero;
+        memory = modrm[7:6] != 3;
         action = INVALID;
         operation = OP_ADD;
         pop = 0;
@@ -186,7 +151,62 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
             end
             default: ;
         endcase
-    end
+        return {action,operation,pop,reverse_args,compare_op,compare_pop2,to_i,load_copy,load_one,load_zero};
+    endfunction
+endpackage
+
+module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
+    input logic clk, reset,
+    input logic [7:0] opcode, modrm,
+    input logic [7:0] format_opcode, format_modrm,
+    input pcp5_fp_format_pkg::format_t predecoded_format,
+    input logic predecoded_qword_store,
+    input pcp5_fp_format_pkg::action_t predecoded_action,
+    input logic [31:0] mem_rdata,
+    input logic [47:0] mem_upper,
+    input logic [223:0] env_read,
+    input logic [2:0] env_index,
+    input logic [31:0] instruction_offset, data_offset,
+    input logic [15:0] code_selector, data_selector,
+    input logic issue, register_issue,
+    output logic supported, ready, busy, error_pending, waits_for_error,
+    output logic [3:0] mem_be,
+    output logic [2:0] mem_extra_words,
+    output logic mem_store, mem_env, mem_load_env,
+    output logic [6:0] operand_span,
+    output logic [31:0] mem_wdata,
+    output logic [47:0] mem_upper_wdata,
+    output logic [15:0] status, control_word,
+    output logic [79:0] st0,
+    output logic st0_valid
+);
+    import fes_x87_pkg::*;
+    import fes_x87_trans_pkg::*;
+    import pcp5_fp_format_pkg::*;
+    action_t action;
+    op_t operation;
+    logic [79:0] regs [8];
+    logic [2:0] names [8];
+    logic [7:0] valid, pending;
+    logic [2:0] top, index, src0, srci, destination, push_reg;
+    logic memory, pop, reverse_args, compare_op, compare_pop2, to_i;
+    format_t format;
+    logic load_copy, load_one, load_zero;
+
+    assign memory = modrm[7:6] != 3;
+    assign index = top + modrm[2:0];
+    assign src0 = names[top];
+    assign srci = names[index];
+    assign push_reg = names[top - 3'd1];
+    assign destination = to_i ? srci : src0;
+
+    assign format = PREDECODED_FORMAT ? predecoded_format : decode_format(format_opcode,format_modrm);
+
+    wire control_t live_control = decode_control(opcode,modrm);
+    assign action = PREDECODED_FORMAT ? predecoded_action : live_control.action;
+    assign {operation,pop,reverse_args,compare_op,compare_pop2,to_i,load_copy,load_one,load_zero} =
+        {live_control.operation,live_control.pop,live_control.reverse_args,live_control.compare_op,
+         live_control.compare_pop2,live_control.to_i,live_control.load_copy,live_control.load_one,live_control.load_zero};
 
     // Widen real/integer operands exactly. A raw extended-real load
     // preserves its complete 80-bit encoding, including special values.
