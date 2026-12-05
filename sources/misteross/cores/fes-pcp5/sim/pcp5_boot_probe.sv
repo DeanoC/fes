@@ -48,7 +48,8 @@ module pcp5_boot_probe #(
 );
     wire kbc=device_port==16'h60 || device_port==16'h64;
     wire a20, cpu_reset, fast_a20, fast_reset;
-    wire [7:0] kbc_data, sys_data, vga_data;
+    wire [7:0] kbc_data, sys_data;
+    wire [15:0] vga_data;
     wire port_a=device_port==16'h92, post=device_port==16'h80;
     wire ata_block=device_port[15:3]==13'h03e, ata_control=device_port==16'h3f6;
     wire [15:0] ata_data;

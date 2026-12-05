@@ -52,7 +52,7 @@ module at_irq_probe (
         .busy,.io_done,.inta_done(pic_ack),.io_rdata,.inta_vector(vector),
         .cycle_port(port),.cycle_write(write),.cycle_word(device_word),.cycle_inta(inta),.cycle_wdata(wdata),
         .cycle_cs,.cycle_strobe(strobe),.cycle_access(device_access),.cycle_rdata(fixture_io ? fixture_rdata : {8'hff,pic_data}),
-        .vga_valid(),.vga_done(1'b0),.vga_rdata(8'd0)
+        .vga_valid(),.vga_done(1'b0),.vga_rdata(16'd0)
     );
     pc386_pic pic (
         .clk,.reset,.master_cs(cycle_cs && !inta && port[15:1]==15'h10),
