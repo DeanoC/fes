@@ -39,6 +39,8 @@ public:
 	virtual std::uint64_t NowMs() const = 0;
 	// The kit's local calendar time, for a core's wall clock.
 	virtual bool LocalTime(std::tm*) const { return false; }
+	// A single sample for battery clocks that also need elapsed wall time.
+	virtual bool WallTime(std::time_t*, std::tm*) const { return false; }
 };
 
 struct NativeTimeouts {

@@ -122,8 +122,13 @@ public:
 	}
 	bool LocalTime(std::tm* output) const override
 	{
-		const std::time_t now = std::time(nullptr);
-		return now != static_cast<std::time_t>(-1) && localtime_r(&now, output) != nullptr;
+		std::time_t now;
+		return WallTime(&now, output);
+	}
+	bool WallTime(std::time_t* now, std::tm* local) const override
+	{
+		*now = std::time(nullptr);
+		return *now != static_cast<std::time_t>(-1) && localtime_r(now, local) != nullptr;
 	}
 };
 
@@ -151,7 +156,7 @@ public:
             snes_.reset(new native::MisterCartridgeDriver(*spi_, native::MisterCartridge::snes));
             nes_.reset(new native::MisterCartridgeDriver(*spi_, native::MisterCartridge::nes));
             pce_.reset(new native::MisterCartridgeDriver(*spi_, native::MisterCartridge::pce, &clock_));
-            gba_.reset(new native::MisterCartridgeDriver(*spi_, native::MisterCartridge::gba));
+            gba_.reset(new native::MisterCartridgeDriver(*spi_, native::MisterCartridge::gba, &clock_));
             megacd_.reset(new native::MisterCartridgeDriver(*spi_, native::MisterCartridge::megacd, &clock_));
             fes_gp_driver_.reset(new native::FesGpCoreDriver(*fes_gp_));
             menu_display_.reset(new native::MenuDisplayDriver(*fes_gp_, clock_));
