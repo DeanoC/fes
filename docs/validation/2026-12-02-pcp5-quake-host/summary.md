@@ -299,6 +299,8 @@ The next combined no-cycle candidate separates ordinary scalar state from fast r
 
 A second isolated fallback combines the AT final read tap with a preclaim operand snapshot for integer x87 stores and FRNDINT. Focused tests cover cancellation before claim, reply IRQ and qword beat ordering. The target100 paged paired replay is 958 clocks with waits and 891 without, compared with 951 and 885 respectively. Retirements, pairs, final state and accesses match. Bring-up is unchanged, and the fallback remains outside the primary RTL while it is being fitted. [Combined x87 timing fallback simulation receipt](target100-x87-combined-fallback-sim.json)
 
+The combined x87 staging fit at seed 2 has **−1.189 ns** setup and **+0.001 ns** hold, with 90.24 MHz restricted Fmax. Its worst path still runs from the fast PC through the selected x87 header, exception/operand admission and packet completion back to the PC. The two added stages do not improve worst slack on this build and remain an isolated experiment. [Combined x87 timing fallback route](target100-x87-combined-fallback-fit.json)
+
 ## What counts
 
 The frame probe observes two original instructions in CL_GetDemoMessage. It matches their bytes in the protected guest fetch window and requires retirement at the matching instruction address, on either integer pipe. The first confirmed event records the guest control registers and selects the expected privilege level for the installed DOS extender. The store of EDX to td_lastframe begins at EIP 3AADh, file offset 32ADh. The successful-message return begins at EIP 3BA2h, file offset 33A2h. Their linear addresses are 10003AADh and 10003BA2h in both original DPMI hosts. The QEMU plugin independently matches the same execution addresses and instruction bytes.
