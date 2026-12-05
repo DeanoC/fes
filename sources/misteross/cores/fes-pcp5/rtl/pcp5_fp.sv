@@ -229,7 +229,40 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
             default: load_magnitude = {1'b0,fraction_real};
         endcase
     end
+`ifdef PCP5_HIGH_CLOCK
+    function automatic logic [2:0] load_byte_lzc(input logic [7:0] b);
+        casez (b)
+            8'b1???????: load_byte_lzc = 3'd0;
+            8'b01??????: load_byte_lzc = 3'd1;
+            8'b001?????: load_byte_lzc = 3'd2;
+            8'b0001????: load_byte_lzc = 3'd3;
+            8'b00001???: load_byte_lzc = 3'd4;
+            8'b000001??: load_byte_lzc = 3'd5;
+            8'b0000001?: load_byte_lzc = 3'd6;
+            8'b00000001: load_byte_lzc = 3'd7;
+            default: load_byte_lzc = 3'd0;
+        endcase
+    endfunction
+    // Count within each byte in parallel, then use only the highest nonzero
+    // byte's count. No byte selected leaves a zero magnitude unshifted.
+    wire [5:0] load_shift;
+    wire [7:0] load_byte_nonzero, load_byte_first;
+    wire [5:0] load_shift_piece [8];
+    for (genvar n=0; n<8; n++) begin : load_shift_byte
+        wire [7:0] chunk = load_magnitude[8*n+:8];
+        assign load_byte_nonzero[n] = |chunk;
+        assign load_byte_first[n] = load_byte_nonzero[n] && !(|(load_byte_nonzero & (8'hfe << n)));
+        localparam [2:0] coarse_shift = 3'(7-n);
+        assign load_shift_piece[n] = {6{load_byte_first[n]}} & {coarse_shift,load_byte_lzc(chunk)};
+    end
+    for (genvar b=0; b<6; b++) begin : load_shift_bit
+        wire [7:0] terms;
+        for (genvar n=0; n<8; n++) assign terms[n] = load_shift_piece[n][b];
+        assign load_shift[b] = |terms;
+    end
+`else
     wire [5:0] load_shift = normalization_shift(load_magnitude);
+`endif
     wire [63:0] normalized_magnitude = load_magnitude << load_shift;
     wire [14:0] real_bias = format == REAL64 ? 15'd15360 : 15'd16256;
     logic [79:0] memory_value;
