@@ -426,6 +426,8 @@ class AffectedTests(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertEqual(plan(['sources/misteross/' + path])['cores'], ['ramtest', 'sdram'])
         self.assertEqual(plan(['sources/misteross/scripts/sim_fes_sdram.py'])['cores'], ['sdram'])
+        self.assertEqual(plan(['sources/misteross/boards/de25nano/ramtest_managed/model_clocks.py'])['cores'],
+                         ['de25-ramtest', 'sdram'])
         compiled = {'cores/fes-common/rtl/sdram/fes_sdram.v', 'cores/fes-common/rtl/sdram/fes_sdram_de10.v'}
         for producer, roots in closures.items():
             covered = {path for path in compiled | {'cores/fes-common/rtl/sdram/parts.toml',
