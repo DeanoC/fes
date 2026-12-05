@@ -3,7 +3,7 @@
 // use a single architectural integer register file and EFLAGS. A transfer of
 // ownership occurs after the code/data/stack descriptors have been checked.
 // U/V keeps EIP and effective addresses relative to their common base.
-module pcp5_system_exec (
+module pcp5_system_exec #(parameter bit STAGE_X87_READ = 0) (
     input logic clk, reset, pair_enable,
     input logic irq_enter,
     input logic [7:0] irq_vector,
@@ -27,7 +27,8 @@ module pcp5_system_exec (
     output logic [3:0] mem_be,
     output logic [6:0] mem_span,
     input logic mem_ready, mem_fault,
-    input logic [31:0] mem_rdata,
+    input logic [31:0] mem_rdata, mem_x87_rdata,
+    output logic mem_final_x87_read,
     input logic fetch_exception,
     input logic [31:0] fault_linear,
     input logic [3:0] fault_code,
@@ -53,7 +54,7 @@ module pcp5_system_exec (
     logic [31:0] boot_fetch, boot_ip, handoff_pc, flat_fetch, cs_base, cs_limit, ds_base;
     logic [31:0] ds_limit, bounded_offset;
     logic [6:0] bounded_size;
-    logic bounded_x87, fp_mem_ss, fp_mem_valid;
+    logic bounded_x87, fp_mem_ss, fp_mem_valid, flat_final_x87_read;
     logic handoff, boot_stop, boot_retire, flat_stop, boot_boundary, fast_fp_busy, wide_operand_active, flat_fp_unavailable;
     logic fp_error_pending, flat_fp_error_wait;
     logic [1:0] boot_reason, flat_reason, flat_retire;
@@ -153,6 +154,7 @@ module pcp5_system_exec (
     wire bounded_operand_fault = flat_active && bounded_x87 && fp_mem_valid &&
                                  fp_mem_last>{1'b0,ds_limit};
     assign mem_span = flat_active ? flat_span : boot_span;
+    assign mem_final_x87_read = flat_active && flat_final_x87_read;
     logic boot_shadow, flat_shadow, flat_stopped;
     // Keep decode and address generation in U/V. A system instruction the
     // scalar sequencer implements may reclaim the shared register file after
@@ -414,7 +416,8 @@ module pcp5_system_exec (
         .cs_base,.cs_limit,.ds_base,.ds_limit,.bounded_x87,.ss_base(),.ds_full(),.ss_full()
     );
     pcp5_exec #(.REGISTERED_U_LENGTH(1'b1), .REGISTERED_DECODE(STAGE_INTEGER_DECODE),
-                .LATE_FP_ADMISSION(LATE_FP_ADMISSION), .REGISTERED_FP_GEOMETRY(STAGE_FP_GEOMETRY)) fast (
+                .LATE_FP_ADMISSION(LATE_FP_ADMISSION), .REGISTERED_FP_GEOMETRY(STAGE_FP_GEOMETRY),
+                .STAGE_X87_READ(STAGE_X87_READ)) fast (
         .bounded_x87(bounded_x87),.fp_cr0(cr0[3:1]),.fp_cs(cs),.fp_ds(ds_sel),.fp_ss(ss_sel),.fp_unavailable(flat_fp_unavailable),
         .fp_error_pending,.fp_error_wait(flat_fp_error_wait),
         .clk,.reset,.pair_enable(pair_enable && !flat_shadow),.cancel_packet(front_block || fetch_invalidate),
@@ -428,7 +431,8 @@ module pcp5_system_exec (
         .packet_admit(front_visible && allow_fast_head),.fetch_required(flat_need),.pc(flat_fetch),
         .mem_valid(flat_mem),.mem_write(flat_store),.mem_addr(flat_addr),.mem_wdata(flat_wdata),.mem_be(flat_be),.mem_span(flat_span),
         .mem_ready(mem_ready || bounded_operand_fault),.mem_fault(mem_fault || bounded_operand_fault),
-        .mem_rdata,.stopped(flat_stop),.stop_reason(flat_reason),.retire_count(flat_retire),
+        .mem_rdata,.mem_x87_rdata,.mem_final_x87_read(flat_final_x87_read),
+        .stopped(flat_stop),.stop_reason(flat_reason),.retire_count(flat_retire),
         .retire_pc0(),.retire_pc1(),.eflags,.debug_reg,.debug_data,.fp_busy(fast_fp_busy),.wide_operand_active,.fp_st0_valid(),.fp_st0(),
         .fp_status(),.fp_control(),.bounded_offset,.bounded_size,.fp_mem_ss,.fp_mem_valid
     );

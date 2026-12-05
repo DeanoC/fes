@@ -39,6 +39,7 @@ module scalar_fetch_tb;
         .insn_any,.insn_full,.insn_locked,.insn_held_count
     );
     pcp5_system_exec cpu (
+        .mem_x87_rdata(32'd0),.mem_final_x87_read(),
 `ifdef PCP5_HIGH_CLOCK
         .scalar_fetch_low,.scalar_meta_bytes,
 `endif

@@ -4,6 +4,7 @@
 // aligned words with lane enables. DMA addresses bypass the CPU's A20 mask.
 module pcp5_at_memory #(
     parameter bit EMS = 0,
+    parameter bit STAGE_X87_READ = 0,
     parameter logic [31:0] RAM_BASE = 32'h3400_0000,
 `ifdef PCP5_HIGH_CLOCK
     parameter bit FETCH_PIPELINE = 1
@@ -34,14 +35,14 @@ module pcp5_at_memory #(
     output logic insn_any, insn_full, insn_locked,
     output logic [4:0] insn_held_count,
     output logic fetch_mmio, fetch_class_ready, fetch_executable,
-    input logic cpu_valid, cpu_write, cpu_write_intent,
+    input logic cpu_valid, cpu_write, cpu_write_intent, cpu_final_x87_read,
     input logic [31:0] cpu_addr, cpu_wdata,
     // A nonzero span translates the complete access before the first
     // physical beat, even though its write data arrives one dword at a time.
     input logic [3:0] cpu_be,
     input logic [6:0] cpu_span,
     output logic cpu_ready,
-    output logic [31:0] cpu_rdata,
+    output logic [31:0] cpu_rdata, cpu_x87_rdata,
     input logic dma_valid, dma_write,
     input logic [23:0] dma_addr,
     input logic [7:0] dma_wdata,
@@ -85,6 +86,7 @@ module pcp5_at_memory #(
     assign fetch_invalidate = translation_flush || store_pulse;
     wire [1:0][31:0] fetch_linear = {{pc[31:4]+28'd1,4'd0},{pc[31:4],4'd0}};
     logic pending_cpu, request_write, request_write_access, request_early_dword;
+    logic request_final_x87_read, master_final_x87_read;
     logic [31:0] request_addr, request_data;
     logic [3:0] request_be;
     logic [6:0] request_span;
@@ -93,6 +95,7 @@ module pcp5_at_memory #(
     wire [31:0] operand_data = paging ? request_data : cpu_wdata;
     wire [3:0] operand_be = paging ? request_be : cpu_be;
     wire operand_write = paging ? request_write : cpu_write;
+    wire final_x87_read = paging ? request_final_x87_read : cpu_final_x87_read;
     wire [31:0] physical_operand = paging ? data_phys[0] : cpu_addr;
     wire request_available = paging ? pending_cpu : cpu_valid;
     always_ff @(posedge clk) begin
@@ -101,6 +104,7 @@ module pcp5_at_memory #(
         else if (!pending_cpu && paging && !hold && cpu_valid) begin
             pending_cpu <= 1;
             request_write <= cpu_write;
+            request_final_x87_read <= STAGE_X87_READ && cpu_final_x87_read;
             // A read-modify-write checks write access before reading its
             // operand. Only the subsequent explicit write changes its data.
             request_write_access <= cpu_write || cpu_write_intent;
@@ -360,8 +364,11 @@ module pcp5_at_memory #(
     // A single cache transfer already returns registered data. Latch the
     // other CPU reads before writeback so VGA lane alignment, open-bus
     // selection and cross-page assembly do not feed scalar execute directly.
-    wire stage_read = !master_dma && !store && (split || !cacheable);
+    // Final x87 beats use this same registered reply even when cacheable.
+    // The FPU consumes the private tap without the common response mux.
+    wire stage_read = !master_dma && !store && (split || !cacheable || master_final_x87_read);
     assign cpu_rdata = phase == CPU_READ_RESPONSE ? assembled : ram_rdata;
+    assign cpu_x87_rdata = assembled;
     assign dma_rdata = result[7:0];
     wire completed_master = phase==CPU_READ_RESPONSE || (finished && last && !stage_read);
     assign cpu_ready = cpu_fault || (completed_master && owns_cpu);
@@ -377,6 +384,7 @@ module pcp5_at_memory #(
                 phase <= TRANSFER;
                 master_dma <= take_dma;
                 master_walk <= !take_dma && walker_valid;
+                master_final_x87_read <= STAGE_X87_READ && !take_dma && !walker_valid && final_x87_read;
                 store <= take_dma ? dma_write : walker_valid ? walker_write : operand_write;
                 mask_a20 <= !take_dma && a20m;
                 raw <= take_dma ? {8'd0,dma_addr} : walker_valid ? walker_addr : physical_operand;

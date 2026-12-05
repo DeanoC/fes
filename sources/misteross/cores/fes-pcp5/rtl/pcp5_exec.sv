@@ -15,6 +15,7 @@ package pcp5_fp_geometry_pkg;
 endpackage
 
 module pcp5_exec #(
+    parameter bit STAGE_X87_READ = 0,
     parameter bit REGISTERED_U_LENGTH = 0, REGISTERED_DECODE = 0, LATE_FP_ADMISSION = 0,
     parameter bit REGISTERED_FP_GEOMETRY = 0
 ) (
@@ -44,7 +45,8 @@ module pcp5_exec #(
     output logic [3:0] mem_be,
     output logic [6:0] mem_span,
     input logic mem_ready, mem_fault,
-    input logic [31:0] mem_rdata,
+    input logic [31:0] mem_rdata, mem_x87_rdata,
+    output logic mem_final_x87_read,
     output logic stopped,
     output logic [1:0] stop_reason, retire_count,
     output logic [31:0] retire_pc0, retire_pc1, eflags,
@@ -133,8 +135,11 @@ module pcp5_exec #(
     logic [31:0] fp_low, fp_middle;
     logic [191:0] fp_env_read;
     wire fp_final_word = fp_word == fp_extra_words;
-    wire [31:0] fp_operand_low = fp_word == 0 ? mem_rdata : fp_low;
-    wire [47:0] fp_operand_upper = fp_word == 2 ? {mem_rdata[15:0],fp_middle} : {16'd0,mem_rdata};
+    // Intermediate data still enters the existing beat registers. On the
+    // issuing edge the last beat comes directly from the AT response register.
+    wire [31:0] fp_final_rdata = STAGE_X87_READ ? mem_x87_rdata : mem_rdata;
+    wire [31:0] fp_operand_low = fp_word == 0 ? fp_final_rdata : fp_low;
+    wire [47:0] fp_operand_upper = fp_word == 2 ? {fp_final_rdata[15:0],fp_middle} : {16'd0,fp_final_rdata};
     wire [31:0] fp_operand_address = wide_operand_active ? fp_latched_address : addr;
     wire fp_uses_ss = !no_base && (base == 4 || base == 5);
     wire [15:0] fp_operand_selector = wide_operand_active ? fp_latched_selector :
@@ -184,6 +189,7 @@ module pcp5_exec #(
 
     assign fp_mem_valid = fp_wants_memory && (!bounded_x87 || wide_operand_active);
     assign mem_valid = fp_head ? fp_mem_valid : uv_mem_valid;
+    assign mem_final_x87_read = STAGE_X87_READ && fp_head && fp_final_word && !fp_write;
     assign mem_write = fp_head ? fp_write : uv_mem_write;
     assign mem_addr = fp_head ? fp_beat_addr : uv_addr;
     assign mem_wdata = !fp_head ? uv_data : fp_env ? fp_data :
@@ -263,7 +269,7 @@ module pcp5_exec #(
         .predecoded_format(fp_selected_format),.predecoded_qword_store(fp_selected_qword_store),
         .mem_rdata(fp_operand_low), .mem_upper(fp_operand_upper), .issue(fp_handshake),
         .register_issue(fp_request && !has_operand),
-        .env_read({fp_env_read,mem_rdata}),.env_index(fp_word),.instruction_offset(pc),.data_offset(fp_operand_address),
+        .env_read({fp_env_read,fp_final_rdata}),.env_index(fp_word),.instruction_offset(pc),.data_offset(fp_operand_address),
         .code_selector(fp_cs),.data_selector(fp_operand_selector),
         .supported, .ready, .busy(fp_busy), .mem_be(fp_be), .mem_extra_words(fp_extra_words), .mem_store(fp_write),
         .error_pending(fp_error_pending),.waits_for_error(fp_waits_for_error),
