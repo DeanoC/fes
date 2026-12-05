@@ -101,6 +101,7 @@ help:
 		"  sim-fes-coleco-session  Test the Coleco mailbox, native part raster and live DDR session display" \
 		"  synth-fes-native-video  Diagnostic locked synthesis, requires CACHE_ROOT; no route/seal" \
 		"  sim-fes-z80  Test original NMOS and documented fast Z80 RTL" \
+		"  sim-fes-pcp5  Exercise the DE25 Pentium-class integer and x87 execution engine" \
 		"  sim-fes-de25-x87  Check the standalone DE25 x87 arithmetic pipeline against host x87" \
 		"  sim-fes-sh4  Test the Dreamcast SH-4 and Holly simulations" \
 		"  sim-fes-riscv  Test the original RV32I CPU, the fes.riscv system and its board shell" \
@@ -266,6 +267,11 @@ build-fes-ramtest-quartus:
 sim-fes-application:
 	$(require_local_sim)
 	$(PYTHON) scripts/sim_fes_application.py --verilator "$(VERILATOR)"
+
+.PHONY: sim-fes-pcp5
+sim-fes-pcp5:
+	$(MAKE) -C cores/fes-pcp5 sim
+	$(PYTHON) -m unittest discover -s boards/de25nano/pcp5 -p 'test_*.py'
 
 .PHONY: sim-fes-de25-x87
 sim-fes-de25-x87:

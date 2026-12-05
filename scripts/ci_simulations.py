@@ -38,6 +38,7 @@ TARGETS = {
     'pc386': ('sim-fes-pc386', 'sim-fes-pc386-fesenv', 'sim-fes-pc386-mem', 'sim-fes-pc386-a20',
               'sim-fes-pc386-c2xx', 'sim-fes-pc386-wait', 'sim-fes-pc386-scroll',
               'sim-fes-pc386-speaker', 'sim-fes-pc386-cpu-profile'),
+    'pcp5': ('sim-fes-pcp5',),
     'de25-x87': ('sim-fes-de25-x87',),
     'de25-ramtest': ('sim-fes-de25-ramtest',),
     'sdram': ('sim-fes-sdram',),
