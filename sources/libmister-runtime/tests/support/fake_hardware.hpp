@@ -160,11 +160,13 @@ public:
 	mister::Error ServiceKeyboard() override
 	{
 		++keyboard_service_calls;
+		if (on_keyboard_service) on_keyboard_service();
 		if (keyboard_service_result.ok()) --keyboard_steps_pending;
 		return keyboard_service_result;
 	}
 	std::atomic<int> keyboard_steps_pending{0};
 	std::atomic<int> keyboard_service_calls{0};
+	std::function<void()> on_keyboard_service;
 	mister::Error keyboard_service_result;
 	mister::Error InsertComputerMedia(std::uint8_t unit, const std::string& path,
 		std::uint32_t size) override

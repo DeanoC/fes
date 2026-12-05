@@ -6,18 +6,48 @@
 `boards/de25nano/shared-rtl`) and fourteen lines to the generated
 `cores/fes-common/generated/fes_computer.vh`. Those files are compiled by
 other machines, so [Shared RTL under D12](../../../AGENTS.md#shared-rtl-under-d12)
-applies. This record is the merge-to-main half of that rule: simulations and
-synthesis of every consumer on the reviewed head. It contains no route, no
-timing result, no seal and no HIL.
+applies. This record contains simulation and synthesis results gathered for
+the historical evidence head below. It contains no route, timing result, seal
+or HIL. The current review identity and the limits of carrying those results
+forward are recorded separately.
 
-- **Head:** `18aad0d9cee13b01f106a6bf34d659efbd255968` (the Codex-reviewed head).
-- **Base:** `841ffcf72148e892837869e4ebc9986da694e4f3`, the tip of #2565, on
-  which this PR is stacked. It is not main; #2565's own delta from main is
-  not measured here.
+- **Evidence head:** `18aad0d9cee13b01f106a6bf34d659efbd255968`.
+- **Evidence base:** `841ffcf72148e892837869e4ebc9986da694e4f3`.
+- **Review head before this bounded fix:**
+  `77756ffcb733e5e06e608faa369b325455587ef4`.
+- **Current stack base:** `be8d25cd1401ec98dfd152f38fc7743446110a20`.
+- **Stack position:** the evidence head is an ancestor of the review head; the
+  evidence base is an ancestor of the current stack base, and the current stack
+  base is an ancestor of the review head. The evidence base is not the current
+  stack base or main.
 - **Hosts:** the CUDA build host (Yosys rows and ten DE25 rows) and Powerboat
   (DE25 Atari ST). Quartus Pro 26.3 under the Quartus lease on both.
 - **Tools:** each producer's locked Yosys, authenticated from the CUDA slot of
   one toolchain cache, the same binary for both sides of a row.
+
+## Carry check against the current review head
+
+The shared mailbox RTL and generated interface declarations are byte-identical
+between the evidence and review heads, and between their respective bases. The
+Git blob IDs below were compared at all four commits:
+
+| Shared consumer input | Evidence/review head blob | Evidence/current stack-base blob |
+|---|---|---|
+| `sources/misteross/cores/fes-common/rtl/fes_computer_mailbox.v` | `24ef12d6a436423516d41e938ab33a523fe5699c` | `31c7e1c11b3f3738e0e515ceef2892e2b9283394` |
+| `sources/misteross/cores/fes-common/generated/fes_computer.vh` | `87bd8fa2ad9cf01a1251f1e24631a9faa49b9ed4` | `92284fe965d8998a4564592dc53d6596271bfb6a` |
+| `sources/misteross/boards/de25nano/shared-rtl/fes_computer_mailbox.v` | `79a3ef6118081f3ebb2d533392c3d4398f157002` | `6fbaf021b5e51bd19463253409aee42718307247` |
+| `sources/misteross/boards/de25nano/zx81-hps/generated/fes_computer.vh` | `87bd8fa2ad9cf01a1251f1e24631a9faa49b9ed4` | `92284fe965d8998a4564592dc53d6596271bfb6a` |
+
+This carries the shared RTL and generated-interface identities only. It does
+not turn the historical CI, synthesis, or pc386 elaboration into results for
+the review head. The evidence-head-to-review-head diff also shows changes to
+`fes.pc386` RTL/firmware, `fes.ramtest` RTL/toolchain lock, and ZX81 open-ROM
+inputs; those consumer rows do not carry. The DE25 producer/build scripts for
+Atari ST, C64, PC/XT, pc386, RAM Tester, Spectrum, and ZX81 also changed, so
+the recorded DE25 synthesis rows do not carry. The simulation CI result is
+historical as well; this record contains no current-head CI result. Current-
+head consumer qualification remains open for those rows, and D12 is not
+complete.
 
 ## Scope
 
@@ -154,20 +184,23 @@ host cannot build the firmware) and the CUDA Yosys slot.
 
 ## Physical qualification
 
-The nightly store on the build host
-(`~/.local/share/fes-qualification/store/state.json`) holds 33 cells at main
-`809966c92`, which reads as the first baseline the rule asks for; under that
-reading, shared consumer cells are pending nightly. Lander should confirm the
-baseline before relying on it: if it does not count, those cells owe pre-merge
-exact-head kit HIL instead. That shared-RTL deferral does not waive the
-product-specific pc386 gates because this PR changes pc386's RTL:
+The original qualification note observed 33 cells at main `809966c92` in the
+build host's nightly store and treated that as the first baseline. This bounded
+fix did not query the live nightly store, so the protected-main baseline and
+the shared-cell HIL disposition must be checked against current qualification
+state. Any shared-RTL deferral does not waive the product-specific pc386 gates
+because this PR changes pc386's RTL:
 
-- **DE10:** the Yosys elaboration above is not a product build. A Quartus Lite
-  reseal with its normal timing and seal gates, followed by exact-head DE10
-  HIL, remains outstanding.
-- **DE25:** the synthesis rows are not final board fits. The required `486sx`
-  and `486dx` product builds and board-fit/timing/seal results remain
-  outstanding; in particular, the `486dx` 97% synthesis estimate does not
-  establish that it fits. Exact-head Kit D25 HIL also remains outstanding.
+- **DE10:** the recorded Yosys elaboration is not a product build. The
+  resulting review head still needs a Quartus Lite product reseal through its
+  normal timing and seal gates, followed by exact-artifact DE10 HIL with
+  restore verified.
+- **DE25:** the recorded synthesis rows are not final board fits. The current
+  `486sx` and `486dx` product builds, board-fit/timing/seal results, and exact
+  artifact Kit D25 HIL with restore verified remain outstanding. In
+  particular, the `486dx` 97% synthesis estimate does not establish that it
+  fits.
 
-This record therefore does not sign off `fes.pc386` on either board.
+No product route, timing, seal, or HIL is claimed for the review head here.
+These product gates remain open, so this record does not sign off `fes.pc386`
+on either board or establish hardware merge readiness.

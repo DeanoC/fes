@@ -2509,6 +2509,92 @@ static void TestNativeCaptureLifecycle()
 	unlink(marker);
 	unsetenv("FES_TEST_CAPTURE_PID");
 }
+
+void TestKeyboardSnapshotsQueueBehindEventService()
+{
+	Fixture f;
+	UseComputerPackage(f.hardware);
+	for (auto& interface : f.hardware.core_info.descriptor.interfaces)
+		if (interface.id == "fes.keyboard.hid") interface.id = "fes.keyboard.events";
+	for (auto& interface : f.hardware.supported.abis.back().interfaces)
+		if (interface.id == "fes.keyboard.hid") interface.id = "fes.keyboard.events";
+	Start(f);
+	const std::string id(64, 'a');
+	assert(f.runtime.LoadCore("/packages/apple2", id).ok());
+	const auto active = f.runtime.status();
+
+	std::mutex service_mutex;
+	std::condition_variable service_condition;
+	unsigned service_entries = 0;
+	bool release_first_service = false;
+	bool release_second_service = false;
+	f.hardware.on_keyboard_service = [&] {
+		std::unique_lock<std::mutex> lock(service_mutex);
+		const unsigned entry = ++service_entries;
+		service_condition.notify_all();
+		if (entry == 1)
+			service_condition.wait(lock, [&] { return release_first_service; });
+		else if (entry == 2)
+			service_condition.wait(lock, [&] { return release_second_service; });
+	};
+
+	std::mutex snapshots_mutex;
+	std::condition_variable snapshots_condition;
+	std::vector<mister::KeyboardHidRows> snapshots;
+	f.hardware.on_keyboard_hid = [&] {
+		bool first = false;
+		{
+			std::lock_guard<std::mutex> lock(snapshots_mutex);
+			snapshots.push_back(f.hardware.keyboard_hid_rows);
+			first = snapshots.size() == 1;
+		}
+		if (first) f.hardware.keyboard_steps_pending = 2;
+		snapshots_condition.notify_all();
+	};
+
+	mister::KeyboardHidRows pressed{};
+	pressed[0] = 0x0010;
+	assert(f.runtime.SetKeyboardHid(active.runtime_instance, id, active.generation, pressed).ok());
+	{
+		std::unique_lock<std::mutex> lock(service_mutex);
+		assert(service_condition.wait_for(lock, std::chrono::seconds(2),
+			[&] { return service_entries >= 1; }));
+	}
+
+	// This arrives while the worker is in its mailbox exchange. It must be
+	// queued after the make so a quick release cannot erase a short tap.
+	mister::KeyboardHidRows released{};
+	const mister::Error release_result = f.runtime.SetKeyboardHid(
+		active.runtime_instance, id, active.generation, released);
+	{
+		std::lock_guard<std::mutex> lock(service_mutex);
+		release_first_service = true;
+	}
+	service_condition.notify_all();
+	assert(release_result.ok());
+	{
+		std::unique_lock<std::mutex> lock(service_mutex);
+		assert(service_condition.wait_for(lock, std::chrono::seconds(2),
+			[&] { return service_entries >= 2; }));
+	}
+	{
+		std::lock_guard<std::mutex> lock(snapshots_mutex);
+		assert(snapshots.size() == 1 && snapshots[0] == pressed);
+	}
+	{
+		std::lock_guard<std::mutex> lock(service_mutex);
+		release_second_service = true;
+	}
+	service_condition.notify_all();
+
+	{
+		std::unique_lock<std::mutex> lock(snapshots_mutex);
+		assert(snapshots_condition.wait_for(lock, std::chrono::seconds(2),
+			[&] { return snapshots.size() == 2; }));
+		assert(snapshots[0] == pressed);
+		assert(snapshots[1] == released);
+	}
+}
 #endif
 
 int main(int argc, char** argv)
@@ -2548,6 +2634,7 @@ int main(int argc, char** argv)
  TestMenuIdleStopAndPreMutationFailurePreserveFences();
 	TestComputerMouseBindingAndFaultRetirement();
 	TestComputerKeyboardBindingSerializationAndFaults();
+	TestKeyboardSnapshotsQueueBehindEventService();
 	TestComputerMediaUnitsStayLiveAndReportUnitState();
 	TestStaticCompositionRequiresStopAndReportsExactSelection();
 	TestCompositionUsesExistingLifecycle();
