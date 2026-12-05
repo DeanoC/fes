@@ -5,6 +5,8 @@ The machine and its gates are in build_machine_package.py. The user's TOS is
 not part of the package: it is uploaded at launch.
 """
 from __future__ import annotations
+
+QUARTUS_NEEDS_VENDOR = "de25"
 from pathlib import Path
 import sys
 

@@ -865,6 +865,11 @@ class AffectedTests(unittest.TestCase):
         result = plan(['sources/misteross/scripts/pc386_wfw_kit_acceptance.py'])
         self.assertEqual(result['cores'], [])
 
+    def test_quartus_host_dispatch_selects_no_cores(self):
+        result = plan(['sources/misteross/scripts/quartus_jobs.py'])
+        self.assertEqual(result['cores'], [])
+        self.assertTrue(result['lanes']['fpga'])
+
     def test_unclassified_fpga_inputs_fail_broad(self):
         for path in ('', 'Makefile', 'toolchain.lock',
                      'toolchains/zx81-expansion.lock', 'scripts/new_helper.py',

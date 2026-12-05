@@ -15,6 +15,8 @@ map. A machine with a window in HPS DDR (WINDOW = True) has the scanout+window
 master profile and requires fes.fabric.de25-hps-window.
 """
 from __future__ import annotations
+
+QUARTUS_NEEDS_VENDOR = "de25"
 import argparse
 import importlib.util
 import json

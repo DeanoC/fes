@@ -7,6 +7,8 @@ shared machine and audio PLL, the board SDRAM pins and live PCM. It never
 programs a kit. A compile here is a diagnostic candidate: package export,
 timing review and runtime admission are separate gates.
 """
+
+QUARTUS_NEEDS_VENDOR = "de25"
 from pathlib import Path
 import argparse
 import importlib.util

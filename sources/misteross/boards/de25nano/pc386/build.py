@@ -18,6 +18,8 @@ The parameters are Yosys top parameters and the DX's files are outside the
 DE10's CPU closure, so no shared source changes and the DE10 netlist does not
 move.
 """
+
+QUARTUS_NEEDS_VENDOR = "de25"
 from fractions import Fraction
 from pathlib import Path
 import importlib.util

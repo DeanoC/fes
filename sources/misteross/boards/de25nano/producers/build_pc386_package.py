@@ -9,6 +9,8 @@ names its toolchain cache and --gpu-router the lock slot that authenticates
 it. Nothing routes on a GPU.
 """
 from __future__ import annotations
+
+QUARTUS_NEEDS_VENDOR = "de25"
 from pathlib import Path
 import sys
 
