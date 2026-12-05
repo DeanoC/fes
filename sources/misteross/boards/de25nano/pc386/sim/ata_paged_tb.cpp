@@ -504,6 +504,70 @@ int main(int argc, char** argv) {
     for (int i = 0; i < 400 && b.top.rtc_busy; ++i) b.tick();
     assert(b.read_cmos(0x39) == 0x02);
 
+    // 9. CHS single-sector and multi-sector WRITE SECTORS keep BSY=1 while the
+    //    sector write RPC is in flight and report clean DRQ/DRDY on !BSY.
+    {
+        std::array<uint8_t, 512> chs_single{};
+        for (size_t i = 0; i < 512; ++i) chs_single[i] = uint8_t(0x33u ^ (i * 19u));
+        b.ata_wr(2, 1);
+        b.ata_wr(3, 5);
+        b.ata_wr(4, 10);
+        b.ata_wr(5, 0);
+        b.ata_wr(6, 0xa2);  // CHS C=10 H=2 S=5
+        b.ata_wr(7, 0x30);  // WRITE SECTORS
+        b.wait_drq();
+        b.hold_rpc = true;
+        for (size_t i = 0; i < 256; ++i) {
+            const uint16_t w = uint16_t(chs_single[2 * i]) | (uint16_t(chs_single[2 * i + 1]) << 8);
+            b.ata_wr(0, w);
+        }
+        assert((b.ata_rd(7) & 0x80) != 0);  // BSY stays set until RPC completes
+        b.hold_rpc = false;
+        uint8_t st = 0x80;
+        for (int i = 0; i < 5000; ++i) {
+            st = uint8_t(b.ata_rd(7));
+            if (!(st & 0x80)) break;
+            b.tick();
+        }
+        assert(!(st & 0x80) && (st & 0xe9) == 0x40);  // !BSY, DRDY, !DF, !DRQ, !ERR
+        assert(b.read_sector_chs(10, 2, 5) == chs_single);
+    }
+    {
+        std::array<std::array<uint8_t, 512>, 4> multi{};
+        for (size_t s = 0; s < 4; ++s) {
+            for (size_t i = 0; i < 512; ++i) multi[s][i] = uint8_t((s * 71u + i * 13u) & 0xffu);
+        }
+        b.ata_wr(2, 4);
+        b.ata_wr(3, 62);
+        b.ata_wr(4, 100);
+        b.ata_wr(5, 0);
+        b.ata_wr(6, 0xae);  // CHS C=100 H=14 S=62 (crosses H=14 S=63 -> H=15 S=1..2)
+        b.ata_wr(7, 0x30);  // WRITE SECTORS
+        b.wait_drq();
+        for (size_t s = 0; s < 4; ++s) {
+            b.hold_rpc = true;
+            for (size_t i = 0; i < 256; ++i) {
+                const uint16_t w = uint16_t(multi[s][2 * i]) | (uint16_t(multi[s][2 * i + 1]) << 8);
+                b.ata_wr(0, w);
+            }
+            assert((b.ata_rd(7) & 0x80) != 0);  // BSY stays set on every sector boundary
+            b.hold_rpc = false;
+            uint8_t st = 0x80;
+            for (int i = 0; i < 5000; ++i) {
+                st = uint8_t(b.ata_rd(7));
+                if (!(st & 0x80)) break;
+                b.tick();
+            }
+            assert(!(st & 0x80));
+            if (s < 3) assert((st & 0xc9) == 0x48);   // !BSY, DRDY, DRQ, !ERR
+            else assert((st & 0xe9) == 0x40);         // !BSY, DRDY, !DF, !DRQ, !ERR
+        }
+        assert(b.read_sector_chs(100, 14, 62) == multi[0]);
+        assert(b.read_sector_chs(100, 14, 63) == multi[1]);
+        assert(b.read_sector_chs(100, 15, 1) == multi[2]);
+        assert(b.read_sector_chs(100, 15, 2) == multi[3]);
+    }
+
     std::printf("PASS ata_paged_tb cycles=%llu rpc_reads=%llu rpc_writes=%llu\n",
                 (unsigned long long)b.cycles, (unsigned long long)b.rpc_reads, (unsigned long long)b.rpc_writes);
     return 0;

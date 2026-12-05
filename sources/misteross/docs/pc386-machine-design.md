@@ -1136,11 +1136,13 @@ drive model. The Bochs BIOS lists that slave as "Unknown device".
   `isa16` class a sector takes about 92 µs of guest I/O, roughly 5.6 MB/s,
   in the range of period ISA IDE disks.
 - **Timing:** no seek or rotation is modelled. BSY covers the DDR transfer
-  only, and for writes not even that: once a whole sector is in the buffer the
-  device reports it done and stores it behind, like a drive with its write
-  cache on, and the next command waits until the stores have landed. The Bochs
-  BIOS reads status right after `outsw` and requires DRDY with BSY clear. No
-  target times its disk.
+  only, and on the DE10 write-buffer path once a whole sector is in the buffer
+  the device reports it done and stores it behind, like a drive with its write
+  cache on, and the next command waits until the stores have landed. Local
+  `rombios.c` (#2635) awaits `!BSY` before reading status after `outsw` as well
+  as `insw`, so targets whose ATA path holds `BSY` until a sector write lands
+  (such as DE25 demand-paged ATA) complete the write before status is checked.
+  No target times its disk.
 - **Prefetch:** reads keep the command's next sector fetched in the other
   half of the buffer, so a READ MULTIPLE block streams without BSY between
   sectors. This needs the image port to deliver a sector faster than the guest

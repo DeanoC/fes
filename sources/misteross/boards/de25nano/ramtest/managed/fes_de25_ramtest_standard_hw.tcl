@@ -13,7 +13,7 @@ set_parameter_property BUILD_ID AFFECTS_GENERATION false
 add_fileset QUARTUS_SYNTH QUARTUS_SYNTH
 set_fileset_property QUARTUS_SYNTH TOP_LEVEL fes_de25_ramtest_standard
 add_fileset_file fes_de25_ramtest_standard.v VERILOG PATH fes_de25_ramtest_standard.v TOP_LEVEL_FILE
-foreach file {fes_de25_computer_transport.v fes_de25_sdram.v fes_gp_crossing.v
+foreach file {fes_de25_computer_transport.v fes_sdram.v fes_sdram_de25.v fes_sdram_de25_avalon.v fes_gp_crossing.v
     fes_de25_scanout.v fes_display_cdc.v fes_menu_video.v fes_menu_reader_de25.v
     fes_de25_ram_scan.v fes_de25_managed_ram_scan.v fes_de25_ramtest_hold_guard.v
     fes_de25_ramtest_video.v fes_video_720p.v ram_font.v} {
