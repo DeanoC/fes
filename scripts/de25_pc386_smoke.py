@@ -38,6 +38,8 @@ QUAKE_SOUND_ON = "quake -condebug -nocdaudio +exec mode0.cfg +timedemo demo1"
 QUAKE_COMMAND = QUAKE_SOUND_ON.replace(" -nocdaudio", " -nosound -nocdaudio")
 DOS_KEYS = {**TEXT_KEYS, ";": "semicolon", ">": "shift+period", "+": "shift+equal", "_": "shift+minus", "\\": "backslash"}
 SCORE = re.compile(r"\b969\s+frames\s+(\d+\.\d)\s+seconds\s+(\d+\.\d)\s+fps\b", re.I)
+QUAKE_RECORD_TIMEOUT_SECONDS = 30
+QUAKE_RECORD_RETRY_SECONDS = 0.25
 
 
 def require(condition, message):
@@ -266,9 +268,16 @@ class Smoke:
         self.record(name, self.wait_for(name, dos, 90))
 
     def stop(self, name):
+        deadline = time.monotonic() + 90
         reply = self.host.req("/api/v1/session/stop", {"target": "de25"}, timeout=90)
         live = self.host.req("/api/v1/session")
-        require(not reply.get("error") and live.get("state") == "idle", f"pc386 failed to stop: {reply}, {live}")
+        require(not reply.get("error") and not live.get("error"),
+                f"pc386 failed to stop: {reply}, {live}")
+        while live.get("state") != "idle":
+            require(time.monotonic() < deadline, f"pc386 failed to stop: {reply}, {live}")
+            time.sleep(0.1)
+            live = self.host.req("/api/v1/session")
+            require(not live.get("error"), f"pc386 failed to stop: {reply}, {live}")
         self.launched = False
         self.record(name, {"state": live["state"]})
 
@@ -392,11 +401,20 @@ class Smoke:
                     "windows": len(windows), "loud_windows": loud, "frame_delta": movement})
         return loud
 
-    def record_quake_arm(self, prefix, game, command, wall_upper, loud, sound_on, clock_start, console_timing):
-        clock_end = self.dos_command("time /t > clockb.log", timestamp=True)
-        self.stop(f"{prefix}_stop")
+    def wait_for_quake_record(self, image, core, game):
+        deadline = time.monotonic() + QUAKE_RECORD_TIMEOUT_SECONDS
+        while True:
+            try:
+                return benchmark.saved_logs(image, DISKS["bench"][0], core, game)
+            except (subprocess.CalledProcessError, ValueError):
+                if time.monotonic() >= deadline:
+                    raise
+                time.sleep(QUAKE_RECORD_RETRY_SECONDS)
+
+    def record_quake_arm(self, prefix, game, command, wall_upper, loud, sound_on, clock_start, clock_end,
+                         console_timing):
         core = "fes.pcp5" if self.receipt["model"] == "pcp5" else "fes.pc386"
-        logs, delta = benchmark.saved_logs(self.args.drives / "bench.img", DISKS["bench"][0], core, game)
+        logs, delta = self.wait_for_quake_record(self.args.drives / "bench.img", core, game)
         raw, first_clock, last_clock = logs
         for suffix, data in (("clock-a", first_clock), ("clock-b", last_clock)):
             (self.args.out / f"{prefix}-{suffix}.log").write_bytes(data)
@@ -481,7 +499,10 @@ class Smoke:
 
         self.record(f"{prefix}_return_to_dos", self.wait_for(f"{prefix}-return-to-dos", dos_prompt, 35))
         if arm:
-            self.record_quake_arm(prefix, game, command, wall_upper, loud, arm == "sound_on", clock_start, console_timing)
+            clock_end = self.dos_command("time /t > clockb.log", timestamp=True)
+            self.stop(f"{prefix}_stop")
+            self.record_quake_arm(prefix, game, command, wall_upper, loud, arm == "sound_on", clock_start,
+                                  clock_end, console_timing)
             return
         self.dos_command("cls")
         self.dos_command(r"type id1\qconsole.log")

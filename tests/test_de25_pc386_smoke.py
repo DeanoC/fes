@@ -147,15 +147,84 @@ class QuakeBenchmarkTests(unittest.TestCase):
         run.keys = Mock()
         run.wait_for = Mock(side_effect=[{}, {'captured_by_monotonic': 58.0}, {}])
         run.record = Mock()
+        run.stop = Mock()
         run.sample_quake_audio = Mock(return_value=4)
         run.record_quake_arm = Mock()
         run.quake('sound_on')
         start = smoke.QUAKE_SOUND_ON.removesuffix(' +timedemo demo1') + ' +map start +toggleconsole +echo benchready'
         self.assertEqual(run.dos_command.call_args_list, [call('cd marks'), call('cd quakes'),
-                                                          call('time /t > clocka.log', timestamp=True), call(start)])
+                                                          call('time /t > clocka.log', timestamp=True), call(start),
+                                                          call('time /t > clockb.log', timestamp=True)])
         self.assertEqual(run.command.call_args_list, [call(smoke.benchmark.CONSOLE_DEMO, timestamp=True),
                                                       call('soundinfo'), call('vid_describecurrentmode'), call('quit')])
-        run.record_quake_arm.assert_called_once_with('quake_sound_on', 'bench', start, 48.0, 4, True, 4.0, True)
+        run.stop.assert_called_once_with('quake_sound_on_stop')
+        run.record_quake_arm.assert_called_once_with('quake_sound_on', 'bench', start, 48.0, 4, True,
+                                                     4.0, 4.0, True)
+
+    def test_quake_arms_stop_and_persist_before_the_next_launch(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            events = []
+            run = smoke.Smoke.__new__(smoke.Smoke)
+            run.args = SimpleNamespace(console_timing=False, out=Path(temporary), drives=Path(temporary))
+            run.receipt = {'model': 'pcp5'}
+            run.entry = Mock(return_value='bench')
+
+            def launch(game, name):
+                events.append('launch')
+                run.launched = True
+
+            run.boot = Mock(side_effect=launch)
+            run.dos_command = Mock(return_value=4.0)
+            run.command = Mock(return_value=10.0)
+            run.keys = Mock()
+
+            def wait_for(name, read, seconds, *, timestamp=False):
+                if name.endswith('-console'):
+                    return {'captured_by_monotonic': 58.0}
+                return {}
+
+            run.wait_for = Mock(side_effect=wait_for)
+            run.record = Mock()
+            run.sample_quake_audio = Mock(side_effect=[0, 4])
+            run.launched = False
+            stop_state = {'polls': 0}
+
+            def host_req(path, data=None, timeout=45):
+                if path == '/api/v1/session/stop':
+                    events.append('stop')
+                    stop_state['polls'] = 0
+                    return {}
+                stop_state['polls'] += 1
+                if stop_state['polls'] == 1:
+                    events.append('stop_wait')
+                    return {'state': 'stopping'}
+                events.append('stopped')
+                return {'state': 'idle'}
+
+            run.host = SimpleNamespace(req=Mock(side_effect=host_req))
+            raw = (b'benchready\n]toggleconsole;timedemo demo1\nPlaying demo from demo1.dem.\n'
+                   b'969 frames 48.4 seconds 20.0 fps\nvid_describecurrentmode\n320x200\n')
+            saved_reads = {'count': 0}
+
+            def saved_logs(*args):
+                events.append('read_record')
+                saved_reads['count'] += 1
+                if saved_reads['count'] == 1:
+                    raise ValueError('saved ATA record failed its identity or checksum')
+                events.append('record_persisted')
+                return (raw, b'clock-a', b'clock-b'), 'delta'
+
+            with patch.object(smoke.benchmark, 'saved_logs', side_effect=saved_logs), \
+                 patch.object(smoke.benchmark, 'clock_calibration', return_value={}), \
+                 patch.object(smoke.benchmark, 'sound_info', return_value={}), \
+                 patch.object(smoke.time, 'sleep'):
+                run.quake('sound_off')
+                run.quake('sound_on')
+
+            self.assertEqual(events, [
+                'launch', 'stop', 'stop_wait', 'stopped', 'read_record', 'read_record', 'record_persisted',
+                'launch', 'stop', 'stop_wait', 'stopped', 'read_record', 'record_persisted',
+            ])
 
     def test_quake_ready_waits_for_engine_console(self):
         self.assertFalse(smoke.quake_console_ready("C:\\>quake +echo benchready"))
