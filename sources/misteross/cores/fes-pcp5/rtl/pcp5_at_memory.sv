@@ -145,8 +145,24 @@ module pcp5_at_memory #(
         end
         wire same_context = stage_paging == paging && (!paging || stage_user == fetch_user) &&
                             !stage_flush && !reset;
-        wire head_first = translated[0] && linear_page[0] == fetch_linear[0][31:12];
-        wire head_second = translated[1] && linear_page[1] == fetch_linear[0][31:12];
+        // PC is CS base plus EIP modulo 32 bits. A matching page tag tells
+        // us the only possible carry into each sum bit. Verify those carries
+        // in parallel rather than putting the linear address adder before the
+        // head permission check. Offsets and all physical addresses still use PC.
+        wire low_page_carry = fetch_eip[11:0] > ~fetch_base[11:0];
+        wire [1:0] head_page_match;
+        for (genvar n=0; n<2; n++) begin : head_match
+            wire [19:0] carry_in = linear_page[n] ^ fetch_base[31:12] ^ fetch_eip[31:12];
+            wire [19:0] consistent;
+            assign consistent[0] = carry_in[0] == low_page_carry;
+            for (genvar b=0; b<19; b++) begin : carry_check
+                wire carry_out = fetch_base[12+b] == fetch_eip[12+b] ? fetch_base[12+b] : !linear_page[n][b];
+                assign consistent[b+1] = carry_in[b+1] == carry_out;
+            end
+            assign head_page_match[n] = &consistent;
+        end
+        wire head_first = translated[0] && head_page_match[0];
+        wire head_second = translated[1] && head_page_match[1];
         // If the next line crosses a page, compare its saved predecessor to
         // this page. The live next-line adder does not feed window admission.
         wire ahead_first = ahead_crosses_page ? translated[0] && preceding_page[0] == pc[31:12] : head_first;
