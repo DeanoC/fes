@@ -1,0 +1,37 @@
+{
+  "classification": "Exact focused P5 early cache line simulation, not physical timing or hardware acceptance",
+  "source_revision": "a50938701f07009f315bb79fc8fbd9aef279bd2a",
+  "base_revision": "20c99362a78116cd50fd0c9721d45dbbe1622989",
+  "sat": "Same prefetch tag comparison whenever early CPU read can take effect, including arbitrary request and cache tags, residency, collision, snoop, split state and response update",
+  "focused": {
+    "profiles": [
+      "target100",
+      "bringup"
+    ],
+    "tests": [
+      "cached RAM",
+      "AT memory and IRQ",
+      "staged fetch",
+      "page walk and map"
+    ],
+    "result": "pass"
+  },
+  "same_line_256_clocks": {
+    "read": 768,
+    "write": 1024,
+    "mixed": 896
+  },
+  "replay": "All 16 exact Quake records equal to the current source control",
+  "full_boot": false,
+  "logs_sha256": {
+    "/home/deano/fes/out/cache/pcp5-100/paged-early-line.sqrIgU/source.sha256": "6f18998f9e3fecd249ba238b629a050f3d05b680ee882aa650512faf1891e30a",
+    "/home/deano/fes/out/cache/pcp5-100/paged-early-line.sqrIgU/early-sat.log": "2a64437f06795e910a402d0ab4cde2d3f396cbe0f01b42610c45573936d249b0",
+    "/home/deano/fes/out/cache/pcp5-100/paged-early-line.sqrIgU/target100-focused.log": "7ba8274ff135d3fe3d2254f18972a063ffaa9fa206ce6eb7f13eaf0924c99aef",
+    "/home/deano/fes/out/cache/pcp5-100/paged-early-line.sqrIgU/bringup-focused.log": "de5d3e2f6054bd2df5352860de92cb7f2c154d3c3f7509398628543e64ea4657",
+    "/home/deano/fes/out/cache/pcp5-100/paged-early-line.sqrIgU/replay-match.log": "e21ccfe8ade7ea562a5d806826d47ad3297b843150f6ba2c93dabb13fa817d98",
+    "/home/deano/fes/out/cache/pcp5-100/paged-early-line.sqrIgU/target100-replay.log": "f2efd1c40c9b01e9b42c09f3ab67c019dbf4e83c1d69905d0a464684681f3547",
+    "/home/deano/fes/out/cache/pcp5-100/paged-early-line.sqrIgU/bringup-replay.log": "f60661acc856cd255695455e41526eb5e9c069b6c294ae055957c3b757c89191",
+    "/home/deano/fes/out/cache/pcp5-100/paged-early-line.sqrIgU/target100-no-wait.log": "8e1a4965a8780a44d1c62157f81eb064caf7fe1cae9b0c51b538e7da4cdfdd3b",
+    "/home/deano/fes/out/cache/pcp5-100/paged-early-line.sqrIgU/bringup-no-wait.log": "3ec7864700519168c18a5132bfcab6335e080fcb24b74aeb23d8c3ea3a5e4c6f"
+  }
+}

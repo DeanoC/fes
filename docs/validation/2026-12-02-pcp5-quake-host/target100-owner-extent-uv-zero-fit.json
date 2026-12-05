@@ -1,0 +1,68 @@
+{
+  "classification": "Exact 101 MHz P5 diagnostic board fit, not sealed or deployed",
+  "rtl_and_clock_source_revision": "20c99362a78116cd50fd0c9721d45dbbe1622989",
+  "transport_revision": "3c0052893fc06f5db21f7e67699f82d220f7afcd",
+  "clock_hz": 101075269,
+  "seed": 2,
+  "quartus": "Version 26.3.0 Build 114 10/14/2026 SC Pro Edition",
+  "build_id": "dffb38649968ff62da257fe7c3d80527",
+  "leased_run": "/data/projects/fes-quartus/runs/3c0052893fc0-20261205T170220Z-pcp5-101mhz-uv-zf-seed2-93da9c",
+  "hardware_acceptance": false,
+  "machine_period_ns": 9.893,
+  "machine_slack_ns": {
+    "setup": -0.743,
+    "hold": 0.001
+  },
+  "restricted_fmax_reported_mhz": 94.02,
+  "timequest_closed": false,
+  "timing_summary_rows": 166,
+  "negative_timing_summary_rows": [
+    {
+      "type": "Setup",
+      "clock": "fes_machine_pll|machine_pll_outclk0",
+      "slack_ns": -0.743,
+      "tns_ns": -1108.313,
+      "corner": "Slow fix4a 0C Model",
+      "failing_endpoints": 4472
+    }
+  ],
+  "resources": {
+    "alms": {
+      "used": 44259.9,
+      "available": 46800
+    },
+    "m20ks": {
+      "used": 134,
+      "available": 358
+    },
+    "dsps": {
+      "used": 29,
+      "available": 188
+    },
+    "memory_bits": {
+      "used": 1666144,
+      "available": 7331840
+    }
+  },
+  "retained_reports": {
+    "/home/deano/fes/out/cache/pcp5-100/3090-seed2-3c0052893fc0/golden_top.fit.retime.rpt": "281e1ec0ff6ced6b15afd62a3d39ce071d6ef9a75fc6d72cba49ba102c76612d",
+    "/home/deano/fes/out/cache/pcp5-100/3090-seed2-3c0052893fc0/golden_top.fit.rpt": "f99048a4a7b3c05c3098acd7c6b8695aec1872048a0ff9188f196d2794f45ba2",
+    "/home/deano/fes/out/cache/pcp5-100/3090-seed2-3c0052893fc0/golden_top.fit.summary": "088f4124543d5780d3a2b174f65a6a7d685bf682214f67042baf80ddc941cdbe",
+    "/home/deano/fes/out/cache/pcp5-100/3090-seed2-3c0052893fc0/golden_top.sta.rpt": "f0e7eb6c87abe7fd6e7e86033297886343c0edcf561a4b998fdbab914a8cf23e",
+    "/home/deano/fes/out/cache/pcp5-100/3090-seed2-3c0052893fc0/golden_top.sta.summary": "db575ab814418600c025a3f4869d3cfe039654336769bc4d7c4e1bbf7849c49e",
+    "/home/deano/fes/out/cache/pcp5-100/3090-seed2-3c0052893fc0/scalar-paths/fetch-tap-fast-pc-0.rpt": "25d38f9398af4b183a982506ab771afb818fb8bd4e9764bb09795613173d74af",
+    "/home/deano/fes/out/cache/pcp5-100/3090-seed2-3c0052893fc0/scalar-paths/fetch-tap-fast-pc-1.rpt": "60591b2d21ce42704698e9cf3d54926205aa77bf5c4ff6d1520c003a969ee2b6",
+    "/home/deano/fes/out/cache/pcp5-100/3090-seed2-3c0052893fc0/scalar-paths/fetch-tap-fast-pc-2.rpt": "da6b22ff898a142c671f2784a46ac62994b6ddeecd9445467a691a474017358c",
+    "/home/deano/fes/out/cache/pcp5-100/3090-seed2-3c0052893fc0/scalar-paths/fetch-tap-x87-state-0.rpt": "f5f1786c8a27242394b19d9b4cb1e9da44575608ae838999f15776a8718cf888",
+    "/home/deano/fes/out/cache/pcp5-100/3090-seed2-3c0052893fc0/scalar-paths/fetch-tap-x87-state-1.rpt": "9cc5d5c296d2cc229d51a46d11a34f0d0d2fad468080b1e44167e671a4b84009",
+    "/home/deano/fes/out/cache/pcp5-100/3090-seed2-3c0052893fc0/scalar-paths/fetch-tap-x87-state-2.rpt": "4901c799093daa8decc16f65aa1907aea4746d6430e8d671552bff0d95fc2a4e",
+    "/home/deano/fes/out/cache/pcp5-100/3090-seed2-3c0052893fc0/scalar-paths/scalar-cr0-0.rpt": "573e0917c5f94a4c59cf956d00e9ff047c4fdfec53a03ed86c574b0e646e36c1",
+    "/home/deano/fes/out/cache/pcp5-100/3090-seed2-3c0052893fc0/scalar-paths/scalar-cr0-1.rpt": "1898558dab15ae2a0bdf1730110f11afa03ac5c5d935fbeef79e20c393f974e5",
+    "/home/deano/fes/out/cache/pcp5-100/3090-seed2-3c0052893fc0/scalar-paths/scalar-cr0-2.rpt": "d6a525dc392042f610a42d1c55cc4341076cc85f25f9c32ec795004c7cb6f267",
+    "/home/deano/fes/out/cache/pcp5-100/3090-seed2-3c0052893fc0/scalar-paths/scalar-phase-0.rpt": "37ba2f659f7ed2c6fe470b7470ec5e3d91be3b24b8f220b18af91d82916331c7",
+    "/home/deano/fes/out/cache/pcp5-100/3090-seed2-3c0052893fc0/scalar-paths/scalar-phase-1.rpt": "2b2fb14f67e8ab8776ad4d1c40461f2e65ae81a407d76a7f57b19ab73129220b",
+    "/home/deano/fes/out/cache/pcp5-100/3090-seed2-3c0052893fc0/scalar-paths/scalar-phase-2.rpt": "2f022f65ff34f810a6dcb6ea2b507e071be2a1293c60f2dc3769ef5312eebc3d",
+    "/home/deano/fes/out/cache/pcp5-100/3090-seed2-3c0052893fc0/shell-fit.json": "64bd679cf1921f0a3a10a8f9226dc8fee1dc1831e91de54a6d4a32caeca149b3"
+  },
+  "longest_setup_path": "Scalar descriptor phase through DMA arbitration and synchronous cache prefetch matching into early RAM read data."
+}
