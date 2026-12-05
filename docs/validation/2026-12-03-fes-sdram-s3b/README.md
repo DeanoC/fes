@@ -314,3 +314,23 @@ imports the last: main gave it a `gpu_router` setting whose default stays HIP.
 The two packages are rebuilt at the merged head to show whether they move
 (below). B6 is unchanged after the merge. At the merged head the unit tests (18), `sim_fes_sdram.py --tier full`
 (87 cases), `ramtest/sim.py --case sdram` and `ramtest_managed/sim.py` pass.
+
+### Merged-head rebuilds
+
+`prod_build.py` at `a1c0547d` (the merged head), Quartus Pro 26.3 under the
+Pro lease, seed 1: R52 on Powerboat, R100c3 on fes-gcp-burst. The JSON records
+are in `head-<model>/`.
+
+| Row | Admission | Capture clock setup / hold | `DRAM_CLK` setup / hold | BUILD_ID | `core.rbf` sha256 |
+| --- | --- | --- | --- | --- | --- |
+| R52 | admitted; every reported check passes; 3 failed rules, all reviewed | +3.876 / +3.984 ns | +5.402 / +5.913 ns | `2a702ad79863fc3d1fa674a5a8fc3bb3` | `660cadd7…` |
+| R100c3 | admitted; every reported check passes; 3 failed rules, all reviewed | +0.328 / +0.376 ns | +0.931 / +1.306 ns | `35714bd2fac500445a2d79f562613974` | `203db8c7…` |
+
+Both BUILD_IDs and bitstreams differ from the `4668cc6f` builds. Comparing the
+R52 build-input records, the only source input that changed is
+`boards/de25nano/producers/build_machine_package.py`, which the producer
+imports. It is in the record's closure, so it moves the design identity. B2
+and B3 hold at the merged head. B4's R52 pass is for the `4668cc6f` package
+(`aa796dc2…`); the merged head's R52 package (`27ee8a47…`) has not been on
+the kit, and the kit runs are expected to be redone after the repository
+moves.
