@@ -433,6 +433,33 @@ module pcp5_uv #(parameter bit REGISTERED_U_LENGTH = 0, REGISTERED_DECODE = 0) (
         return cond ^ cc[0];
     endfunction
 
+`ifdef PCP5_HIGH_CLOCK
+    // SHL keeps the low 32-count input bits, and SHR/SAR keep bits at
+    // indices count and above. Test whole groups and the boundary group
+    // in parallel rather than reducing the result of the data barrel.
+    function automatic logic shift_zero(input logic [31:0] a, input logic [4:0] count, input logic left);
+        logic [3:0] left_live, right_live;
+        logic [7:0] left_mask, right_mask;
+        logic [1:0] whole;
+        logic [2:0] part;
+        whole = count[4:3];
+        part = count[2:0];
+        for (int k=0; k<8; k++) begin
+            left_mask[k] = !(3'(k) > ~part);
+            right_mask[k] = !(3'(k) < part);
+        end
+        for (int n=0; n<4; n++) begin
+            logic [7:0] chunk;
+            chunk = a[8*n+:8];
+            left_live[n] = (whole < 2'(3-n) && |chunk) ||
+                           (whole == 2'(3-n) && |(chunk & left_mask));
+            right_live[n] = (whole < 2'(n) && |chunk) ||
+                            (whole == 2'(n) && |(chunk & right_mask));
+        end
+        return !(left ? |left_live : |right_live);
+    endfunction
+`endif
+
     typedef struct packed {logic [31:0] value, flags;} result_t;
     function automatic result_t execute(input decoded_t d, input logic [31:0] f, input logic full_lane);
         result_t r;
@@ -491,8 +518,23 @@ module pcp5_uv #(parameter bit REGISTERED_U_LENGTH = 0, REGISTERED_DECODE = 0) (
         if (d.op == SAHF_OP) r.flags = (f & ~32'hd5) | (b & 32'hd5);
         if (d.op == SET_DF) r.flags[10] = d.imm[0];
         if (arithmetic || d.op == TEST_OP || d.op == LAND || d.op == LOR || d.op == LXOR) begin
-            r.flags[7] = sign_value;
+`ifdef PCP5_HIGH_CLOCK
+            logic [31:0] alu_zf_value;
+            // Do not feed ZF from the shared result mux, which would
+            // leave a static path from the shift barrel into V's Jcc.
+            case (d.op)
+                TEST_OP,LAND: alu_zf_value = a & b;
+                LOR: alu_zf_value = a | b;
+                LXOR: alu_zf_value = a ^ b;
+                default: alu_zf_value = sum[31:0];
+            endcase
+            r.flags[6] = (alu_zf_value[7:0] == 0) &&
+                         (d.byte_size || (alu_zf_value[15:8] == 0)) &&
+                         (d.byte_size || d.word_size || (alu_zf_value[31:16] == 0));
+`else
             r.flags[6] = value == 0;
+`endif
+            r.flags[7] = sign_value;
             r.flags[2] = ~^value[7:0];
             // Logical operations leave AF architecturally undefined; this engine clears it.
             r.flags[4] = arithmetic && (a[4] ^ b[4] ^ value[4]);
@@ -508,7 +550,12 @@ module pcp5_uv #(parameter bit REGISTERED_U_LENGTH = 0, REGISTERED_DECODE = 0) (
             r.flags[0] = d.op == SHL ? a[5'd0 - count] : a[count - 5'd1];
             r.flags[2] = ~^value[7:0];
             r.flags[4] = 0;
+`ifdef PCP5_HIGH_CLOCK
+            // The fast decoder admits only 32-bit register shifts here.
+            r.flags[6] = shift_zero(a, count, d.op == SHL);
+`else
             r.flags[6] = value == 0;
+`endif
             r.flags[7] = value[31];
             if (count == 1) begin
                 case (d.op)

@@ -761,6 +761,18 @@ module pcp5_boot16 (
     wire [2:0] disp32_len=no_base32 || addr_mr[7:6]==2 ? 4 : addr_mr[7:6]==1 ? 1 : 0;
 `ifdef PCP5_HIGH_CLOCK
     wire [2:0] modrm_extra=ea32 ? packet_addr_shape.extra32 : disp_len;
+    // Form both complete byte extents before the live effective-address choice.
+    wire [4:0] modrm16_one=5'd2+5'(prefix_count)+5'(disp_len);
+    wire [4:0] modrm32_one=5'd2+5'(prefix_count)+5'(packet_addr_shape.extra32);
+    wire [4:0] modrm16_two=modrm16_one+5'd1;
+    wire [4:0] modrm32_two=modrm32_one+5'd1;
+    wire [4:0] modrm_len_one=ea32 ? modrm32_one : modrm16_one;
+    wire [4:0] modrm_len_two=ea32 ? modrm32_two : modrm16_two;
+
+    function automatic logic [4:0] modrm_length_with_imm(input logic [4:0] len16, len32, imm_bytes,
+                                                           input logic aw32);
+        return aw32 ? len32+imm_bytes : len16+imm_bytes;
+    endfunction
 `else
     wire [2:0] modrm_extra=ea32 ? disp32_len+3'(sib) : disp_len;
 `endif
@@ -976,7 +988,11 @@ module pcp5_boot16 (
 `endif
             logic [31:0] relative_delta;
             if (cpuid) length=length+1;
+`ifdef PCP5_HIGH_CLOCK
+            else if (memory_bts) length=modrm_len_two;
+`else
             else if (memory_bts) length=length+2+5'(modrm_extra);
+`endif
             else if (bit_register) begin
                 length=length+(bit_imm ? 3 : 2);
                 flag_we=1; flags[0]=data_a[bit_index];
@@ -988,7 +1004,11 @@ module pcp5_boot16 (
                     reg_we=1; write_reg=reg_a; write_data=merge(data_a,cr0,0,0,wide);
                 end
             end else if (lea) begin
+`ifdef PCP5_HIGH_CLOCK
+                supported=mr[7:6]!=3; length=modrm_len_one;
+`else
                 supported=mr[7:6]!=3; length=length+1+5'(modrm_extra);
+`endif
             end else if (setcc) begin
                 supported=register_setcc || (!code32 && !cr0[0]); byte_mode=1; length=length+2+5'(disp_len);
                 rhs={31'd0,condition(mr[3:0],eflags)};
@@ -996,7 +1016,11 @@ module pcp5_boot16 (
                     reg_we=1; write_reg=reg_a; write_data=merge(data_a,rhs,1,addr_rm[2],0);
                 end
             end else if (memory_stack) begin
+`ifdef PCP5_HIGH_CLOCK
+                supported=protected_push_mem32 || !code32; length=modrm_len_one;
+`else
                 supported=protected_push_mem32 || !code32; length=length+1+5'(modrm_extra);
+`endif
             end else if (memory_xchg) begin
                 supported=!code32 && !cr0[0]; byte_mode=!op[0]; length=length+1+5'(disp_len);
                 rhs=source(data_b,byte_mode,field[2],wide);
@@ -1020,7 +1044,11 @@ module pcp5_boot16 (
                 mem_addr=ss_base+stack_bus_offset; mem_wdata=data_a;
             end else if (ext_move) begin
                 supported=cr0[0] || !code32; byte_mode=!mr[0];
+`ifdef PCP5_HIGH_CLOCK
+                length=modrm_len_two;
+`else
                 length=length+2+5'(modrm_extra);
+`endif
                 if (addr_mr[7:6]==3) begin
                     reg_we=1; write_reg=reg_a;
                     write_data=merge(data_a,extended_operand(source(data_b,byte_mode,addr_rm[2],0),byte_mode,mr[3]),0,0,wide);
@@ -1041,34 +1069,63 @@ module pcp5_boot16 (
                 supported=protected_string32 || (!code32 && (!cr0[0] || protected_stos || addr_movs));
                 byte_mode=!string_op[0];
             end else if (near_branch) begin
+`ifdef PCP5_HIGH_CLOCK
+                supported=protected_near || (!code32 && !cr0[0]); length=modrm_len_one;
+`else
                 supported=protected_near || (!code32 && !cr0[0]); length=length+1+5'(modrm_extra);
+`endif
             end else if (far_mem) begin
                 supported=protected_far_operand || (!code32 && !cr0[0] && (!wide || field==5));
+`ifdef PCP5_HIGH_CLOCK
+                length=modrm_len_one;
+`else
                 length=length+1+5'(modrm_extra);
+`endif
             end else if (staged_mov) begin
                 byte_mode=!op[0] && !selector_memory;
+`ifdef PCP5_HIGH_CLOCK
+                length=mov_moffs ? length+(ea32 ? 5'd4 : 5'd2) : modrm_len_one;
+`else
                 length=length+(mov_moffs ? (ea32 ? 5'd4 : 5'd2) : 5'd1+5'(modrm_extra));
+`endif
                 rhs=store_selector ? {16'd0,selector_value(field)} : source(data_a,byte_mode,!mov_moffs && field[2],wide);
                 if (selector_memory) supported=field<=5 && (!load_selector_mem || field!=1);
                 if (mov_imm) begin
                     supported=field==0;
+`ifdef PCP5_HIGH_CLOCK
+                    length=modrm_length_with_imm(modrm16_one,modrm32_one,(byte_mode ? 5'd1 : wide ? 5'd4 : 5'd2),ea32); rhs=following_imm;
+`else
                     length=length+(byte_mode ? 1 : wide ? 4 : 2); rhs=following_imm;
+`endif
                 end
             end else if (memory_alu) begin
                 // First capture the non-memory operand. Base and index get
                 // both architectural read ports in the next cycle.
                 supported=pm_alu || (!code32 && (!(group_incdec || alu_store || unary_group) || !cr0[0])); byte_mode=!op[0];
+`ifdef PCP5_HIGH_CLOCK
+                length=modrm_len_one;
+`else
                 length=length+1+5'(modrm_extra);
+`endif
                 if (unary_group) rhs=0;
                 else if (group_incdec) rhs=1;
                 else if (imm_test || alu_group) begin
+`ifdef PCP5_HIGH_CLOCK
+                    length=modrm_length_with_imm(modrm16_one,modrm32_one,
+                                                 (byte_mode || op==8'h83 ? 5'd1 : wide ? 5'd4 : 5'd2),ea32);
+`else
                     length=length+(byte_mode || op==8'h83 ? 1 : wide ? 4 : 2);
+`endif
                     rhs=op==8'h83 ? {{24{following_imm[7]}},following_imm[7:0]} : following_imm;
                 end else rhs=source(data_a,byte_mode,field[2],wide);
             end else if (divide) begin
                 supported=(!cr0[0] && !code32) || protected_divisor || (cr0[0] && wide && op==8'hf7 && mr[7:6]==3);
                 byte_mode=!op[0];
+`ifdef PCP5_HIGH_CLOCK
+                length=mr[7:6]==3 ? length+5'd1 : modrm_len_one;
+`else
                 length=length+1+(mr[7:6]==3 ? 5'd0 : 5'(modrm_extra));
+`endif
             end else if (multiply) begin
                 byte_mode=op==8'hf6;
                 supported=addr_mr[7:6]==3 || simple_ea || multiply_memory;
@@ -1076,13 +1133,23 @@ module pcp5_boot16 (
                 mul_left=data_a;
                 mul_right=source(data_b,byte_mode,addr_rm[2],wide);
                 if (addr_mr[7:6]!=3) begin
+`ifdef PCP5_HIGH_CLOCK
+                    length=imul_two ? modrm_len_two : modrm_len_one;
+`else
                     length=length+5'(modrm_extra);
+`endif
                     if (!multiply_memory) begin
                         mem_valid=1; mem_addr=ea; mem_be=byte_mode ? 1 : wide ? 15 : 3; mul_right=mem_rdata;
                     end
                 end
                 if (multiply_imm) begin
+`ifdef PCP5_HIGH_CLOCK
+                    if (addr_mr[7:6]==3) length=length+(op==8'h6b ? 5'd1 : wide ? 5'd4 : 5'd2);
+                    else length=modrm_length_with_imm(modrm16_one,modrm32_one,
+                                                       (op==8'h6b ? 5'd1 : wide ? 5'd4 : 5'd2),ea32);
+`else
                     length=length+(op==8'h6b ? 1 : wide ? 4 : 2);
+`endif
                     mul_left=addr_mr[7:6]==3 ? bytes[47:16] : following_imm;
                     if (op==8'h6b) mul_left={{24{mul_left[7]}},mul_left[7:0]};
                 end
@@ -1267,7 +1334,11 @@ module pcp5_boot16 (
                               (field==4 || field==5 || field==7 || (!field[2] && op[4] && !op[1]));
                     shift_amount=op[1] ? data_b[4:0] : op[4] ? 5'd1 :
                                  memory_shift ? following_imm[4:0] : bytes[20:16];
+`ifdef PCP5_HIGH_CLOCK
+                    if (memory_shift) begin length=op[4] ? modrm_len_one : modrm_len_two; rhs={27'd0,shift_amount}; end
+`else
                     if (memory_shift) begin length=length+5'(modrm_extra); rhs={27'd0,shift_amount}; end
+`endif
                     else begin run_shift=1; lhs=source(data_a,byte_mode,high,wide); end
                 end
                 // Group membership itself needs the ModR/M byte, including
