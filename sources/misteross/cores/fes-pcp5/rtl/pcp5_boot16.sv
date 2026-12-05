@@ -233,6 +233,7 @@ module pcp5_boot16 (
     output logic [2:0] reg_a, reg_b,
     input wire [2:0] packet_read_a, packet_read_b,
 `ifdef PCP5_HIGH_CLOCK
+    input wire insn_admitted,
     input wire pcp5_scalar_decode::addr_shape_t packet_addr_shape,
 `endif
     output logic code32,
@@ -278,6 +279,7 @@ module pcp5_boot16 (
     logic needs_gpr;
     logic [31:0] data_a, data_b;
 `ifdef PCP5_HIGH_CLOCK
+    wire insn_nonempty = insn_admitted && insn_count!=0;
     logic operands_valid;
     logic [2:0] operand_tag_a, operand_tag_b;
     wire operands_ready = !needs_gpr || (operands_valid && operand_tag_a==reg_a && operand_tag_b==reg_b);
@@ -288,7 +290,7 @@ module pcp5_boot16 (
         if (reset || !scalar_owner || reclaim || handoff || ((irq_enter || fetch_exception) && boundary) ||
             (operands_valid && writes_source)) begin
             operands_valid <= 0;
-        end else if (!operands_ready && !stopped && (phase!=RUN || insn_count!=0)) begin
+        end else if (!operands_ready && !stopped && (phase!=RUN || insn_nonempty)) begin
             data_a <= raw_data_a;
             data_b <= raw_data_b;
             operand_tag_a <= reg_a;
@@ -1755,8 +1757,15 @@ module pcp5_boot16 (
                 range_error=1;
         end
         if (phase==RUN && bounded_x87 && prefixed_d9) length=3;
-        valid=!reset && !stopped && !handoff && operands_ready && (phase!=RUN || insn_count>=length) &&
+        valid=!reset && !stopped && !handoff && operands_ready &&
+`ifdef PCP5_HIGH_CLOCK
+              // Preserve the comparison with zero for a blocked packet.
+              (phase!=RUN || length==0 || (insn_admitted && insn_count>=length)) &&
+              (phase!=STRING_BOUNDARY || insn_nonempty);
+`else
+              (phase!=RUN || insn_count>=length) &&
               (phase!=STRING_BOUNDARY || insn_count!=0);
+`endif
         if (phase==RUN && lock_prefix && !memory_bts) supported=0;
         if (phase==RUN && user_privileged) supported=0;
         // The gate sequencer checks each frame slot against its selected SS.

@@ -379,12 +379,19 @@ module pcp5_system_exec (
             end
         end
     end
+`ifdef PCP5_HIGH_CLOCK
+    // Let the scalar length check use the saved count in parallel with live admission.
+    wire scalar_admitted = matching_packet && !boot_retire && (io_held || boot_extent_enough);
+`else
     wire [4:0] scalar_count = matching_packet && !boot_retire && (io_held || boot_extent_enough) ? boot_count : 5'd0;
+`endif
     pcp5_boot16 scalar (
-        .clk,.reset,.irq_enter,.irq_vector,.protected_irq_enable,.reclaim,.reclaim_ip(flat_fetch),.reclaim_shadow(flat_shadow),.irq_shadow(boot_shadow),.last_vector,.fetch_addr(boot_fetch),.insn_bytes(boot_bytes),.insn_count(scalar_count),.fetch_required(boot_need),.reg_a(read_a),.reg_b(read_b),
+        .clk,.reset,.irq_enter,.irq_vector,.protected_irq_enable,.reclaim,.reclaim_ip(flat_fetch),.reclaim_shadow(flat_shadow),.irq_shadow(boot_shadow),.last_vector,.fetch_addr(boot_fetch),.insn_bytes(boot_bytes),.fetch_required(boot_need),.reg_a(read_a),.reg_b(read_b),
         .packet_read_a,.packet_read_b,.code32(boot_code32),
 `ifdef PCP5_HIGH_CLOCK
-        .packet_addr_shape,
+        .insn_count(boot_count),.insn_admitted(scalar_admitted),.packet_addr_shape,
+`else
+        .insn_count(scalar_count),
 `endif
         .reclaim_exception,.reclaim_vector,.reclaim_fp_unavailable,.reclaim_fp_error,.fetch_exception,
         .fault_linear(flat_fault_pending ? flat_fault_linear : fault_linear),
