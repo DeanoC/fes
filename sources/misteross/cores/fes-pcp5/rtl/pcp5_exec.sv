@@ -100,6 +100,10 @@ module pcp5_exec #(
     // snapshot. An unclaimed packet may decode but may not prepare or issue.
     wire fp_admitted = !LATE_FP_ADMISSION || wide_operand_active || packet_admit;
     wire fp_head = fp_candidate && fp_admitted;
+    // The staged AT adapter already withholds every integer byte when the
+    // packet is not admitted. Select its exclusive integer owner before the
+    // late x87 permission gate; keep that gate on every x87 effect.
+    wire fp_blocks_integer = REGISTERED_DECODE && LATE_FP_ADMISSION ? fp_candidate : fp_head;
     wire has_operand = wide_operand_active || fp_geometry.has_operand;
     // On a continuation the address and segment are already latched. These
     // geometry fields only feed live effective-address generation.
@@ -241,17 +245,17 @@ module pcp5_exec #(
     end
 
     pcp5_uv #(.REGISTERED_U_LENGTH(REGISTERED_U_LENGTH), .REGISTERED_DECODE(REGISTERED_DECODE)) integer_pipes (
-        .clk, .reset, .pair_enable, .cancel_packet, .integer_owner(!scalar_active && !fp_head),
+        .clk, .reset, .pair_enable, .cancel_packet, .integer_owner(!scalar_active && !fp_blocks_integer),
         .scalar_gpr_we((scalar_gpr_we && (!REGISTERED_DECODE || scalar_active)) || store_ax),
         .scalar_flags_we(scalar_flags_we && (!REGISTERED_DECODE || scalar_active)),
         .scalar_gpr_addr(store_ax ? 3'd0 : scalar_gpr_addr),
         .scalar_gpr_data(store_ax ? {base_value[31:16],fp_status} : scalar_gpr_data),
         .scalar_flags_data, .redirect_valid, .advance_external(fp_handshake),
         .redirect_pc(redirect_valid ? redirect_pc : pc + 32'(length)), .pc, .insn_bytes,
-        .insn_count(fp_head || scalar_active ? 5'd0 : insn_count), .registered_u_length,
+        .insn_count(fp_blocks_integer || scalar_active ? 5'd0 : insn_count), .registered_u_length,
         .packet_finish(uv_finish), .fetch_required(uv_fetch_required), .mem_valid(uv_mem_valid), .mem_write(uv_mem_write),
         .mem_addr(uv_addr), .mem_wdata(uv_data), .mem_be(uv_be),
-        .mem_ready(mem_ready && !fp_head), .mem_fault, .mem_rdata, .stopped(uv_stopped),
+        .mem_ready(mem_ready && !fp_blocks_integer), .mem_fault, .mem_rdata, .stopped(uv_stopped),
         .stop_reason(uv_reason), .retire_count(uv_count), .retire_pc0(uv_pc0), .retire_pc1,
         .scalar_read_a, .scalar_read_b, .scalar_a, .scalar_b,
         .debug_reg, .debug_data, .ea_base_reg(base), .ea_index_reg(sib[5:3]),
