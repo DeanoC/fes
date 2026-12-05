@@ -9,6 +9,7 @@ package pcp5_fp_geometry_pkg;
         logic [3:0] length;
         logic [4:0] required;
         logic [2:0] displacement_bytes;
+        pcp5_fp_format_pkg::format_t memory_format;
     } geometry_t;
 endpackage
 
@@ -58,6 +59,7 @@ module pcp5_exec #(
 );
     logic [2:0] fp_word;
     logic [7:0] fp_latched_opcode, fp_latched_modrm;
+    pcp5_fp_format_pkg::format_t fp_latched_format, fp_selected_format;
     logic [3:0] fp_latched_length;
     logic [31:0] fp_latched_address;
     logic [15:0] fp_latched_selector;
@@ -85,6 +87,7 @@ module pcp5_exec #(
     // prefix. Decode the live format without waiting for the byte-count check.
     wire [7:0] format_opcode = wide_operand_active ? fp_latched_opcode : insn_bytes[7:0];
     wire [7:0] format_modrm = wide_operand_active ? fp_latched_modrm : insn_bytes[15:8];
+    assign fp_selected_format = wide_operand_active ? fp_latched_format : fp_geometry.memory_format;
     wire [7:0] sib = fp_bytes[23:16];
     // Only a memory operand can reach the latched continuation state.
     wire is_wait = !wide_operand_active && fp_geometry.is_wait;
@@ -213,6 +216,7 @@ module pcp5_exec #(
         if (prepare_operand || (!wide_operand_active && fp_mem_success && !fp_final_word)) begin
             fp_latched_opcode <= opcode;
             fp_latched_modrm <= modrm;
+            if (REGISTERED_FP_GEOMETRY) fp_latched_format <= fp_geometry.memory_format;
             fp_latched_length <= length;
             fp_latched_address <= addr;
             fp_latched_selector <= fp_operand_selector;
@@ -238,8 +242,9 @@ module pcp5_exec #(
         .ea_base_data(base_value), .ea_index_data(index_value), .eflags
     );
 
-    pcp5_fp floats (
+    pcp5_fp #(.PREDECODED_FORMAT(REGISTERED_FP_GEOMETRY)) floats (
         .clk, .reset, .opcode, .modrm, .format_opcode, .format_modrm,
+        .predecoded_format(fp_selected_format),
         .mem_rdata(fp_operand_low), .mem_upper(fp_operand_upper), .issue(fp_handshake),
         .register_issue(fp_request && !has_operand),
         .env_read({fp_env_read,mem_rdata}),.env_index(fp_word),.instruction_offset(pc),.data_offset(fp_operand_address),
@@ -290,4 +295,7 @@ module pcp5_fp_geometry (
     assign geometry.required = !is_wait && (count < header || room < header) ? header :
                                has_sib && (count == header || room == header) ? header + 5'd1 : {1'b0,length};
     assign geometry.displacement_bytes = displacement_bytes;
+    // Use the raw bytes, matching the live format port before normalization.
+    // A held 66 D9 control word still has the same default format as raw 66.
+    assign geometry.memory_format = pcp5_fp_format_pkg::decode_format(bytes[7:0],bytes[15:8]);
 endmodule
