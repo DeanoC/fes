@@ -11,9 +11,18 @@ module fes_aica_arm_boot (
     output logic [31:0] pc, fault_op,
     output logic        fault
 );
-    typedef enum logic [2:0] {BOUNDARY, FETCH, EXECUTE, TRANSFER, BLOCK} state_t;
+    typedef enum logic [3:0] {
+        INIT, BOUNDARY, FETCH, OPERANDS, EXECUTE, TRANSFER, BLOCK_SRC, BLOCK, WRITEBACK
+    } state_t;
     state_t state;
-    logic [31:0] registers [0:30];
+    // Banked GPRs share one synchronous read port and one write port. This
+    // keeps the register store and its read muxes out of the fitted LABs.
+    (* ramstyle = "M20K" *) logic [31:0] registers [0:31];
+    logic reg_we;
+    logic [4:0] reg_wa, init_index;
+    logic [31:0] reg_wd, reg_read;
+    logic [31:0] reg_n, reg_m, reg_d, reg_s;
+    logic [2:0] operand_slot;
     logic [31:0] saved_psr [0:5];
     logic [31:0] cpsr, op;
     logic [31:0] mem_address, mem_data;
@@ -44,10 +53,6 @@ module fes_aica_arm_boot (
         if (regnum < 8 || b == 0) return {1'b0, regnum};
         if (regnum < 13) return b == 1 ? {1'b0, regnum} + 5'd8 : {1'b0, regnum};
         return 5'd19 + {1'b0, b, 1'b0} + 5'(regnum == 14);
-    endfunction
-
-    function automatic logic [31:0] regdata(input logic [3:0] regnum);
-        return regnum == 15 ? pc + 32'd8 : registers[physical(regnum, mode_bank)];
     endfunction
 
     function automatic logic [31:0] ror(input logic [31:0] v, input logic [4:0] count);
@@ -95,8 +100,7 @@ module fes_aica_arm_boot (
     endfunction
 
     wire is_half = (op & 32'h0e00_0090) == 32'h0000_0090 && |op[6:5];
-    wire register_shift = !op[25] && op[4];
-    wire [31:0] reg_n = regdata(rn), reg_d = regdata(rd), reg_m = regdata(rm), reg_s = regdata(rs);
+    wire register_shift = op[27:26] == 0 && !op[25] && op[4];
     wire [31:0] shifted_m = reg_m + ((register_shift && rm == 15) ? 32'd4 : 32'd0);
     wire [32:0] barrel = shifted(shifted_m, op[6:5],
                                 register_shift ? reg_s[7:0] : {3'b0, op[11:7]}, !register_shift, cpsr[29]);
@@ -104,8 +108,7 @@ module fes_aica_arm_boot (
     wire [31:0] operand = op[25] ? imm_rot : barrel[31:0];
     wire shifter_carry = op[25] ? ((|op[11:8]) ? imm_rot[31] : cpsr[29]) : barrel[32];
     wire [31:0] mem_offset = is_half ? (op[22] ? {24'b0, op[11:8], rm} : reg_m) :
-                             op[25] ? 32'(shifted(reg_m, op[6:5], {3'b0, op[11:7]}, 1'b1, cpsr[29])) :
-                                      {20'b0, op[11:0]};
+                             op[25] ? barrel[31:0] : {20'b0, op[11:0]};
     wire [31:0] adjusted = up ? reg_n + mem_offset : reg_n - mem_offset;
     wire [4:0] block_count = 5'($countones(op[15:0]));
     wire [31:0] block_span = {25'b0, block_count, 2'b0};
@@ -116,7 +119,7 @@ module fes_aica_arm_boot (
             if (block_list[i]) block_reg = 4'(i);
     end
     wire block_last = (block_list & (block_list - 16'd1)) == 0;
-    wire [31:0] block_wdata = block_reg == 15 ? pc + 32'd12 : regdata(block_reg);
+    wire [31:0] block_wdata = block_reg == 15 ? pc + 32'd12 : reg_read;
     wire [31:0] load_data = mem_signed && mem_size == 0 ? {{24{rdata[7]}}, rdata[7:0]} :
                             mem_signed && mem_size == 1 ? {{16{rdata[15]}}, rdata[15:0]} : rdata;
 
@@ -149,6 +152,24 @@ module fes_aica_arm_boot (
     wire [31:0] psr_byte_mask = {{8{op[19]}}, {8{op[18]}}, {8{op[17]}}, {8{op[16]}}};
     wire [31:0] cpsr_write_mask = psr_byte_mask & (cpsr[4:0] == 5'h10 ? 32'hf0000000 : 32'hf00000df);
     wire alu_test = alu >= 8 && alu <= 11;
+    wire block_return = op[27:25] == 3'b100 && load && op[15] && op[22] && mode_bank != 0;
+
+    logic [3:0] reg_select;
+    always_comb begin
+        if (state == BLOCK || state == BLOCK_SRC)
+            reg_select = block_reg;
+        else case (operand_slot)
+            0: reg_select = rn;
+            1: reg_select = rm;
+            2: reg_select = rd;
+            default: reg_select = rs;
+        endcase
+    end
+    wire [4:0] reg_ra = physical(reg_select, mode_bank);
+    always_ff @(posedge clk) begin
+        if (reg_we && !reset) registers[reg_wa] <= reg_wd;
+        reg_read <= registers[reg_ra];
+    end
 
     assign valid = !fault && !reset && (state == FETCH || state == TRANSFER || state == BLOCK);
     assign write = state == BLOCK ? !load : state == TRANSFER && mem_write;
@@ -156,11 +177,15 @@ module fes_aica_arm_boot (
     assign size = state == TRANSFER ? mem_size : 2;
     assign wdata = state == BLOCK ? block_wdata : mem_data;
 
+    task automatic write_reg(input logic [4:0] index, input logic [31:0] value);
+        reg_we <= 1;
+        reg_wa <= index;
+        reg_wd <= value;
+    endtask
+
     task automatic putreg(input logic [3:0] regnum, input logic [31:0] value);
-        logic [4:0] index;
-        index = physical(regnum, mode_bank);
         if (regnum == 15) pc <= value & 32'hffff_fffc;
-        else registers[index] <= value;
+        else write_reg(physical(regnum, mode_bank), value);
     endtask
 
     task automatic bad_instruction;
@@ -171,8 +196,9 @@ module fes_aica_arm_boot (
 
     always_ff @(posedge clk) begin
         if (reset) begin
-            state <= BOUNDARY;
-            for (int i = 0; i < 31; i++) registers[i] <= 0;
+            state <= INIT;
+            init_index <= 0;
+            reg_we <= 0;
             for (int i = 0; i < 6; i++) saved_psr[i] <= 0;
             cpsr <= 32'h000000d3;
             pc <= 0;
@@ -181,13 +207,19 @@ module fes_aica_arm_boot (
             arm_phase <= 0;
             delay_cycles <= 0;
         end else if (!fault) begin
+            reg_we <= 0;
             arm_phase <= arm_cycle ? arm_phase - 14'd12097 : arm_phase + 14'd3528;
             if (arm_cycle && delay_cycles != 0) delay_cycles <= delay_cycles - 5'd1;
             case (state)
+                INIT: begin
+                    write_reg(init_index, 0);
+                    init_index <= init_index + 5'd1;
+                    if (&init_index) state <= BOUNDARY;
+                end
                 BOUNDARY: if (arm_cycle && delay_cycles == 0) begin
                     if (fiq && !cpsr[6]) begin
                         saved_psr[1] <= cpsr;
-                        registers[22] <= pc + 32'd4;
+                        write_reg(22, pc + 32'd4);
                         cpsr <= (cpsr & 32'hffffff00) | 32'hd1;
                         pc <= 32'h1c;
                         delay_cycles <= 2;
@@ -195,7 +227,21 @@ module fes_aica_arm_boot (
                 end
                 FETCH: if (ready) begin
                     op <= rdata;
-                    state <= EXECUTE;
+                    operand_slot <= 0;
+                    state <= OPERANDS;
+                end
+                OPERANDS: begin
+                    operand_slot <= operand_slot + 3'd1;
+                    case (operand_slot)
+                        1: reg_n <= rn == 15 ? pc + 32'd8 : reg_read;
+                        2: reg_m <= rm == 15 ? pc + 32'd8 : reg_read;
+                        3: reg_d <= rd == 15 ? pc + 32'd8 : reg_read;
+                        4: begin
+                            reg_s <= rs == 15 ? pc + 32'd8 : reg_read;
+                            state <= EXECUTE;
+                        end
+                        default: ;
+                    endcase
                 end
                 EXECUTE: begin
                     state <= BOUNDARY;
@@ -231,7 +277,7 @@ module fes_aica_arm_boot (
                             base_writeback <= op[21] && !(load && op[{1'b0, rn}]);
                             delay_cycles <= block_count + 5'd1;
                             pc <= pc;
-                            state <= BLOCK;
+                            state <= load ? BLOCK : BLOCK_SRC;
                         end
                     end else if (is_half || op[27:26] == 2'b01) begin
                         if ((is_half && !load && op[6:5] != 1) || (!is_half && op[25] && op[4]))
@@ -262,7 +308,7 @@ module fes_aica_arm_boot (
                         end
                     end else if (op[27:24] == 4'hf) begin
                         saved_psr[3] <= cpsr;
-                        registers[26] <= pc + 32'd4;
+                        write_reg(26, pc + 32'd4);
                         cpsr <= (cpsr & 32'hffffff40) | 32'h93;
                         pc <= 8;
                         delay_cycles <= 2;
@@ -271,19 +317,22 @@ module fes_aica_arm_boot (
                 TRANSFER: if (ready) begin
                     pc <= pc + 32'd4;
                     if (load) putreg(rd, load_data);
-                    if (base_writeback) putreg(rn, writeback_value);
-                    state <= BOUNDARY;
+                    state <= base_writeback ? WRITEBACK : BOUNDARY;
                 end
+                BLOCK_SRC: state <= BLOCK;
                 BLOCK: if (ready) begin
                     if (load) putreg(block_reg, rdata);
                     block_list[block_reg] <= 0;
                     mem_address <= mem_address + 32'd4;
                     if (block_last) begin
                         if (!(load && block_reg == 15)) pc <= pc + 32'd4;
-                        if (base_writeback) putreg(rn, writeback_value);
-                        if (load && block_reg == 15 && op[22] && mode_bank != 0) cpsr <= saved_psr[mode_bank];
-                        state <= BOUNDARY;
-                    end
+                        state <= base_writeback || block_return ? WRITEBACK : BOUNDARY;
+                    end else if (!load) state <= BLOCK_SRC;
+                end
+                WRITEBACK: begin
+                    if (base_writeback) putreg(rn, writeback_value);
+                    if (block_return) cpsr <= saved_psr[mode_bank];
+                    state <= BOUNDARY;
                 end
                 default: state <= BOUNDARY;
             endcase
