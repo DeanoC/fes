@@ -66,6 +66,13 @@ class PerRuleCoverageTests(unittest.TestCase):
 
 
 class RegisteredTensionTests(unittest.TestCase):
+    def test_registered_build_includes_biu_lnt_alias_in_live_proof(self):
+        self.check_registered_fit(False, '486dx', '486dx', 'cpu_md_busy', True, None, lnt_alias=True)
+
+    def test_registered_build_refuses_a_biu_lnt_alias_without_live_fit_proof(self):
+        self.check_registered_fit(False, '486dx', '486dx', 'cpu_md_busy', True,
+                                  'fixture trace failed', lnt_alias=True)
+
     def test_registered_builds_prove_retiming_for_each_recorded_model(self):
         retimed = '_17339_~1_R6_X56_Y33_N0_I13_dff'
         decoder_duplicate = 'machine_at_decoder_state[1]~DUPLICATE_Duplicate_12'
@@ -99,11 +106,18 @@ class RegisteredTensionTests(unittest.TestCase):
                 with self.subTest(compile_only=compile_only, recorded=recorded, node=name):
                     self.check_registered_fit(compile_only, requested, recorded, name, trace, error)
 
-    def check_registered_fit(self, compile_only, requested, recorded, name, trace, error):
+    def check_registered_fit(self, compile_only, requested, recorded, name, trace, error, *, lnt_alias=False):
         machine = pc386.MACHINE
         spec = machine.spec(ROOT)
         row = [S + name, '(56, 33)', '16759', '(38, 27)', '24', '407264', '']
-        drc = report({'TMC-20602': (TENSION, [row])}, severity='Low')
+        rules = {'TMC-20602': (TENSION, [row])}
+        if lnt_alias:
+            lint = ['Driver', 'Asynchronous Reset Signal', 'Synchronous Reset Signal', 'Clock Enable Signal',
+                    'Number of Asynchronous Reset Signals', 'Number of Synchronous Reset Signals',
+                    'Number of Clock Enable Signals', 'Waived']
+            rules['LNT-30010'] = (lint, [[S + 'cpu_biu_reset~_Duplicate.comb', '--', S + 'cpu_int_take|SCLR',
+                                         S + 'cpu_frontend_fetch_pred_en|ENA', '0', '477', '2', '']])
+        drc = report(rules, severity='Low')
         with tempfile.TemporaryDirectory() as work:
             root = Path(work)
             output = root / 'attempt'
@@ -137,6 +151,7 @@ class RegisteredTensionTests(unittest.TestCase):
                 module = actual_load(path, module_name)
                 if path.name == 'retimed_tension.py':
                     module.collect = proof
+                    module.retained_targets = lambda _selected: proof.call_args.args[2]
                 return module
 
             with (
@@ -174,7 +189,10 @@ class RegisteredTensionTests(unittest.TestCase):
                     timing.assert_called_once()
                     self.assertEqual(export.call_count, int(not compile_only))
                 if trace:
-                    proof.assert_called_once_with(selected, root / 'quartus_sta', (S + name,))
+                    expected = ((S + name,) if name != 'cpu_md_busy' else ())
+                    if lnt_alias:
+                        expected += (S + 'cpu_biu_reset~_Duplicate.comb',)
+                    proof.assert_called_once_with(selected, root / 'quartus_sta', expected)
                 else:
                     proof.assert_not_called()
 
@@ -401,6 +419,7 @@ class RetimedTensionProofTests(unittest.TestCase):
                   mock.patch.object(retimed_tension.async_inputs, 'bindings', side_effect=bindings) as bound,
                   mock.patch.object(retimed_tension.subprocess, 'run', side_effect=run_fixture)):
                 output = retimed_tension.collect(selected, tool, (self.NODE,))
+                self.assertEqual(retimed_tension.retained_targets(selected), (self.NODE,))
             self.assertEqual(original.read_bytes(), b'fitted database')
             self.assertEqual(bound.call_args_list[0], bound.call_args_list[-1])
             receipt = json.loads((output / 'receipt.json').read_text())
@@ -420,6 +439,15 @@ class RetimedTensionProofTests(unittest.TestCase):
                 retimed_tension.collect(selected, selected / 'quartus_sta', (self.NODE,))
             held.assert_called_once_with('pro')
             self.assertEqual(list(selected.iterdir()), [])
+
+    def test_retained_proof_refuses_missing_fit_receipt(self):
+        with tempfile.TemporaryDirectory() as work:
+            selected = Path(work) / 'selected'
+            proof = selected / 'retimed-tension'
+            proof.mkdir(parents=True)
+            (proof / 'targets.txt').write_text(S + 'cpu_biu_reset~_Duplicate.comb\n')
+            with self.assertRaisesRegex(mf.BuildError, 'missing/linked live fitted retimed-tension proof'):
+                retimed_tension.retained_targets(selected)
 
 
 class MachineFindingsTests(unittest.TestCase):
@@ -653,18 +681,55 @@ class MachineFindingsTests(unittest.TestCase):
         # slat23b seed 2's three rows, then the other copy spellings.
         drivers = ['cpu_biu_reset~_Duplicate_1', 'cpu_biu_reset~_Duplicate', 'reset', 'cpu_biu_reset',
                    'cpu_biu_reset~DUPLICATE', 'cpu_biu_reset~_Duplicate1',
-                   'cpu_biu_reset~_Duplicate1DUPLICATE', 'reset~_Duplicate_2DUPLICATE', 'reset~_DuplicateDUPLICATE',
-                   'cpu_biu_reset~_Duplicate_2.comb']
+                   'cpu_biu_reset~_Duplicate1DUPLICATE', 'reset~_Duplicate_2DUPLICATE', 'reset~_DuplicateDUPLICATE']
         [entry] = mf.review(report({'LNT-30010': (header, [row(d) for d in drivers])}), '', bases)
-        self.assertEqual([g['rows'] for g in entry['groups']], [7, 3])
+        self.assertEqual([g['rows'] for g in entry['groups']], [6, 3])
         for driver in ('machine_at_decoder_state[1]~DUPLICATE', 'cpu_biu_reset~_Duplicate_', 'cpu_md_busy~DUPLICATE',
                        'reset_n~DUPLICATE', 'cpu_biu_reset_q', 'reset~_Duplicate~DUPLICATE',
-                       'cpu_biu_reset.comb', 'cpu_biu_reset~_Duplicate_3.comb', 'reset~_Duplicate_2.comb',
+                       'cpu_biu_reset.comb', 'cpu_biu_reset~_Duplicate_3.comb', 'cpu_md_busy~_Duplicate.comb',
+                       'reset~_Duplicate_2.comb',
                        'cpu_biu_reset~_Duplicate_2Xcomb',
                        'cpu_biu_reset~_Duplicate1_', 'reset~DUPLICATE2', 'cpu_biu_reset~_Duplicate1DUPLICATE~DUPLICATE',
                        'reset~DUPLICATE~_Duplicate_1', 'reset~DUPLICATE~_Duplicate_2DUPLICATE', 'reset~DUPLICATE~_Duplicate', 'reset~DUPLICATE~_DuplicateDUPLICATE', 'cpu_biu_reset~DUPLICATE~_Duplicate1', 'reset~DUPLICATE~_Duplicate_3'):
             with self.subTest(driver), self.assertRaisesRegex(mf.BuildError, 'matches 0 bases'):
                 mf.review(report({'LNT-30010': (header, [row(driver)])}), '', bases)
+
+    def test_biu_reset_comb_aliases_are_bounded_fit_proof_targets(self):
+        header = ['Driver', 'Asynchronous Reset Signal', 'Synchronous Reset Signal', 'Clock Enable Signal',
+                  'Number of Asynchronous Reset Signals', 'Number of Synchronous Reset Signals',
+                  'Number of Clock Enable Signals', 'Waived']
+        bases = self.bases('biu-reset', 'machine-reset')
+        for alias in ('cpu_biu_reset~_Duplicate.comb', 'cpu_biu_reset~_Duplicate_2.comb'):
+            with self.subTest(alias=alias):
+                exact_row = [S + alias, '--', S + 'cpu_int_take|SCLR',
+                             S + 'cpu_frontend_fetch_pred_en|ENA', '0', '477', '2', '']
+                drc = report({'LNT-30010': (header, [exact_row])})
+                [entry] = mf.review(drc, '', bases)
+                groups = {group['name']: group for group in entry['groups']}
+                self.assertEqual(groups['biu-reset']['rows'], 1)
+                self.assertEqual(groups['biu-reset']['qualifier'], TABLE.BIU_RESET)
+                self.assertEqual(retimed_tension.reviewed_biu_reset_targets(
+                    drc, TABLE.BIU_RESET_FIT_PROOF), (S + alias,))
+                with self.assertRaisesRegex(mf.BuildError, 'remains a finding without live fitted proof'):
+                    retimed_tension.require_biu_reset_fit_proof(drc, (), TABLE.BIU_RESET_FIT_PROOF)
+                self.assertEqual(retimed_tension.require_biu_reset_fit_proof(
+                    drc, (S + alias,), TABLE.BIU_RESET_FIT_PROOF), (S + alias,))
+                self.assertEqual(groups['machine-reset']['rows'], 0)
+
+
+    def test_live_fit_targets_include_both_biu_reset_comb_aliases(self):
+        header = ['Driver', 'Asynchronous Reset Signal', 'Synchronous Reset Signal', 'Clock Enable Signal',
+                  'Number of Asynchronous Reset Signals', 'Number of Synchronous Reset Signals',
+                  'Number of Clock Enable Signals', 'Waived']
+        rows = [[S + alias, '--', S + 'cpu_int_take|SCLR', S + 'cpu_frontend_fetch_pred_en|ENA',
+                 '0', '477', '2', '']
+                for alias in ('cpu_biu_reset~_Duplicate.comb', 'cpu_biu_reset~_Duplicate_2.comb')]
+        drc = report({'LNT-30010': (header, rows)})
+        self.assertEqual(retimed_tension.reviewed_biu_reset_targets(
+            drc, TABLE.BIU_RESET_FIT_PROOF), tuple(row[0] for row in rows))
+        self.assertEqual(retimed_tension.fit_targets(
+            drc, TABLE.CPU_CONTROL_TENSION, TABLE.RETIMED_CONTROL_TENSION,
+            TABLE.BIU_RESET_FIT_PROOF), tuple(row[0] for row in rows))
 
     def test_the_toggle_basis_needs_its_direction_and_the_board_assignments(self):
         rows = [cdc('machine_frame_sequence[0]', 'machine_presenter_sequence_sync[0]'),
