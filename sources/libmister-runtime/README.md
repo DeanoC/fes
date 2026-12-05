@@ -10,8 +10,8 @@ DE25 selects the explicit profiles below. Protocol 2 is the only local socket pr
 
 The opt-in `de25-linux-dreamcast-v1` profile uses the ordinary package
 admission and Stop lifecycle with a separate local launch request for private
-BIOS and read-only GDI inputs. It is not enabled by default or available
-through ordinary library Play. See the [DE25 Dreamcast WIP workflow](../misteross/boards/de25nano/dreamcast/README.md#opt-in-de25-wip-package).
+BIOS and read-only GDI inputs. It must be selected explicitly and is not
+available through ordinary library Play. See the [DE25 Dreamcast WIP workflow](../misteross/boards/de25nano/dreamcast/README.md#opt-in-de25-wip-package).
 
 The package reader recognizes format5's sealed full base and default empty
 persona, retains both open artifacts and rechecks their exact bytes. Its package

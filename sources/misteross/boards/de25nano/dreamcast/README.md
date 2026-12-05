@@ -307,12 +307,11 @@ signoff. It uses 200 MHz SH-4 and 100 MHz Holly. It neither replaces
 `fes.menu` nor adds a catalog entry. Diagnostic builds retain their JTAG boot
 path. The WIP package stages firmware through the HPS and does not use JTAG.
 
-On the managed Linux DE25 kit, use kit software built from the same revision
-and opt in by setting `FES_EXPERIMENTAL_DE25_DREAMCAST=1` in the
-`mister-runtime` service environment. Stage the sealed core package under
-the runtime's existing package root (for development,
-`/tmp/fogcast-development/core-packages`). With the ordinary MENU idle and
-the kit claimed, invoke these commands locally on the kit:
+On the managed Linux DE25 kit, use kit software built from the same revision.
+Stage the sealed core package under the runtime's existing package root (for
+development, `/tmp/fogcast-development/core-packages`). With the ordinary MENU
+idle and the kit claimed, opt in explicitly using the local launch command.
+There is no service override or catalog change:
 
 ```sh
 mister-runtime dreamcast-launch /absolute/package/directory PACKAGE_ID /absolute/dc_boot.bin /absolute/disc/disc.gdi

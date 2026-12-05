@@ -371,6 +371,10 @@ NativeHardware::~NativeHardware()
 	SetFaultSink(nullptr);
 	ForgetAtaDisk();
 	if (input_open_) (void)StopInput(Deadline(clock_, timeouts_.core_io_ms));
+	// The driver is owned by the production adapter and outlives this
+	// lifecycle. Retire its worker before it can call back into this object.
+	if (auto* dreamcast = ResolveDriver(ProgrammingProfile::de25_linux_dreamcast_v1))
+		dreamcast->BeginSession();
 }
 
 void NativeHardware::SetHpsWindow(De25HpsWindow* window)

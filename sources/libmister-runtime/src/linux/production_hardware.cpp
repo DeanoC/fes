@@ -177,9 +177,7 @@ public:
                 });
             fpga_.reset(de25_fpga_);
             de25_menu_driver_.reset(new native::De25MenuCoreDriver(*de25_menu_));
-            const char* dreamcast = std::getenv("FES_EXPERIMENTAL_DE25_DREAMCAST");
-            if (dreamcast && std::string(dreamcast) == "1")
-                dreamcast_driver_.reset(new native::De25DreamcastCoreDriver(*de25_menu_, dreamcast_mmio_, clock_));
+            dreamcast_driver_.reset(new native::De25DreamcastCoreDriver(*de25_menu_, dreamcast_mmio_, clock_));
             de25_video_.reset(new native::De25VideoBringup);
             idle = de25_video_.get(); video = de25_video_.get();
             display = de25_menu_.get(); memory = de25_menu_.get();
