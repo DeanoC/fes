@@ -33,11 +33,19 @@ def main():
                 str(HERE/'endpoint.v'),str(HERE/'scan.v'),str(HERE/'endpoint_tb.cpp')],check=True)
             subprocess.run([str(output/'Vfes_de25_ramtest')],check=True,cwd=output)
     if 'sdram' in cases:
-        output=Path(tempfile.mkdtemp(prefix='sdram-',dir=parent))
-        subprocess.run(['verilator','--cc','--exe','--build','-j','2',
-            '--top-module','fes_de25_sdram','-Wno-WIDTHEXPAND','-Wno-WIDTHTRUNC',
-            '--Mdir',str(output),'-GPOWERUP_CYCLES=16',
-            str(HERE/'sdram.v'),str(HERE/'sdram_tb.cpp')],check=True)
-        subprocess.run([str(output/'Vfes_de25_sdram')],check=True,cwd=output)
+        # The old controller and fes_sdram's drop-in wrapper, against the same
+        # pin model.
+        shared=HERE.parents[2]/'cores/fes-common/rtl/sdram'
+        for top,sources in (('fes_de25_sdram',[HERE/'sdram.v']),
+                            ('fes_sdram_de25_avalon',[shared/'fes_sdram.v',shared/'fes_sdram_de25.v',
+                                                      shared/'fes_sdram_de25_avalon.v'])):
+            output=Path(tempfile.mkdtemp(prefix=f'{top}-',dir=parent))
+            subprocess.run(['verilator','--cc','--exe','--build','-j','2',
+                '--top-module',top,'-Wno-WIDTHEXPAND','-Wno-WIDTHTRUNC',
+                '--Mdir',str(output),'-GPOWERUP_CYCLES=16',
+                '-CFLAGS',f'-O2 -DDUT=V{top} -DDUT_HEADER=\\"V{top}.h\\"'
+                          +(' -DCAP_CLK' if top=='fes_sdram_de25_avalon' else ''),
+                *map(str,sources),str(HERE/'sdram_tb.cpp')],check=True)
+            subprocess.run([str(output/f'V{top}')],check=True,cwd=output)
 
 if __name__ == '__main__': main()

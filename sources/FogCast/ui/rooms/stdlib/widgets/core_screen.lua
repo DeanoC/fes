@@ -144,6 +144,13 @@ local function clear_row(c)
   row[3], row[4], row[5], row[6], row[7], row[8], row[9] = nil, nil, nil, nil, nil, nil, nil
   push(row)
 end
+local function image_row(img, x, y, w, h)
+  if not img or not img.ready or img.err then return end
+  local row = take()
+  row[1], row[2], row[3], row[4], row[5], row[6] = "i", img, ox + x * scale, oy + y * scale, w * scale, h * scale
+  row[7], row[8], row[9] = nil, nil, nil
+  push(row)
+end
 local function rect(x, y, w, h, c)
   local row = take()
   row[1], row[2], row[3], row[4], row[5], row[6] = "r", ox + x * scale, oy + y * scale, w * scale, h * scale, c
@@ -445,6 +452,7 @@ local function readiness()
   local c = computers[selected_core]
   if c and not c.ready then
     local why = c.unavailable_reason or ""
+    if why == "Needs a video part" then why = "Display setup incomplete." end
     return "Unavailable", why ~= "" and why or "This computer can't start yet."
   end
   local game = focused()
@@ -636,8 +644,17 @@ local function computer_panel()
   local ix, iw = x + pad, w - 2 * pad
   local yy = y + pad
   if not overlay then
-    rect(ix, yy, 84, 64, families.ground(selected_core))
-    text(spec().mark, ix, yy + 20, 20, C.light, 84, true, "center")
+    local bx, by, bw, bh = ix, yy, 84, 64
+    rect(bx, by, bw, bh, families.ground(selected_core))
+    local icon = families.icon_for(selected_core)
+    if icon and icon.ready and not icon.err and icon.w > 0 and icon.h > 0 then
+      local pad = 5
+      local s = math.min((bw - pad * 2) / icon.w, (bh - pad * 2) / icon.h)
+      local dw, dh = icon.w * s, icon.h * s
+      image_row(icon, bx + (bw - dw) / 2, by + (bh - dh) / 2, dw, dh)
+    else
+      text(spec().mark, bx, by + 20, 20, rgb(20, 25, 24), bw, true, "center")
+    end
   end
   local tx = overlay and ix or ix + 98
   text(spec().label, tx, yy, 21, C.ink, x + w - pad - tx, true)

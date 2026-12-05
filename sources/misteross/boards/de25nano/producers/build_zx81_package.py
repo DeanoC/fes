@@ -8,6 +8,8 @@ independent-RBF gates as DE25 MENU. Firmware pairing and native kit
 acceptance remain separate.
 """
 from __future__ import annotations
+
+QUARTUS_NEEDS_VENDOR = "de25"
 import argparse
 from dataclasses import dataclass
 import importlib.util

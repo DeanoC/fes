@@ -46,7 +46,7 @@ func inspectInitialMedia(d Descriptor, media *InitialMedia) (*initialMediaReceip
 	if len(media.GameID) > 256 || !initialMediaGameID.MatchString(media.GameID) || media.Unit != 0 || !hex64RE.MatchString(media.BaseMediaID) || romDigest(media.Bytes) != media.BaseMediaID {
 		return nil, errors.New("initial disk requires exact immutable base bytes and library identity")
 	}
-	if d.Core.ID == pcxtCoreID {
+	if DeclaresWritablePcxtFloppy(d) {
 		// The DE25 PC/XT's start disk rides with its uploaded firmware. The
 		// receiver learns the interface from the package, not the sender.
 		if (media.InterfaceID != "" && media.InterfaceID != pcxtFloppyInterfaceID) || len(media.Bytes) != pcxtFloppyBytes {
@@ -70,51 +70,58 @@ func inspectInitialMedia(d Descriptor, media *InitialMedia) (*initialMediaReceip
 // ValidateWritableAtariStLibraryDiskPackage checks the descriptor contract
 // required to bind and persist a library drive-A disk.
 func ValidateWritableAtariStLibraryDiskPackage(d Descriptor) error {
-	if d.Format != 3 || d.ROM == nil || d.ROM.Role != "firmware" || d.Core.ID != "fes.atari-st" || !SupportedComputerABI(d.ABI) {
+	if d.Format != 3 || d.ROM == nil || d.ROM.Role != "firmware" || !SupportedComputerABI(d.ABI) {
 		return errors.New("initial disk requires a format-3 ST computer firmware package")
 	}
-	base, write := false, false
-	for _, i := range d.Interfaces {
-		if i.Required && i.Major == 1 && i.Minor == 0 {
-			switch i.ID {
-			case "fes.media.atari-st-floppy":
-				base = true
-			case "fes.media.atari-st-floppy-write":
-				write = true
-			}
-		}
-	}
-	if !base || !write {
+	if !DeclaresWritableAtariStFloppy(d) {
 		return errors.New("initial library disk requires the writable ST floppy contract")
 	}
 	return nil
 }
 
 const (
-	pcxtCoreID            = "fes.pcxt-dos"
-	pcxtFloppyInterfaceID = "fes.media.pcxt-floppy"
-	pcxtFloppyBytes       = 368640
+	atariStFloppyInterfaceID      = "fes.media.atari-st-floppy"
+	atariStFloppyWriteInterfaceID = "fes.media.atari-st-floppy-write"
+	pcxtFloppyInterfaceID         = "fes.media.pcxt-floppy"
+	pcxtFloppyWriteInterfaceID    = "fes.media.pcxt-floppy-write"
+	pcxtFloppyBytes               = 368640
 )
+
+// DeclaresAtariStFloppy reports a package that requires the ST floppy
+// interface 1.0. The interface, not the core id, says which drive it has.
+func DeclaresAtariStFloppy(d Descriptor) bool {
+	return declaresRequired10(d, atariStFloppyInterfaceID)
+}
+
+// DeclaresWritableAtariStFloppy reports a package that requires the ST
+// floppy and its write extension, both 1.0.
+func DeclaresWritableAtariStFloppy(d Descriptor) bool {
+	return declaresRequired10(d, atariStFloppyInterfaceID) && declaresRequired10(d, atariStFloppyWriteInterfaceID)
+}
+
+// DeclaresWritablePcxtFloppy reports a package that requires the PC/XT
+// floppy and its write extension, both 1.0.
+func DeclaresWritablePcxtFloppy(d Descriptor) bool {
+	return declaresRequired10(d, pcxtFloppyInterfaceID) && declaresRequired10(d, pcxtFloppyWriteInterfaceID)
+}
+
+func declaresRequired10(d Descriptor, id string) bool {
+	for _, i := range d.Interfaces {
+		if i.ID == id && i.Required && i.Major == 1 && i.Minor == 0 {
+			return true
+		}
+	}
+	return false
+}
 
 // ValidateWritablePcxtFirmwareDiskPackage checks the descriptor contract a
 // format-3 PC/XT needs to start from a library disk beside its uploaded
 // firmware: the writable PC/XT floppy pair.
 func ValidateWritablePcxtFirmwareDiskPackage(d Descriptor) error {
-	if d.Format != 3 || d.ROM == nil || d.ROM.Role != "firmware" || d.Core.ID != pcxtCoreID || !SupportedComputerABI(d.ABI) {
+	if d.Format != 3 || d.ROM == nil || d.ROM.Role != "firmware" || !SupportedComputerABI(d.ABI) {
 		return errors.New("initial disk requires a format-3 PC/XT computer firmware package")
 	}
-	base, write := false, false
-	for _, i := range d.Interfaces {
-		if i.Required && i.Major == 1 && i.Minor == 0 {
-			switch i.ID {
-			case pcxtFloppyInterfaceID:
-				base = true
-			case "fes.media.pcxt-floppy-write":
-				write = true
-			}
-		}
-	}
-	if !base || !write {
+	if !DeclaresWritablePcxtFloppy(d) {
 		return errors.New("initial library disk requires the writable PC/XT floppy contract")
 	}
 	return nil

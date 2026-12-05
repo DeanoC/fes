@@ -2,6 +2,7 @@
 #include "native/mister_cartridge.hpp"
 #include "native/video_recipe.hpp"
 #include "native/diagnostic.hpp"
+#include "native/fes_gp.hpp"
 #include "native/hardware.hpp"
 #include <chrono>
 #include <cctype>
@@ -52,7 +53,25 @@ bool IsSupportedLoRom(const std::vector<std::uint8_t>& bytes)
 
 constexpr std::uint32_t kGbaLoadBackup = 1u << 12;
 constexpr std::uint32_t kGbaSaveBackup = 1u << 13;
-constexpr std::size_t kGbaRestoreBytes = 257 * 512;
+constexpr std::size_t kGbaRestoreBytes = kGbaFlashRtcBytes;
+
+// Upstream puts "RT" in the 16-bit SD word, then 42 packed BCD
+// calendar bits followed by the unsigned 32-bit host timestamp.
+void SeedGbaRtc(std::vector<std::uint8_t>& image, const std::tm& local, std::uint32_t seconds)
+{
+	const auto bcd = [](unsigned n) -> std::uint64_t { return ((n / 10) << 4) | (n % 10); };
+	const std::uint64_t state = bcd((local.tm_year + 1900) % 100) << 34 |
+		bcd(local.tm_mon + 1) << 29 | bcd(local.tm_mday) << 23 |
+		std::uint64_t(local.tm_wday) << 20 | bcd(local.tm_hour) << 14 |
+		bcd(local.tm_min) << 7 | bcd(local.tm_sec);
+	auto footer = image.begin() + kGbaFlashBytes;
+	footer[0] = 'T';
+	footer[1] = 'R';
+	const auto low = state | (std::uint64_t(seconds) << 42);
+	for (unsigned i = 0; i < 8; ++i) footer[i + 2] = std::uint8_t(low >> (i * 8));
+	footer[10] = std::uint8_t(seconds >> 22);
+	footer[11] = std::uint8_t(seconds >> 30);
+}
 
 std::vector<std::uint16_t> SnesUploadHeader(std::size_t size, bool battery)
 {
@@ -78,11 +97,20 @@ std::size_t GbaBackupSize(const std::vector<std::uint8_t>& rom)
 		return std::search(rom.begin(), rom.end(), marker.begin(), marker.end()) != rom.end();
 	};
 	if ((rom.size() != kGbaRetailRomBytes && rom.size() != kGbaFlashRomBytes) ||
-		contains("EEPROM_V") || contains("FLASH_V") || contains("FLASH512_V") || contains("SIIRTC_V"))
+		contains("FLASH_V") || contains("FLASH512_V"))
 		return 0;
 	const bool sram = contains("SRAM_V");
 	const bool flash = contains("FLASH1M_V");
-	if (sram == flash) return 0;
+	const bool eeprom = contains("EEPROM_V");
+	if (int(sram) + int(flash) + int(eeprom) != 1) return 0;
+	if (contains("SIIRTC_V")) {
+		// Match the stock core's GPIO RTC quirk. Other GPIO devices and
+		// RTC/backup combinations are not part of this layout.
+		const std::string family(rom.begin() + 0xac, rom.begin() + 0xaf);
+		return flash && rom.size() == kGbaFlashRomBytes &&
+			(family == "BPE" || family == "AXV" || family == "AXP") ? kGbaFlashRtcBytes : 0;
+	}
+	if (eeprom) return kGbaEepromBytes;
 	if (flash) return kGbaFlashBytes;
 	return rom.size() == kGbaRetailRomBytes ? kGbaBackupBytes : 0;
 }
@@ -333,6 +361,8 @@ Error MisterCartridgeDriver::ReadBackup(std::vector<std::uint8_t>* image, std::u
 	const Error cleared = Status(false, deadline);
 	if (!error.ok()) return error;
 	if (!cleared.ok()) return cleared;
+	if (expected == kGbaFlashRtcBytes && !HasGbaRtcFooter(snapshot))
+		return {ErrorCode::save_failed, "invalid GBA RTC sector"};
 	*image = std::move(snapshot);
 	return {};
 }
@@ -373,11 +403,24 @@ Error MisterCartridgeDriver::LoadGba(const std::vector<std::uint8_t>& bytes,
 		return {ErrorCode::invalid_request, "expected a GBA diagnostic or a bound cartridge"};
 	const auto backup_size = backup ? GbaBackupSize(bytes) : 0;
 	if (backup && (!backup_size || backup->size() != backup_size))
-		return {ErrorCode::invalid_request, "GBA backup does not match an admitted SRAM or 128 KiB Flash cartridge"};
+		return {ErrorCode::invalid_request, "GBA backup does not match the admitted cartridge save hardware"};
 	std::uint8_t checksum = 0xe7;
 	for (std::size_t i = 0xa0; i < 0xbd; ++i) checksum -= bytes[i];
 	if (checksum != bytes[0xbd])
 		return {ErrorCode::invalid_request, "GBA header checksum does not match"};
+	const bool rtc = backup_size == kGbaFlashRtcBytes;
+	const bool fresh_rtc = rtc && std::all_of(backup->begin(), backup->end(),
+		[](std::uint8_t byte) { return byte == 0xff; });
+	if (rtc && !fresh_rtc && !HasGbaRtcFooter(*backup))
+		return {ErrorCode::invalid_request, "invalid stored GBA RTC sector"};
+	std::time_t rtc_now = 0;
+	std::tm rtc_local{};
+	auto sample_synchronized_rtc_clock = [&]() {
+		return clock_ && clock_->WallTime(&rtc_now, &rtc_local) && rtc_now > 0 &&
+			static_cast<std::uint64_t>(rtc_now) <= UINT32_MAX && WallClockSynced(rtc_local);
+	};
+	if (rtc && !sample_synchronized_rtc_clock())
+		return {ErrorCode::io_failed, "GBA RTC needs a synchronized kit wall clock"};
 	auto error = spi_.Exchange(kUserIoTarget, {0x39, 0}, nullptr, deadline);
 	if (error.ok()) error = spi_.Exchange(kFileIoTarget, {0x55, 1}, nullptr, deadline);
 	if (error.ok()) error = spi_.Exchange(kFileIoTarget, {0x56, 0x2e47, 0x4241}, nullptr, deadline);
@@ -390,7 +433,20 @@ Error MisterCartridgeDriver::LoadGba(const std::vector<std::uint8_t>& bytes,
 		// its full backup address range during a restore.
 		std::vector<std::uint8_t> restore(kGbaRestoreBytes, 0xff);
 		std::copy(backup->begin(), backup->end(), restore.begin());
-		error = spi_.Exchange(kUserIoTarget, {0x1d, std::uint16_t(backup_size), std::uint16_t(backup_size >> 16), 0, 0}, nullptr, deadline);
+		if (rtc) {
+			if (!sample_synchronized_rtc_clock()) {
+				error = {ErrorCode::io_failed, "GBA RTC needs a synchronized kit wall clock"};
+			} else {
+				const auto seconds = static_cast<std::uint32_t>(rtc_now);
+				// Elapsed time uses UTC seconds so timezone and DST changes
+				// do not move a restored cartridge calendar.
+				if (fresh_rtc) SeedGbaRtc(restore, rtc_local, seconds);
+				error = spi_.Exchange(kUserIoTarget,
+					{0x24, std::uint16_t(seconds), std::uint16_t(seconds >> 16)}, nullptr, deadline);
+			}
+		}
+		if (error.ok()) error = spi_.Exchange(kUserIoTarget,
+			{0x1d, std::uint16_t(backup_size), std::uint16_t(backup_size >> 16), 0, 0}, nullptr, deadline);
 		if (error.ok()) error = spi_.Exchange(kUserIoTarget, {0x1c, 1}, nullptr, deadline);
 		if (error.ok()) error = Status(true, deadline, kGbaLoadBackup);
 		if (error.ok()) error = TransferBackup(true, restore, deadline);

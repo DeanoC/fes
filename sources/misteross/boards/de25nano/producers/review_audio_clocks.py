@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 """Collect source-bound fitted I2S observations; never admit or program a core."""
+
+QUARTUS_NEEDS_VENDOR = "de25"
 import argparse
 import csv
 from decimal import Decimal, InvalidOperation

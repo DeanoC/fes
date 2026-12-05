@@ -7,6 +7,8 @@ CGA/MDA fonts are not part of the package: they are uploaded at launch as one
 the 4 KiB MDA font.
 """
 from __future__ import annotations
+
+QUARTUS_NEEDS_VENDOR = "de25"
 from pathlib import Path
 import sys
 

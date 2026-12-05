@@ -888,6 +888,27 @@ void TestROMLoadProtocol()
 	}
 }
 
+void TestDreamcastWipProtocol()
+{
+	const std::string id(64, 'b');
+	const std::string launch = mister::daemon::EncodeDreamcastLaunch("/package", id,
+		{"/bios boot.bin", "/media/\"disc\".gdi", ""});
+	Request request;
+	assert(Parse(launch, &request).ok());
+	assert(request.operation == Operation::load_dreamcast_core && request.package_id == id);
+	assert(request.dreamcast.bios_path == "/bios boot.bin");
+	assert(request.dreamcast.gdi_path == "/media/\"disc\".gdi" && request.dreamcast.flash_path.empty());
+	assert(Parse(mister::daemon::EncodeDreamcastLaunch("/package", id,
+		{"/boot.bin", "/disc.gdi", "/flash.bin"}), &request).ok());
+	assert(request.dreamcast.flash_path == "/flash.bin");
+	assert(!Parse(mister::daemon::EncodeDreamcastLaunch("/package", id,
+		{"boot.bin", "/disc.gdi", ""}), &request).ok());
+	assert(!Parse(launch.substr(0, launch.size()-1) + ",\"writable\":true}", &request).ok());
+	assert(Parse("{\"protocol\":2,\"operation\":\"stop_dreamcast\"}", &request).ok());
+	assert(request.operation == Operation::stop_dreamcast);
+	assert(!Parse("{\"protocol\":2,\"operation\":\"stop_dreamcast\",\"force\":true}", &request).ok());
+}
+
 // A launch-time upload load names the ROM source where a linked load names
 // its programmed bitstream: the same closed link, exactly one of the paths.
 void TestFirmwareUploadLoadProtocol()
@@ -1816,6 +1837,7 @@ void TestMediaDataRecordProtocol()
 
 int main(int argc, char** argv)
 {
+ TestDreamcastWipProtocol();
  TestNativeCaptureProtocol();
  TestMediaDataRecordProtocol();
  TestDeveloperPartsProtocol();

@@ -102,10 +102,15 @@ def validate_project(project, expected, core_id, *, standard_core=False):
                                                'fes.pentagon', 'fes.atari-st', 'fes.c64', 'fes.pcxt-dos', 'fes.pc386',
                                                'fes.ramtest')),
             'unsupported standard-core reference selection')
-    board_name, pixel, pll_name = {
+    # The Dreamcast WIP producer keeps the managed MENU board shell and
+    # forwarded pixel clock. Only the guest framebuffer source is different.
+    shell = 'fes.menu' if standard_core or core_id == 'fes.dreamcast' else core_id
+    shells = {
         'fes.menu': ('fes_de25_scanout_board.v', 'pixel_clk', 'fes_combined/sys_pll.ip'),
         'fes.zx81': ('board.v', 'pixel_clk', 'sys_pll.ip'),
-    }['fes.menu' if standard_core else core_id]
+    }
+    require(shell in shells, 'unsupported DE25 vendor HDMI reference core')
+    board_name, pixel, pll_name = shells[shell]
     assigned = re.findall(r'^\s*set_global_assignment\s+-name IP_FILE\s+(\S+)\s*$',
                           (project / 'golden_top.qsf').read_text(), re.M)
     require([name.strip('"') for name in assigned

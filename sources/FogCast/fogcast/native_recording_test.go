@@ -73,9 +73,9 @@ func TestNativeRecordingRequiresRetainedPlayAndOriginalGrant(t *testing.T) {
 		t.Fatal("accepted pc386 without an active native capture interface")
 	}
 	captureActive.Store(true)
-	addr, control, err := s.NativeRecordingTarget(ctx, b)
-	if err != nil || addr != "127.0.0.1" {
-		t.Fatalf("admit: %q, %v", addr, err)
+	source, control, err := s.NativeRecordingTarget(ctx, b)
+	if err != nil || source != (RecordingSource{Address: "127.0.0.1", SourceClock: "de10"}) {
+		t.Fatalf("admit: %+v, %v", source, err)
 	}
 	req := protocol.NativeCaptureRequest{Action: "status", CaptureID: strings.Repeat("b", 64), PackageID: b.PackageID, CoreGeneration: 9}
 	if _, err = control(ctx, req); err != nil {

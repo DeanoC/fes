@@ -13,7 +13,7 @@ set_parameter_property BUILD_ID AFFECTS_GENERATION false
 add_fileset QUARTUS_SYNTH QUARTUS_SYNTH
 set_fileset_property QUARTUS_SYNTH TOP_LEVEL fes_de25_ramtest_standard
 add_fileset_file fes_de25_ramtest_standard.v VERILOG PATH fes_de25_ramtest_standard.v TOP_LEVEL_FILE
-foreach file {fes_de25_computer_transport.v fes_de25_sdram.v fes_gp_crossing.v
+foreach file {fes_de25_computer_transport.v fes_sdram.v fes_sdram_de25.v fes_sdram_de25_avalon.v fes_gp_crossing.v
     fes_de25_scanout.v fes_display_cdc.v fes_menu_video.v fes_menu_reader_de25.v
     fes_de25_ram_scan.v fes_de25_managed_ram_scan.v fes_de25_ramtest_hold_guard.v
     fes_de25_ramtest_video.v fes_video_720p.v ram_font.v} {
@@ -25,6 +25,8 @@ foreach file {fes_computer_mailbox.v fes_de25_session_display.v fes_display_plan
 foreach file {fes_de25_computer.vh fes_de25_scanout.vh} {
     add_fileset_file generated/$file VERILOG_INCLUDE PATH generated/$file
 }
+# The model's SDRAM rate, CAS latency and read capture (ramtest_managed/build.py).
+add_fileset_file fes_de25_ramtest_sdram.vh VERILOG_INCLUDE PATH fes_de25_ramtest_sdram.vh
 foreach file {fes_computer.vh fes_application.vh fes_display_plane.vh} {
     add_fileset_file $file VERILOG_INCLUDE PATH generated/$file
 }
@@ -85,13 +87,14 @@ add_interface audio conduit end
 set_interface_property audio associatedClock machine_clk
 add_interface_port audio audio_sample sample Output 16
 add_interface_port audio exec_reset reset Output 1
-# Board SDRAM pins. The top level owns the DQ tri-state.
+# Board SDRAM pins and the machine PLL's read-capture clock. The top level owns
+# the DQ tri-state.
 add_interface sdram conduit end
 set_interface_property sdram associatedClock machine_clk
 foreach {port role direction width} {dram_clk clk Output 1 dram_cke cke Output 1 dram_addr addr Output 13
     dram_ba ba Output 2 dram_cs_n cs_n Output 2 dram_dqm dqm Output 2 dram_ras_n ras_n Output 1
     dram_cas_n cas_n Output 1 dram_we_n we_n Output 1 dram_dq_i dq_i Input 16 dram_dq_o dq_o Output 16
-    dram_dq_oe dq_oe Output 1} {
+    dram_dq_oe dq_oe Output 1 dram_cap_clk cap_clk Input 1} {
     add_interface_port sdram $port $role $direction $width
 }
 # Read-only diagnostic observations. These never become a second production

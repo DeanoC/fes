@@ -372,6 +372,12 @@ func validActivePackage(active Protocol2ActivePackage, capabilities Protocol2Cap
 		if active.Observed.ABI == nil {
 			return false
 		}
+	case "de25-linux-dreamcast-v1":
+		if active.Observed.ABI == nil || active.Descriptor.Target.Platform != "de25_nano" ||
+			active.Descriptor.Core.ID != "fes.dreamcast" || active.Descriptor.Core.System != "dc" ||
+			active.Descriptor.ABI != (corepackage.Contract{ID: "fes.application", Major: 1, Minor: 0}) {
+			return false
+		}
 	case "de25-hps-first-v1", "de25-linux-menu-v1", "de25-linux-computer-v1", "de25-linux-static-computer-v1":
 		// The same exact per-machine contract package admission enforces.
 		wantABI := corepackage.DE25ComputerABI(active.Descriptor.Core.ID)

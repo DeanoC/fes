@@ -2,7 +2,9 @@
 // Drives fes_sdram_bench and checks every read against a scoreboard.
 //
 // Build-time defines (from scripts/sim_fes_sdram.py): BURST, ADDR_W, CS_COUNT,
-// ROW_W, COL_W, BANK_W, REFI_CYCLES, CLK_KHZ.
+// ROW_W, COL_W, BANK_W, REFI_CYCLES, CLK_KHZ; and STEPS, the steps a clock is
+// cut into, with CAP_STEP, the step after clk's rising edge at which cap_clk
+// rises (1 to STEPS; STEPS is with clk). step_clk has an edge every step.
 // Plusargs: +expect=pass|violation|mismatch  +fault=N  +fault_chip=N  +ops=N
 //
 // Phases: address-bit walk (aliasing), random mixed traffic with partial byte
@@ -56,10 +58,39 @@ static void check_read() {
     }
 }
 
+#ifndef STEPS
+#define STEPS 2
+#endif
+#ifndef CAP_STEP
+#define CAP_STEP (STEPS / 2)
+#endif
+static_assert(STEPS >= 2 && STEPS % 2 == 0, "STEPS is even");
+static_assert(CAP_STEP >= 1 && CAP_STEP <= STEPS, "CAP_STEP is a step of the clock");
+static int step = 0;  // Steps since clk's last rising edge.
+
+// One step of the grid: clk high for the first half clock after its rising
+// edge, cap_clk high for the half clock from CAP_STEP.
+static void advance() {
+    step = step % STEPS + 1;
+    top->step_clk = !top->step_clk;
+    top->clk = step == STEPS || step < STEPS / 2;
+    top->cap_clk = (step - CAP_STEP + STEPS) % STEPS < STEPS / 2;
+    top->eval();
+}
+
+// From clk's rising edge to its falling edge, inclusive.
+static void fall_half() {
+    while (step % STEPS != STEPS / 2) advance();
+}
+
+// From clk's falling edge to its rising edge, inclusive.
+static void rise_half() {
+    while (step != STEPS) advance();
+}
+
 // One clock. The request on the inputs is taken if ready is high before the edge.
 static bool tick() {
-    top->clk = 0;
-    top->eval();
+    fall_half();
     bool take = top->req_valid && top->req_ready;
     bool w = top->req_write;
     uint32_t addr = top->req_addr;
@@ -67,8 +98,7 @@ static bool tick() {
     uint16_t be = top->req_be;
     for (int beat = 0; beat < BURST; ++beat)
         data[beat] = (top->req_wdata[beat / 2] >> (16 * (beat & 1))) & 0xffff;
-    top->clk = 1;
-    top->eval();
+    rise_half();
     ++cycles;
     if (take) {
         ++accepted;
@@ -147,9 +177,79 @@ static void write_pattern(uint32_t addr, uint32_t salt) {
     request(true, addr, d, FULL_BE);
 }
 
+static bool write_command_pending() {
+    return top->pin_cs_n != ((1u << CS_COUNT) - 1) && top->pin_ras_n &&
+           !top->pin_cas_n && !top->pin_we_n && top->pin_dq_oe;
+}
+
+static bool reset_pins_safe() {
+    return top->pin_cs_n == ((1u << CS_COUNT) - 1) && top->pin_ras_n &&
+           top->pin_cas_n && top->pin_we_n && !top->pin_dq_oe && top->pin_dqm == 3;
+}
+
+// Reset reaches fes_sdram as a synchronous input. Asserted in either half of
+// the clock with a WRITE on the pins, the chip samples that WRITE once, at its
+// own edge (it was issued before reset); the next rising clk deselects the
+// chips, releases DQ and masks any rest of the burst with DQM; and no further
+// column command reaches the chip until the controller comes out of reset.
+static bool reset_mid_write(const std::string &phase) {
+#if DE25_PHY
+    uint16_t data[8] = {0x5a3c, 0x96e1, 0x17b4, 0xc802, 0, 0, 0, 0};
+    request(true, 0, data, FULL_BE);
+    uint64_t limit = cycles + 100000;
+    while (!write_command_pending() && cycles < limit) tick();
+    if (!write_command_pending()) {
+        std::printf("FAIL reset test never reached a pending WRITE\n");
+        return false;
+    }
+    // tick() ends with clk high: the WRITE is on the pins and the chip
+    // samples it on the next falling clk edge.
+    uint32_t columns_before = top->columns;
+    if (phase == "low") {
+        fall_half();
+        top->reset = 1;
+        top->eval();
+    } else {
+        top->reset = 1;
+        top->eval();
+        fall_half();
+    }
+    if (top->columns != columns_before + 1) {
+        std::printf("FAIL reset test the issued WRITE was not sampled once at its edge\n");
+        return false;
+    }
+    rise_half();
+    if (!reset_pins_safe()) {
+        std::printf("FAIL reset test pins not safe at the first rising clk after assertion\n");
+        return false;
+    }
+    for (int i = 0; i < 16; ++i) {
+        tick();
+        if (!reset_pins_safe() || top->columns != columns_before + 1) {
+            std::printf("FAIL reset test a command reached the chip during reset\n");
+            return false;
+        }
+    }
+    top->reset = 0;
+    uint64_t start = cycles;
+    while (!top->ready && cycles < start + 50000000) tick();
+    if (!top->ready) {
+        std::printf("FAIL reset test controller never became ready again\n");
+        return false;
+    }
+    std::printf("RESET PASS phase=%s pins_safe=1 columns=%u\n", phase.c_str(), top->columns);
+    return true;
+#else
+    (void)phase;
+    std::printf("FAIL reset test requested without DE25 PHY\n");
+    return false;
+#endif
+}
+
 int main(int argc, char **argv) {
     Verilated::commandArgs(argc, argv);
     std::string expect = "pass";
+    std::string reset_test;
     int fault = 0, fault_chip = 0;
     uint64_t ops = 20000;
     for (int i = 1; i < argc; ++i) {
@@ -157,6 +257,7 @@ int main(int argc, char **argv) {
         else if (!std::strncmp(argv[i], "+fault=", 7)) fault = std::atoi(argv[i] + 7);
         else if (!std::strncmp(argv[i], "+fault_chip=", 12)) fault_chip = std::atoi(argv[i] + 12);
         else if (!std::strncmp(argv[i], "+ops=", 5)) ops = std::strtoull(argv[i] + 5, nullptr, 10);
+        else if (!std::strncmp(argv[i], "+reset_test=", 12)) reset_test = argv[i] + 12;
     }
     top = new Vfes_sdram_bench;
     top->fault = fault;
@@ -171,6 +272,12 @@ int main(int argc, char **argv) {
     if (!top->ready) {
         std::printf("FAIL controller never became ready\n");
         return 1;
+    }
+    if (!reset_test.empty()) {
+        bool ok = (reset_test == "high" || reset_test == "low") && reset_mid_write(reset_test);
+        top->final();
+        delete top;
+        return ok ? 0 : 1;
     }
     uint64_t init_cycles = cycles - start;
     std::mt19937 rng(12345 + fault * 7);
@@ -236,8 +343,7 @@ int main(int argc, char **argv) {
     top->stop = 1;
     top->req_valid = 1;
     for (int i = 0; i < 200; ++i) {
-        top->clk = 0;
-        top->eval();
+        fall_half();
         if (top->req_ready) {
             std::printf("FAIL ready while stopped\n");
             ++lost;

@@ -96,12 +96,23 @@ geometry before claiming J8G, and checks the content hash returned by FogCast
 after import.
 
 For both models the smoke boots FreeDOS from the managed ATA disk, types a
-unique marker to a guest file, plays Doom E1M1 with HDMI audio, then stops and
-relaunches the same entry and reads the marker back. For 486DX it also runs
+unique marker to a guest file and reads it back, plays Doom E1M1 with HDMI
+audio, then stops and relaunches the same entry and reads the marker again.
+If FreeDOS remains at the fixture menu, the smoke selects profile 1 over HID.
+It clears pending text only at the DOS prompt, not at the Quake console.
+For 486DX it also runs
 Quake 1.06 `timedemo demo1` at 320×200 with audio disabled. The model, disk
 identities, gameplay checks, and Quake frame count, elapsed time and FPS go in
 the package's `result.json`. HDMI captures and the restore receipt stay in the
 run directory.
+
+When the 486SX package declares native capture, the smoke also records native
+320×400 VGA with 48 kHz mono PCM through the private FogCast host. It checks
+HDMI motion and audio during recording and gameplay after recording Stop.
+It verifies the reader has only read-only VGA and PCM mappings and no setup
+descriptor, then checks that recording Stop and core Stop remove the reader.
+It rejects the retired capture after relaunch and makes another verified
+recording on the new generation. Nothing in that test changes the boot image.
 
 For packages other than MENU and pc386 the D25 smoke passes both saved core frames (`10-core`
 and `11-core`) to the exact head's `scripts/de25_boot_screen.py` and writes its

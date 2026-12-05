@@ -15,6 +15,27 @@
 namespace mister { namespace native { namespace {
 const std::string kGbaSramLayout = "mister.gba.sram";
 const std::string kGbaFlashLayout = "mister.gba.flash";
+const std::string kGbaFlashRtcLayout = "mister.gba.flash-rtc";
+const std::string kGbaEepromLayout = "mister.gba.eeprom";
+
+std::size_t GbaLayoutSize(MediaDataLayout layout)
+{
+    switch (layout) {
+    case MediaDataLayout::gba_sram: return kGbaBackupBytes;
+    case MediaDataLayout::gba_flash: return kGbaFlashBytes;
+    case MediaDataLayout::gba_flash_rtc: return kGbaFlashRtcBytes;
+    case MediaDataLayout::gba_eeprom: return kGbaEepromBytes;
+    default: return 0;
+    }
+}
+
+const std::string& GbaLayoutName(MediaDataLayout layout)
+{
+    if (layout == MediaDataLayout::gba_eeprom) return kGbaEepromLayout;
+    if (layout == MediaDataLayout::gba_flash) return kGbaFlashLayout;
+    if (layout == MediaDataLayout::gba_flash_rtc) return kGbaFlashRtcLayout;
+    return kGbaSramLayout;
+}
 const std::string kMegaCdBramLayout = "mister.megacd.bram";
 const std::string kPceBramLayout = "mister.pce.bram";
 const std::string kNesSramLayout = "mister.nes.sram";
@@ -199,8 +220,8 @@ Error EncodeMediaData(const MediaDiskRecord& record,std::vector<unsigned char>* 
     if ((record.identity.core_id == "fes.pcxt-dos") != (record.layout == MediaDataLayout::pcxt_floppy)) return Incompatible("media-data layout does not match core");
     if (Pc386FloppyIdentity(record.identity.core_id, record.identity.unit) != (record.layout == MediaDataLayout::pc386_floppy))
         return Incompatible("media-data layout does not match core");
-    const bool gba_flash = record.layout == MediaDataLayout::gba_flash;
-    const bool gba = gba_flash || record.layout == MediaDataLayout::gba_sram;
+    const auto gba_size = GbaLayoutSize(record.layout);
+    const bool gba = gba_size != 0;
     if (gba != (record.identity.core_id == "mister.gba")) return Incompatible("GBA backup identity mismatch");
     const bool megacd = record.layout == MediaDataLayout::megacd_bram;
     if (megacd != (record.identity.core_id == "mister.megacd")) return Incompatible("Sega CD backup identity mismatch");
@@ -214,14 +235,15 @@ Error EncodeMediaData(const MediaDiskRecord& record,std::vector<unsigned char>* 
     if (gb != (record.identity.core_id == "mister.gameboy")) return Incompatible("Game Boy backup identity mismatch");
     const bool sram = record.layout == MediaDataLayout::megadrive_sram;
     if (sram != (record.identity.core_id == "mister.megadrive")) return Incompatible("cartridge backup identity mismatch");
-    if ((gba && record.bytes.size() != (gba_flash ? kGbaFlashBytes : kGbaBackupBytes)) || (megacd && record.bytes.size() != kMegaCdBackupBytes) || (pce && record.bytes.size() != kPceBackupBytes) || (nes && record.bytes.size() != kNesBackupBytes) || (snes && record.bytes.size() != kSnesBackupBytes) || (sram && record.bytes.size() != kMegaDriveBackupBytes) || (gb && record.bytes.size() != kGameBoyBackupBytes)) return Bad("invalid cartridge backup size");
+    if ((gba && record.bytes.size() != gba_size) || (megacd && record.bytes.size() != kMegaCdBackupBytes) || (pce && record.bytes.size() != kPceBackupBytes) || (nes && record.bytes.size() != kNesBackupBytes) || (snes && record.bytes.size() != kSnesBackupBytes) || (sram && record.bytes.size() != kMegaDriveBackupBytes) || (gb && record.bytes.size() != kGameBoyBackupBytes)) return Bad("invalid cartridge backup size");
+    if (record.layout == MediaDataLayout::gba_flash_rtc && !HasGbaRtcFooter(record.bytes)) return Bad("invalid GBA RTC sector");
     if (record.layout == MediaDataLayout::zx81_tape) return EncodeTape(record, output);
     const bool pcxt = record.layout == MediaDataLayout::pcxt_floppy;
     const bool pc386 = record.layout == MediaDataLayout::pc386_floppy;
     if ((pcxt && record.bytes.size() != generated::FesComputerPcxtFloppyBytes) ||
         (pc386 && !PcFloppySizeAdmitted(record.bytes.size())) ||
         (!pcxt && !pc386 && !sram && !gb && !snes && !nes && !pce && !megacd && !gba && (record.bytes.size()>generated::FesComputerAtariStFloppyGeometryMaxBytes || !InferAtariStGeometry(record.bytes.size())))) return Bad("invalid media-data payload size");
-    const std::string& layout = gba ? (gba_flash ? kGbaFlashLayout : kGbaSramLayout) : megacd ? kMegaCdBramLayout : pce ? kPceBramLayout : nes ? kNesSramLayout : snes ? kSnesSramLayout : gb ? kGameBoySramLayout : sram ? kSramLayout : pcxt ? kPcxtLayout : pc386 ? kPc386Layout : kLayout;
+    const std::string& layout = gba ? GbaLayoutName(record.layout) : megacd ? kMegaCdBramLayout : pce ? kPceBramLayout : nes ? kNesSramLayout : snes ? kSnesSramLayout : gb ? kGameBoySramLayout : sram ? kSramLayout : pcxt ? kPcxtLayout : pc386 ? kPc386Layout : kLayout;
     std::vector<unsigned char> bytes = gba ? std::vector<unsigned char>{'F','E','S','G','B','A','R','1'} : megacd ? std::vector<unsigned char>{'F','E','S','M','C','B','R','1'} : pce ? std::vector<unsigned char>{'F','E','S','P','C','B','R','1'} : nes ? std::vector<unsigned char>{'F','E','S','N','E','R','M','1'} : snes ? std::vector<unsigned char>{'F','E','S','S','N','R','M','1'} : gb ? std::vector<unsigned char>{'F','E','S','G','B','R','M','1'} : sram ? std::vector<unsigned char>{'F','E','S','M','D','R','M','1'} : pcxt ? std::vector<unsigned char>{'F','E','S','P','C','X','T','1'} :
         pc386 ? std::vector<unsigned char>{'F','E','S','3','8','6','F','1'} : std::vector<unsigned char>{'F','E','S','D','I','S','K','1'};
     for(const auto& digest:{Hash(record.identity.core_id),Hash(record.identity.game_id)})
@@ -239,8 +261,6 @@ Error DecodeMediaData(const std::vector<unsigned char>& bytes,const MediaDataIde
     if(!output||!ValidMediaDataIdentity(id)) return Bad("invalid media-data identity");
     const bool pc386 = Pc386FloppyIdentity(id.core_id, id.unit);
     const bool gba = id.core_id == "mister.gba";
-    const bool gba_flash = gba && bytes.size() >= 116 + kGbaFlashLayout.size() &&
-        std::equal(kGbaFlashLayout.begin(), kGbaFlashLayout.end(), bytes.begin() + 116);
     const bool megacd = id.core_id == "mister.megacd";
     const bool pce = id.core_id == "mister.pce";
     const bool nes = id.core_id == "mister.nes";
@@ -249,8 +269,14 @@ Error DecodeMediaData(const std::vector<unsigned char>& bytes,const MediaDataIde
     const bool sram = id.core_id == "mister.megadrive";
     if (!gba && !megacd && !pce && !nes && !snes && !gb && !sram && id.core_id != "fes.pcxt-dos" && !pc386 && bytes.size() >= 8 && std::memcmp(bytes.data(), "FESTAPE1", 8) == 0) return DecodeTape(bytes, id, output);
     const bool pcxt = id.core_id == "fes.pcxt-dos";
-    const std::string& layout = gba ? (gba_flash ? kGbaFlashLayout : kGbaSramLayout) : megacd ? kMegaCdBramLayout : pce ? kPceBramLayout : nes ? kNesSramLayout : snes ? kSnesSramLayout : gb ? kGameBoySramLayout : sram ? kSramLayout : pcxt ? kPcxtLayout : pc386 ? kPc386Layout : kLayout;
-    if(bytes.size()<148+layout.size() || bytes.size()>kMaximumMediaDataBytes ||
+    if (bytes.size() < 148 || bytes.size() > kMaximumMediaDataBytes)
+        return Bad("invalid media-data envelope or size");
+    const auto size = Word(bytes,112) | (Word(bytes,114) << 16);
+    const auto gba_layout = size == kGbaEepromBytes ? MediaDataLayout::gba_eeprom :
+        size == kGbaFlashRtcBytes ? MediaDataLayout::gba_flash_rtc :
+        size == kGbaFlashBytes ? MediaDataLayout::gba_flash : MediaDataLayout::gba_sram;
+    const std::string& layout = gba ? GbaLayoutName(gba_layout) : megacd ? kMegaCdBramLayout : pce ? kPceBramLayout : nes ? kNesSramLayout : snes ? kSnesSramLayout : gb ? kGameBoySramLayout : sram ? kSramLayout : pcxt ? kPcxtLayout : pc386 ? kPc386Layout : kLayout;
+    if(bytes.size()<148+layout.size() ||
        std::memcmp(bytes.data(),gba ? "FESGBAR1" : megacd ? "FESMCBR1" : pce ? "FESPCBR1" : nes ? "FESNERM1" : snes ? "FESSNRM1" : gb ? "FESGBRM1" : sram ? "FESMDRM1" : pcxt ? "FESPCXT1" : pc386 ? "FES386F1" : "FESDISK1",8))
         return Bad("invalid media-data envelope or size");
     const auto sum=Hash(bytes.data(),bytes.size()-32);
@@ -259,14 +285,13 @@ Error DecodeMediaData(const std::vector<unsigned char>& bytes,const MediaDataIde
     if(!std::equal(core.begin(),core.end(),bytes.begin()+8)||!std::equal(game.begin(),game.end(),bytes.begin()+40)||
        !std::equal(base.begin(),base.end(),bytes.begin()+72)||Word(bytes,104)!=id.unit)
         return Incompatible("media-data identity mismatch");
-    const auto size=Word(bytes,112)|(Word(bytes,114)<<16);
     const auto minor=gba || megacd || pce || nes || snes || gb || sram || pcxt || pc386 || size==kAtariStDiskBytes ? 0u : 1u;
     if(Word(bytes,106)!=1||Word(bytes,108)!=minor||Word(bytes,110)!=layout.size()||
-       (gba ? size != (gba_flash ? kGbaFlashBytes : kGbaBackupBytes) : megacd ? size != kMegaCdBackupBytes : pce ? size != kPceBackupBytes : nes ? size != kNesBackupBytes : snes ? size != kSnesBackupBytes : gb ? size != kGameBoyBackupBytes : sram ? size != kMegaDriveBackupBytes : pcxt ? size != generated::FesComputerPcxtFloppyBytes : pc386 ? !PcFloppySizeAdmitted(size) : !InferAtariStGeometry(size)) ||
+       (gba ? size != GbaLayoutSize(gba_layout) : megacd ? size != kMegaCdBackupBytes : pce ? size != kPceBackupBytes : nes ? size != kNesBackupBytes : snes ? size != kSnesBackupBytes : gb ? size != kGameBoyBackupBytes : sram ? size != kMegaDriveBackupBytes : pcxt ? size != generated::FesComputerPcxtFloppyBytes : pc386 ? !PcFloppySizeAdmitted(size) : !InferAtariStGeometry(size)) ||
        bytes.size()!=148+layout.size()+size ||
        !std::equal(layout.begin(),layout.end(),bytes.begin()+116)) return Incompatible("media-data layout mismatch");
     MediaDiskRecord record; record.identity=id;
-    if (gba) record.layout = gba_flash ? MediaDataLayout::gba_flash : MediaDataLayout::gba_sram;
+    if (gba) record.layout = gba_layout;
     if (megacd) record.layout = MediaDataLayout::megacd_bram;
     if (pce) record.layout = MediaDataLayout::pce_bram;
     if (nes) record.layout = MediaDataLayout::nes_sram;
@@ -276,6 +301,7 @@ Error DecodeMediaData(const std::vector<unsigned char>& bytes,const MediaDataIde
     if (pcxt) record.layout = MediaDataLayout::pcxt_floppy;
     if (pc386) record.layout = MediaDataLayout::pc386_floppy;
     record.bytes.assign(bytes.begin()+116+layout.size(),bytes.end()-32);
+    if (record.layout == MediaDataLayout::gba_flash_rtc && !HasGbaRtcFooter(record.bytes)) return Bad("invalid GBA RTC sector");
     record.revision=Sha256Hex(Hash(bytes.data(),bytes.size())); *output=std::move(record); return {};
 }
 MediaDataFile::MediaDataFile(int directory, MediaDataIdentity id)

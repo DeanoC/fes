@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"syscall"
 	"testing"
@@ -529,7 +530,7 @@ func TestRejectedUploadsLeaveSelectionAndImages(t *testing.T) {
 		t.Fatal("non ext4 accepted")
 	}
 	after, e := s.Status()
-	if e != nil || before != after {
+	if e != nil || !reflect.DeepEqual(before, after) {
 		t.Fatalf("selection changed %+v -> %+v %v", before, after, e)
 	}
 	if _, e = s.Verify(f.ImageSHA256); e != nil {

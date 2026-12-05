@@ -311,8 +311,9 @@ the installed `mister.megacd` package and combines its disc with the
 configured `firmware.mega_cd_bios` before sending it to the target.
 The runtime selects the Mega-CD drive and backup protocol for this package.
 
-Writable PC/XT library floppy launches send the exact immutable 360 KiB start
-disk with the package: a format-2 package on its own, or a format-3 package
+Writable PC/XT library floppy launches (any package requiring
+`fes.media.pcxt-floppy` and `fes.media.pcxt-floppy-write` 1.0; the core ID is
+not checked) send the exact immutable 360 KiB start disk with the package: a format-2 package on its own, or a format-3 package
 (the DE25 PC/XT) as a firmware upload with the start disk alongside the linked
 firmware ROM in the same ROM input. The start disk is the entry's selected disk
 or, without one, the FreeDOS boot disk the host bundles. The target seals and validates both
@@ -2407,7 +2408,9 @@ removal of unreferenced images after an upload has been verified. When the
 release volume is short, the upload is verified on the mounted FESDATA3
 volume, or a directory bind-mounted from it, before any image is deleted.
 tmpfs and ramfs are not used. Factory, known-good, previous, pending, trial,
-the `boot.json` image, and loop-backed images in the release store stay. A
+confirmed, the `boot.json` image and its fallback sidecar, images pinned in the
+checksummed `kept.json` sidecar, and loop-backed images in the release store stay;
+`POST /v1/update/delete` only removes unprotected stored images. A
 volume that is still too small, or that has nowhere outside itself to verify
 the upload, fails the stage with HTTP 507 `UPDATE_NO_SPACE`
 (`insufficient release storage`). Without a qualifying spill no images are
@@ -4234,7 +4237,9 @@ bytes. The pinned MiSTer profiles declare 1..4194304 bytes for Mega Drive,
 32768..4194304 bytes for SNES, 24592..40976 bytes for NES, and
 8192..1048576 bytes for PC Engine HuCards. Game Boy Advance streams accept
 an unbound 32 KiB diagnostic, an 8 MiB library cartridge with SRAM, or an
-8 or 16 MiB library cartridge with 128 KiB Flash and no RTC.
+8 or 16 MiB library cartridge with 128 KiB Flash or EEPROM. The runtime
+also admits 16 MiB Flash-plus-RTC cartridges in the Pokémon Ruby, Sapphire,
+and Emerald families. Tenfoot uses the same launch and Stop path.
 Game Boy, Game Boy Advance, SNES, NES, and PC Engine library launches bind
 the ROM digest and game ID for persistent cartridge or console backup memory.
 The runtime checks the exact cartridge header and ROM length. Unknown
@@ -4594,9 +4599,11 @@ A writable format-3 ST library launch may omit the disk and boot to GEM with
 an empty drive A. Required floppy interfaces declare hardware support, not a
 requirement to insert media. The library can also format a blank FAT12 `.st`
 (`POST /api/v1/library/atari-st-disks`) and bind it as that title's drive A.
-Binding requires a format-3 `fes.atari-st` firmware package with `fes.computer`
-1.0 and required base and writable floppy interfaces. Store-only creation does
-not inspect or require a package.
+Binding requires a format-3 firmware package with `fes.computer` 1.0 and
+required `fes.media.atari-st-floppy` and `fes.media.atari-st-floppy-write` 1.0.
+The launch path selects on those interfaces, not on the core ID; the disk
+shelves below are still keyed by core ID. Store-only creation does not inspect
+or require a package.
 The disk shelves (`/api/v1/library/disk-shelves/{core_id}`), one each for
 the Atari ST and the PC/XT, list the disks made on the kit and the game disks
 with saved changes, and make, copy, revert, rename and delete them. A family

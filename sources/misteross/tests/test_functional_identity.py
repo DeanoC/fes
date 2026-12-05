@@ -9,7 +9,7 @@ import unittest
 from unittest.mock import patch
 
 from scripts import build_fes_coleco_oss as coleco
-from scripts.export_core_package import build_identity, PackageExportError
+from scripts.export_core_package import MAX_BUILD_RECORD_SIZE, PackageExportError, build_identity
 from scripts.input_identity import input_role
 from scripts.functional_execution import _gpu_machine_files, execution_environment, execution_digest
 from scripts.fes_build_common import _run_tool
@@ -41,7 +41,7 @@ class FunctionalColecoTests(unittest.TestCase):
                 return coleco.create_build_record(root, "https://example.invalid/source", git("rev-parse", "HEAD"),
                     {"yosys": "test"}, identity_version=2, execution=execution)
             before = record()
-            self.assertLess(len(before), 65536)
+            self.assertLessEqual(len(before), MAX_BUILD_RECORD_SIZE)
             (root / "README.md").write_text("Unrelated docs")
             git("add", "README.md")
             git("commit", "-qm", "docs")

@@ -9,17 +9,23 @@ a free slot.
         Hold a slot of this host's pool for E while COMMAND runs. For a shell
         script, a manual quartus_sh, or a script whose bytes cannot change.
 
-    quartus_jobs.py pick --edition E
+    quartus_jobs.py pick --edition E [--needs-vendor de25]
         Probe both build hosts and print the one to use: free slots first,
         then the most available memory. Reads /proc/locks, so it contends for
-        nothing.
+        nothing. --needs-vendor de25 (or FES_QUARTUS_NEEDS_VENDOR=de25) requires
+        the Terasic resource zip on a burst host before that host is chosen.
 
-    quartus_jobs.py remote --edition E [--host auto|HOST] [--commit REV] [--label L] -- COMMAND...
+    quartus_jobs.py remote --edition E [--host auto|HOST] [--commit REV] [--label L] [--needs-vendor de25] -- COMMAND...
         Check a pushed commit out, clean, into a new run directory under
         /data/projects/fes-quartus on the chosen host and run COMMAND there
         from sources/misteross, under `run`. In COMMAND, `{run}` becomes a new run directory on /data and
         `{cache}` that host's toolchain cache. Output goes on /data, never to
-        /tmp (Powerboat's /tmp is a shared tmpfs). The current run stays intact
+        /tmp (Powerboat's /tmp is a shared tmpfs). A job that unpacks the DE25
+        Terasic zip declares that with --needs-vendor de25, with
+        FES_QUARTUS_NEEDS_VENDOR=de25, or with QUARTUS_NEEDS_VENDOR = "de25"
+        in the producer file the command names. Hash-sealed entrypoints are
+        listed in the central registry below. The command path is not guessed.
+        The current run stays intact
         until returned to its caller; later automatic pruning preserves
         `package/`, final bitstreams, logs and reports while slimming it.
 
@@ -41,6 +47,7 @@ import argparse
 import contextlib
 import fcntl
 from datetime import datetime, timezone
+import hashlib
 import json
 import math
 import os
@@ -74,6 +81,16 @@ QUARTUS_ROOTS = {"lite": "~/intelFPGA_lite/17.0/quartus", "pro": "/data/altera_p
 TOOLCHAIN_CACHES = {"powerboat": "~/fes/out/cache/misteross-toolchains",
                     "chip-30x0-ai-dev": "~/fes-toolchain-cache",
                     "fes-gcp-burst": "~/fes-toolchain-cache"}
+# DE25 producers authenticate the Terasic resource zip against both board
+# locks. sync-from-powerboat.sh installs that exact file here.
+DE25_VENDOR_DIR = "/data/fes-vendor/de25"
+DE25_VENDOR_LOCKS = (
+    "sources/misteross/boards/de25nano/display/vendor.lock.toml",
+    "sources/misteross/boards/de25nano/hps/vendor.lock.toml",
+)
+# Hosts whose vendor zip was checked and does not match the lock.
+# An unreachable host is not recorded: the wake path may still reach it.
+_VENDOR_BLOCK: dict[str, str] = {}
 PROJECTS = "/data/projects/fes-quartus"
 RUNS_ROOT = Path(PROJECTS) / "runs"
 PRUNE_KEEP_LAST = 10
@@ -233,6 +250,210 @@ def active_burst_hosts() -> tuple[str, ...]:
     return tuple(host for host in BURST_HOSTS if env_enabled or gcp_burst.configured_for_host(host) is not None)
 
 
+def _vendor_archive_pin(path: Path) -> tuple[str, str]:
+    data = tomllib.loads(path.read_text(encoding="utf-8"))
+    archive = data.get("archive")
+    if not isinstance(archive, dict):
+        raise ValueError(f"{path} has no archive table")
+    filename, digest = archive.get("file"), archive.get("sha256")
+    if not isinstance(filename, str) or re.fullmatch(r"[A-Za-z0-9._-]+", filename) is None:
+        raise ValueError(f"{path} archive file name is unsafe")
+    if not isinstance(digest, str) or re.fullmatch(r"[0-9a-f]{64}", digest) is None:
+        raise ValueError(f"{path} archive sha256 is invalid")
+    return filename, digest
+
+
+def load_de25_vendor_archive(repo: Path | None = None) -> tuple[str, str]:
+    """Return ``(filename, sha256)`` of the DE25 Terasic resource zip.
+
+    The name and digest are read from the display and HPS ``vendor.lock.toml``
+    files. Those producers refuse a zip that does not match ``archive``.
+    """
+    root = REPO if repo is None else Path(repo)
+    pins = [_vendor_archive_pin(root / relative) for relative in DE25_VENDOR_LOCKS]
+    if any(pin != pins[0] for pin in pins[1:]):
+        raise ValueError("DE25 display and HPS vendor.lock.toml name different resource archives")
+    return pins[0]
+
+
+_NEEDS_VENDOR_ENV = "FES_QUARTUS_NEEDS_VENDOR"
+_VENDOR_NAME = "de25"
+_VENDOR_DECL = re.compile(r"""(?m)^QUARTUS_NEEDS_VENDOR\s*=\s*["']de25["']\s*(?:#.*)?$""")
+_VENDOR_ENTRYPOINTS = {
+    # These builders are hash-bound by build and proof records.
+    "boards/de25nano/display/build.py": "de25",
+    "boards/de25nano/dreamcast/build.py": "de25",
+    "boards/de25nano/hps/build.py": "de25",
+    "boards/de25nano/link-proof/build.py": "de25",
+    "boards/de25nano/scanout/build.py": "de25",
+    "boards/de25nano/zx81-hps/build.py": "de25",
+    "boards/de25nano/zx81/build.py": "de25",
+}
+
+
+def _command_python_files(command: list[str] | None) -> list[Path]:
+    """Python files named by a remote command, for an explicit vendor declaration."""
+    if not command:
+        return []
+    root = REPO / "sources" / "misteross"
+    found: list[Path] = []
+    skip = False
+    for index, part in enumerate(command):
+        if skip:
+            skip = False
+            continue
+        if not isinstance(part, str):
+            continue
+        if part == "-m" and index + 1 < len(command) and isinstance(command[index + 1], str):
+            module = command[index + 1]
+            skip = True
+            if module and not module.startswith("-"):
+                found.append(root / Path(*module.split(".")).with_suffix(".py"))
+            continue
+        if part.endswith(".py"):
+            path = Path(part)
+            found.append(path if path.is_absolute() else root / path)
+    return found
+
+
+def _declared_vendor(command: list[str] | None) -> str:
+    """Return a named or in-file vendor requirement for a command, else empty.
+
+    A command-named file may declare ``QUARTUS_NEEDS_VENDOR = "de25"`` or be
+    listed in ``_VENDOR_ENTRYPOINTS``. A path that merely contains "de25" does
+    not count, and a file that cannot be read is not treated as a declaration.
+    """
+    root = (REPO / "sources" / "misteross").resolve()
+    for candidate in _command_python_files(command):
+        try:
+            path = candidate.resolve()
+        except OSError:
+            continue
+        if root not in path.parents:
+            continue
+        registered = _VENDOR_ENTRYPOINTS.get(path.relative_to(root).as_posix())
+        if registered:
+            return registered
+        try:
+            text = path.read_text(encoding="utf-8")
+        except (OSError, UnicodeError):
+            continue
+        if _VENDOR_DECL.search(text):
+            return _VENDOR_NAME
+    return ""
+
+
+def resolve_vendor_need(needs_vendor: str | None = None, command: list[str] | None = None) -> str:
+    """The vendor archive this job declared: ``de25`` or ``""``.
+
+    ``--needs-vendor`` wins. Otherwise ``FES_QUARTUS_NEEDS_VENDOR``. Otherwise
+    the producer file the command names. An empty result means the job did
+    not declare one.
+    """
+    if needs_vendor is None:
+        env = os.environ.get(_NEEDS_VENDOR_ENV)
+        if env is not None and env.strip():
+            needs_vendor = env
+        else:
+            return _declared_vendor(command)
+    value = needs_vendor.strip().lower()
+    if not value:
+        return ""
+    if value != _VENDOR_NAME:
+        raise SystemExit(f"unknown vendor requirement {needs_vendor!r}; the only name is de25")
+    return value
+
+
+_VENDOR_CHECK = r"""
+import hashlib, sys
+path, digest = sys.argv[1], sys.argv[2]
+try:
+    hashed = hashlib.sha256()
+    with open(path, "rb") as stream:
+        for block in iter(lambda: stream.read(1024 * 1024), b""):
+            hashed.update(block)
+except OSError as error:
+    print("missing: %s" % error)
+    raise SystemExit(1)
+got = hashed.hexdigest()
+if got != digest:
+    print("sha256 %s != lock %s" % (got, digest))
+    raise SystemExit(1)
+print("ok")
+"""
+
+
+def burst_has_de25_vendor(host: str, timeout: float = 60) -> tuple[bool, str]:
+    """Whether *host* has the lock's Terasic zip at ``DE25_VENDOR_DIR``.
+
+    A false result does not raise: the caller logs it and leaves the host out.
+    This check is used for local and burst hosts. ``could not check`` means the host did not answer,
+    which is distinct from a present file with the wrong digest.
+    """
+    try:
+        filename, digest = load_de25_vendor_archive()
+    except (OSError, ValueError, tomllib.TOMLDecodeError) as error:
+        return False, f"cannot read vendor.lock.toml: {error}"
+    remote = f"{DE25_VENDOR_DIR}/{filename}"
+    if host == local_host():
+        try:
+            hashed = hashlib.sha256()
+            with open(remote, "rb") as stream:
+                for block in iter(lambda: stream.read(1024 * 1024), b""):
+                    hashed.update(block)
+        except OSError as error:
+            detail = f"missing: {error}"
+            return False, f"{remote} on {host} does not match vendor.lock.toml ({detail})"
+        got = hashed.hexdigest()
+        if got != digest:
+            detail = f"sha256 {got} != lock {digest}"
+            return False, f"{remote} on {host} does not match vendor.lock.toml ({detail})"
+        return True, ""
+
+    command = [*SSH, host, "python3", "-", remote, digest]
+    try:
+        result = subprocess.run(command, input=_VENDOR_CHECK, capture_output=True, text=True,
+                                timeout=max(timeout, 1))
+    except (subprocess.TimeoutExpired, OSError) as error:
+        return False, f"could not check {remote} on {host}: {error}"
+    if result.returncode != 0:
+        detail = (result.stdout or result.stderr).strip()[-300:] or f"exit {result.returncode}"
+        if "sha256 " in detail or "missing:" in detail:
+            return False, f"{remote} on {host} does not match vendor.lock.toml ({detail})"
+        return False, f"could not check {remote} on {host}: {detail}"
+    return True, ""
+
+
+def _burst_candidate_hosts(needs_de25: bool, timeout: float) -> tuple[str, ...]:
+    """Burst hosts eligible for this job.
+
+    A job that declares the DE25 vendor zip is eligible only when the VM
+    already holds the file named by vendor.lock.toml. A mismatch is logged
+    and the host is left out. An unreachable host is also left out here; the
+    wake path may try it once the VM answers. Local hosts are not candidates
+    for vendor jobs because the locked archive sync installs it only on burst
+    hosts.
+    """
+    hosts = active_burst_hosts()
+    if not needs_de25:
+        return hosts
+    chosen: list[str] = []
+    for host in hosts:
+        blocked = _VENDOR_BLOCK.get(host)
+        if blocked is not None:
+            continue
+        ok, reason = burst_has_de25_vendor(host, timeout=timeout)
+        if ok:
+            chosen.append(host)
+            continue
+        if reason.startswith("could not check "):
+            continue
+        _VENDOR_BLOCK[host] = reason
+        print(f"quartus_jobs: not picking {host} for this DE25 producer: {reason}; "
+              "waiting for an eligible burst host", file=sys.stderr, flush=True)
+    return tuple(chosen)
+
+
 def _wake_burst_host(host: str, deadline: float) -> bool:
     """Wake a configured GCE burst host if stopped; return True when SSH is ready."""
     config = gcp_burst.configured_for_host(host)
@@ -249,11 +470,15 @@ def _wake_burst_host(host: str, deadline: float) -> bool:
     return True
 
 
-def pick(edition: str, timeout: float = 60, *, allow_burst: bool = True) -> tuple[str | None, list[dict], bool]:
+def pick(edition: str, timeout: float = 60, *, allow_burst: bool = True,
+         command: list[str] | None = None, needs_vendor: str | None = None) -> tuple[str | None, list[dict], bool]:
     """The host to run an edition job on, every probe, and whether that host
     is ready: a free slot and the unreserved memory for one job. Local hosts
     are always preferred when ready; configured burst hosts are probed only
-    when no local host can admit the job."""
+    when no local host can admit the job. A job that declares
+    ``--needs-vendor de25`` runs only on a host whose Terasic resource zip
+    matches vendor.lock.toml."""
+    needs_de25 = resolve_vendor_need(needs_vendor, command) == _VENDOR_NAME
     probes = [probe(host, edition, timeout=timeout / len(LOCAL_HOSTS)) for host in LOCAL_HOSTS]
 
     def ready(p):
@@ -267,16 +492,51 @@ def pick(edition: str, timeout: float = 60, *, allow_burst: bool = True) -> tupl
             return True, is_local, p["free"], _admissible_kib(p)
         return False, is_local, 0, _admissible_kib(p)
 
-    ready_local = [p for p in probes if ready(p)]
+    ready_local = [] if needs_de25 else [p for p in probes if ready(p)]
+    eligible_local = []
+    if needs_de25:
+        for p in probes:
+            host = p["host"]
+            if host not in LOCAL_HOSTS or "error" in p:
+                continue
+            blocked = _VENDOR_BLOCK.get(host)
+            if blocked is not None:
+                print(f"quartus_jobs: not picking {host} for this DE25 producer: {blocked}",
+                      file=sys.stderr, flush=True)
+                continue
+            ok, reason = burst_has_de25_vendor(host, timeout=min(30.0, max(timeout, 1.0)))
+            if ok:
+                p["vendor_archive_ok"] = True
+                eligible_local.append(p)
+                continue
+            if not reason.startswith("could not check "):
+                _VENDOR_BLOCK[host] = reason
+            print(f"quartus_jobs: not picking {host} for this DE25 producer: {reason}",
+                  file=sys.stderr, flush=True)
+        ready_eligible_local = [p for p in eligible_local if ready(p)]
+        if ready_eligible_local:
+            best = max(ready_eligible_local, key=rank)
+            return best["host"], probes, True
     if ready_local:
         best = max(ready_local, key=rank)
         return best["host"], probes, True
 
     if allow_burst:
-        burst = active_burst_hosts()
+        burst = _burst_candidate_hosts(needs_de25, timeout=min(30.0, max(timeout, 1.0)))
         if burst:
             burst_timeout = min(10.0, max(timeout / len(burst), 1.0))
             probes.extend(probe(host, edition, timeout=burst_timeout) for host in burst)
+
+    if needs_de25:
+        eligible = [p for p in probes if p["host"] in BURST_HOSTS and "error" not in p]
+        eligible = [p for p in eligible if p["host"] not in _VENDOR_BLOCK]
+        for p in eligible:
+            p["vendor_archive_ok"] = True
+        eligible = eligible_local + eligible
+        if not eligible:
+            return None, probes, False
+        best = max(eligible, key=rank)
+        return best["host"], probes, ready(best)
 
     usable = [p for p in probes if "error" not in p]
     if not usable:
@@ -1128,7 +1388,8 @@ def resolve_pushed(revision: str) -> str:
 
 def remote_script(*, commit: str, host: str, home: str, edition: str, label: str,
                   command: list[str], stamp: str, origin: str,
-                  cap_minutes: float = DEFAULT_CAP_MINUTES, deadline_epoch: float | None = None) -> tuple[str, str]:
+                  cap_minutes: float = DEFAULT_CAP_MINUTES, deadline_epoch: float | None = None,
+                  needs_vendor: str | None = None) -> tuple[str, str]:
     """The shell program that checks commit out into a new run directory and
     runs command under the lease there, and that directory.
 
@@ -1180,6 +1441,8 @@ def remote_script(*, commit: str, host: str, home: str, edition: str, label: str
         f'test "$(git rev-parse HEAD)" = {q(commit)} && test -z "$(git status --porcelain)"',
         f"export QUARTUS_ROOTDIR={q(expand(QUARTUS_ROOTS[quartus_tools.edition_class(edition)]))}",
         f"export FES_TOOLCHAIN_CACHE_ROOT={q(cache)}",
+        *([f"export FES_DE25_VENDOR_ARCHIVE={q(DE25_VENDOR_DIR + '/' + load_de25_vendor_archive()[0])}"]
+          if resolve_vendor_need(needs_vendor, command) == _VENDOR_NAME else []),
         f"export FES_QUARTUS_RUN_DIR={q(run_dir)}",
         *[f"export {name}={q(os.environ[name])}" for name in
           (PRUNE_ENV, PRUNE_KEEP_LAST_ENV, PRUNE_MAX_AGE_ENV) if name in os.environ],
@@ -1200,35 +1463,85 @@ def url_has_credentials(url: str) -> bool:
 
 
 def _select_host(edition: str, asked: str, deadline: float, label: str, command: list[str],
-                 commit: str, *, allow_burst: bool = True):
+                 commit: str, *, allow_burst: bool = True, needs_vendor: str | None = None):
     """(host, probes) once a host is ready, or the exit code when the cap ran
     out or no host answered (both notified)."""
     host = asked
     woke: set[str] = set()
+    burst_allowed = allow_burst
+    needs_de25 = resolve_vendor_need(needs_vendor, command) == _VENDOR_NAME
+    requirement = _VENDOR_NAME if needs_de25 else ""
     while True:
         left = max(deadline - time.monotonic(), 1)
         if asked == "auto":
-            host, probes, ready = pick(edition, timeout=min(60, left), allow_burst=allow_burst)
-            if not ready and allow_burst:
+            host, probes, ready = pick(edition, timeout=min(60, left), allow_burst=burst_allowed,
+                                        command=command, needs_vendor=requirement)
+            can_wake_for_vendor = (burst_allowed and any(
+                bhost not in _VENDOR_BLOCK for bhost in active_burst_hosts()))
+            if (needs_de25 and host is None and
+                    not any(p.get("vendor_archive_ok") for p in probes) and not can_wake_for_vendor):
+                print("quartus_jobs: no build host has the locked DE25 vendor archive; "
+                      f"install it at {DE25_VENDOR_DIR} on a local host or configure an eligible burst host",
+                      file=sys.stderr, flush=True)
+                return 2
+            if not ready and burst_allowed:
                 for bhost in active_burst_hosts():
-                    if bhost in woke:
+                    if bhost in woke or (needs_de25 and bhost in _VENDOR_BLOCK):
                         continue
                     bprobe = next((p for p in probes if p["host"] == bhost), None)
                     if bprobe is not None and "error" not in bprobe:
                         continue
                     woke.add(bhost)
-                    if _wake_burst_host(bhost, deadline):
-                        refreshed = probe(bhost, edition, timeout=min(30, max(deadline - time.monotonic(), 1)))
-                        probes = [p for p in probes if p["host"] != bhost] + [refreshed]
-                        if is_ready(refreshed, edition):
-                            host, ready = bhost, True
-                            break
+                    if not _wake_burst_host(bhost, deadline):
+                        continue
+                    if needs_de25:
+                        ok, reason = burst_has_de25_vendor(
+                            bhost, timeout=min(30, max(deadline - time.monotonic(), 1)))
+                        if not ok:
+                            if not reason.startswith("could not check "):
+                                _VENDOR_BLOCK[bhost] = reason
+                            print(f"quartus_jobs: not picking {bhost} for this DE25 producer: {reason}; "
+                                  "waiting for an eligible burst host", file=sys.stderr, flush=True)
+                            continue
+                    refreshed = probe(bhost, edition, timeout=min(30, max(deadline - time.monotonic(), 1)))
+                    probes = [p for p in probes if p["host"] != bhost] + [refreshed]
+                    if is_ready(refreshed, edition):
+                        host, ready = bhost, True
+                        break
         else:
+            if asked in _VENDOR_BLOCK and needs_de25:
+                print(f"quartus_jobs: not picking {asked} for this DE25 producer: {_VENDOR_BLOCK[asked]}; "
+                      "waiting for an eligible burst host", file=sys.stderr, flush=True)
+                asked, burst_allowed = "auto", False
+                continue
             probes = [probe(asked, edition, timeout=min(60, left))]
             if "error" in probes[0] and asked in BURST_HOSTS and asked not in woke:
                 woke.add(asked)
                 if _wake_burst_host(asked, deadline):
                     probes = [probe(asked, edition, timeout=min(30, max(deadline - time.monotonic(), 1)))]
+            if asked in BURST_HOSTS and needs_de25:
+                if "error" in probes[0]:
+                    print(f"quartus_jobs: not picking {asked} for this DE25 producer: {probes[0]['error']}; "
+                          "waiting for an eligible burst host", file=sys.stderr, flush=True)
+                    asked, burst_allowed = "auto", False
+                    continue
+                ok, reason = burst_has_de25_vendor(
+                    asked, timeout=min(30, max(deadline - time.monotonic(), 1)))
+                if not ok:
+                    if not reason.startswith("could not check "):
+                        _VENDOR_BLOCK[asked] = reason
+                    print(f"quartus_jobs: not picking {asked} for this DE25 producer: {reason}; "
+                          "waiting for an eligible burst host", file=sys.stderr, flush=True)
+                    asked, burst_allowed = "auto", False
+                    continue
+            if asked in LOCAL_HOSTS and needs_de25:
+                ok, reason = burst_has_de25_vendor(
+                    asked, timeout=min(30, max(deadline - time.monotonic(), 1)))
+                if not ok:
+                    print(f"quartus_jobs: refusing {asked} for this DE25 producer: {reason}; "
+                          f"the locked archive must be installed at {DE25_VENDOR_DIR}",
+                          file=sys.stderr, flush=True)
+                    return 2
             ready = is_ready(probes[0], edition)
         if all("error" in p for p in probes):
             print("quartus_jobs: no build host answered: " + "; ".join(p["error"] for p in probes),
@@ -1274,7 +1587,8 @@ def _dispatch(target: list[str], script: str = "") -> subprocess.Popen:
 
 
 def remote(edition: str, host: str, revision: str, label: str, command: list[str],
-           cap_minutes: float = DEFAULT_CAP_MINUTES, *, allow_burst: bool = True) -> int:
+           cap_minutes: float = DEFAULT_CAP_MINUTES, *, allow_burst: bool = True,
+           needs_vendor: str | None = None) -> int:
     if not command:
         raise SystemExit("remote needs a command after --")
     commit = resolve_pushed(revision)
@@ -1296,7 +1610,9 @@ def remote(edition: str, host: str, revision: str, label: str, command: list[str
     # A signal while choosing a host ends the call as a notified cancellation.
     choosing = {sig: signal.signal(sig, interrupt) for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)}
     try:
-        selected = _select_host(edition, asked, deadline, label, command, commit, allow_burst=allow_burst)
+        requirement = resolve_vendor_need(needs_vendor, command)
+        selected = _select_host(edition, asked, deadline, label, command, commit, allow_burst=allow_burst,
+                                needs_vendor=requirement)
     except Cancelled as cancelled:
         notify({"host": None, "edition": edition, "label": label, "command": command, "commit": commit,
                 "finished_utc": datetime.now(timezone.utc).isoformat(), "status": "cancelled",
@@ -1319,7 +1635,8 @@ def remote(edition: str, host: str, revision: str, label: str, command: list[str
     deadline_epoch = time.time() + remaining * 60
     script, run_dir = remote_script(commit=commit, host=host, home=chosen["home"], edition=edition,
                                     label=label, command=command, stamp=stamp, origin=origin,
-                                    cap_minutes=remaining, deadline_epoch=deadline_epoch)
+                                    cap_minutes=remaining, deadline_epoch=deadline_epoch,
+                                    needs_vendor=requirement)
     target = ["bash", "-s"] if host == local_host() else [*SSH, host, "bash -s"]
     cancelled: list[int] = []
 
@@ -1396,6 +1713,10 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_argument("--edition", choices=editions, required=True)
     sub.add_argument("--json", action="store_true")
     sub.add_argument("--no-burst", action="store_true", help="probe local build hosts only")
+    sub.add_argument("--needs-vendor", choices=("de25",), default=None,
+                     help="require this vendor archive on a burst host "
+                          "(also FES_QUARTUS_NEEDS_VENDOR; unpacking producers declare "
+                          "QUARTUS_NEEDS_VENDOR = \"de25\", sealed entrypoints are registered)")
     sub = commands.add_parser("prune", help="prune or slim completed Quartus run directories")
     sub.add_argument("--runs-root", type=Path, default=Path(os.environ.get("FES_QUARTUS_RUNS_ROOT", RUNS_ROOT)))
     sub.add_argument("--keep-last", type=int, default=PRUNE_KEEP_LAST,
@@ -1419,6 +1740,10 @@ def main(argv: list[str] | None = None) -> int:
             sub.add_argument("--commit", default="HEAD")
             sub.add_argument("--no-burst", action="store_true",
                              help="wait for local build hosts instead of spilling to a cloud burst host")
+            sub.add_argument("--needs-vendor", choices=("de25",), default=None,
+                             help="require this vendor archive on a burst host "
+                                  "(also FES_QUARTUS_NEEDS_VENDOR; unpacking producers declare "
+                                  "QUARTUS_NEEDS_VENDOR = \"de25\", sealed entrypoints are registered)")
         sub.add_argument("command", nargs=argparse.REMAINDER)
     args = parser.parse_args(argv)
     command = getattr(args, "command", [])
@@ -1427,9 +1752,11 @@ def main(argv: list[str] | None = None) -> int:
     if args.action == "status":
         return status(args.edition)
     if args.action == "pick":
-        host, probes, ready = pick(args.edition, allow_burst=not args.no_burst)
+        host, probes, ready = pick(args.edition, allow_burst=not args.no_burst,
+                                   needs_vendor=args.needs_vendor)
         if host is None and not args.json:
-            raise SystemExit("no build host answered: " + "; ".join(p["error"] for p in probes))
+            errors = "; ".join(p["error"] for p in probes if "error" in p)
+            raise SystemExit("no eligible build host" + (f": {errors}" if errors else ""))
         print(json.dumps({"host": host, "ready": ready, "probes": probes}, indent=2) if args.json
               else host + ("" if ready else " (no host ready: a remote job would wait)"))
         return 0
@@ -1450,7 +1777,7 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"quartus_jobs: skipped {entry['path']}: {entry['reason']}")
         return 0
     return remote(args.edition, args.host, args.commit, args.label, command, args.cap_minutes,
-                  allow_burst=not args.no_burst)
+                  allow_burst=not args.no_burst, needs_vendor=getattr(args, "needs_vendor", None))
 
 
 if __name__ == "__main__":

@@ -96,26 +96,40 @@ SHARED_PLL = ('boards/de25nano/machine/machine_pll.ip', '52890ca22dea5743d009dc5
 PCXT_PLL = ('boards/de25nano/pcxt/machine_pll.ip', '926daec94bdc3e30886675f992a53d1f9b3a4a495dfb7bd516e6ae1ded2ce3ca')
 MACHINE_PLLS = {'fes.spectrum': SHARED_PLL, 'fes.spectrum128': SHARED_PLL, 'fes.spectrum-plus3': SHARED_PLL,
                 'fes.pentagon': SHARED_PLL, 'fes.atari-st': SHARED_PLL, 'fes.c64': SHARED_PLL,
-                'fes.pcxt-dos': PCXT_PLL, 'fes.ramtest': SHARED_PLL}
-PER_MODEL_PLLS = {'fes.pc386': 'boards/de25nano/pc386/model_clocks.py'}
+                'fes.pcxt-dos': PCXT_PLL}
+PER_MODEL_PLLS = {'fes.pc386': 'boards/de25nano/pc386/model_clocks.py',
+                  'fes.ramtest': 'boards/de25nano/ramtest_managed/model_clocks.py'}
 # The board writes every machine's PLL IP into its project as this file.
 COMPILED_PLL = 'machine_pll.ip'
 
 
-def machine_pll(params):
-    """The pinned PLL IP (path, SHA-256) of a record's core and model, or None."""
-    if params.get('core_id') in MACHINE_PLLS:
-        return MACHINE_PLLS[params['core_id']]
+def model_clock(params):
+    """A per-model machine's pins for the record's model (its model_clocks.py entry), or None."""
     if params.get('core_id') not in PER_MODEL_PLLS:
         return None
     path = Path(__file__).resolve().parents[3] / PER_MODEL_PLLS[params['core_id']]
     spec = importlib.util.spec_from_file_location('de25_audio_reference_model_clocks', path)
     clocks = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(clocks)
-    entry = clocks.MODEL_CLOCKS.get(params.get('model'))
+    return clocks.MODEL_CLOCKS.get(params.get('model'))
+
+
+def machine_pll(params):
+    """The pinned PLL IP (path, SHA-256) of a record's core and model, or None."""
+    if params.get('core_id') in MACHINE_PLLS:
+        return MACHINE_PLLS[params['core_id']]
+    entry = model_clock(params)
     if entry is None:
         return None
     return str(Path(PER_MODEL_PLLS[params['core_id']]).with_name(entry['pll_ip'])), entry['pll_ip_sha256']
+
+
+def machine_pll_outputs(params):
+    """The PLL outputs beside the audio wiring, as machine/board.py writes them: a per-model
+    machine's model names its own (none when it names none)."""
+    if params.get('core_id') in PER_MODEL_PLLS:
+        return (model_clock(params) or {}).get('pll_outputs', '')
+    return MACHINE_PLL_OUTPUTS.get(params['core_id'], '')
 # The PLL outputs beside the audio wiring, as machine/board.py writes them.
 MACHINE_PLL_OUTPUTS = {'fes.pcxt-dos': ('.outclk_2(machine_sdram_clk_forward), '
                                         '.outclk_3(machine_sdram_clk_handoff), '
@@ -201,7 +215,7 @@ def eligible_machine(directory, record):
     text = ' '.join(top.read_text().split())
     wiring = '''machine_pll fes_machine_pll (
       .refclk(CLOCK1_50), .rst(!top_reset_n), .outclk_0(machine_clk), .outclk_1(machine_audio_clk),
-      ''' + MACHINE_PLL_OUTPUTS.get(params['core_id'], '') + '''
+      ''' + machine_pll_outputs(params) + '''
       .locked(machine_pll_locked) );
       fes_de25_machine_audio fes_audio_inst (
       .source_clk(machine_clk), .audio_clk(machine_audio_clk), .locked(machine_pll_locked),

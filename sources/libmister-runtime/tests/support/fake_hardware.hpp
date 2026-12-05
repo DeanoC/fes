@@ -20,6 +20,11 @@ namespace mister_test {
 
 class FakeHardware final : public mister::Hardware {
 public:
+	mister::Error DuplicateNativeCaptureWindow(int*) override
+	{
+		return {mister::ErrorCode::unsupported_target, "no DE25 capture window in fake hardware", "capture"};
+	}
+
 	FakeHardware();
 	void SetFaultSink(mister::HardwareFaultSink*) override;
 	mister::HardwareResult LoadIdle() override;
@@ -122,6 +127,14 @@ public:
 		if (on_restore_input) on_restore_input();
 		return restore_input_result;
 	}
+	mister::Error PrepareDreamcast(mister::AdmittedCorePackage*, const mister::DreamcastLaunchFiles& files) override {
+		++dreamcast_prepare_calls;
+		dreamcast_launch_files = files;
+		return dreamcast_prepare_result;
+	}
+	int dreamcast_prepare_calls = 0;
+	mister::DreamcastLaunchFiles dreamcast_launch_files;
+	mister::Error dreamcast_prepare_result;
 	mister::Error AdmitCorePackage(const std::string&, const std::string&,
 		std::unique_ptr<mister::AdmittedCorePackage>*) override;
 	mister::Error AdmitCoreComposition(const std::string&, const std::string&,

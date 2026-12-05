@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 """Build the DE25 managed board-SDRAM tester; never program hardware."""
+
+QUARTUS_NEEDS_VENDOR = "de25"
 from pathlib import Path
 import sys
 
@@ -13,7 +15,10 @@ RECIPE = 'boards/de25nano/producers/build_ramtest_package.py'
 MACHINE = Machine(
     recipe=RECIPE, directory='ramtest_managed', core_id='fes.ramtest', rom_id=None,
     name='RAM Tester', version='1.0.0', interfaces=(),
-    descriptions={'sdram': 'DE25 128 MiB board SDRAM test; both LPDDR banks are not tested'})
+    descriptions={'sdram': 'DE25 128 MiB board SDRAM test; both LPDDR banks are not tested',
+                  'sdram100c2': 'DE25 128 MiB board SDRAM test at 100 MHz, CAS 2; both LPDDR banks are not tested',
+                  'sdram100c3': 'DE25 128 MiB board SDRAM test at 100 MHz, CAS 3; both LPDDR banks are not tested',
+                  'sdram133c3': 'DE25 128 MiB board SDRAM test at 133.333 MHz, CAS 3; both LPDDR banks are not tested'})
 
 
 def _require_clean_source(root, *, identity_version=2, pinned_inputs=(RECIPE, ABI)):

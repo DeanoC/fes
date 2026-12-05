@@ -6,6 +6,8 @@ KERNAL, character and 1541 ROMs are not part of the package: they are
 uploaded at launch as one 36 KiB image.
 """
 from __future__ import annotations
+
+QUARTUS_NEEDS_VENDOR = "de25"
 from pathlib import Path
 import sys
 

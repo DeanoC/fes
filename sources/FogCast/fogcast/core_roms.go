@@ -306,9 +306,10 @@ func (s *Service) romLaunchSource(ctx context.Context, entry catalog.CoreEntry, 
 	source := coreLoadSource{size: transport.Size(), body: transport.Reader(), entry: &entry, romID: selected.ROMID, romMediaID: selected.MediaID, slotComposition: transport.SlotComposition, partsComposition: transport.PartsComposition}
 	if protocol.DeclaresPcxtMachine(descriptor) {
 		source.machine = &protocol.LibraryMachineBinding{GameID: entry.GameID}
+		source.pcxtFloppy = true
 	}
 	source.initialMedia = initial
-	if descriptor.Format == 3 && (descriptor.Core.ID == "fes.atari-st" || initial != nil && descriptor.Core.ID == pcxtCoreID) {
+	if descriptor.Format == 3 && (corepackage.DeclaresAtariStFloppy(descriptor) || initial != nil && corepackage.DeclaresWritablePcxtFloppy(descriptor)) {
 		source.activationBudget = 300 * time.Second
 	}
 	if descriptor.Format == 4 {
@@ -379,13 +380,13 @@ func (s coreLoadSource) matchesLoadedIdentity(status *protocol.CorePackageStatus
 	}
 	if s.initialMedia != nil {
 		u, ok := protocol.MediaUnit(status, s.initialMedia.Unit)
-		expected, core := protocol.AtariStFloppyInterface(), "fes.atari-st"
+		expected := protocol.AtariStFloppyInterface()
 		if s.initialMedia.InterfaceID == protocol.PcxtFloppyInterface().ID {
-			expected, core = protocol.PcxtFloppyInterface(), "fes.pcxt-dos"
+			expected = protocol.PcxtFloppyInterface()
 		} else if s.initialMedia.InterfaceID != "" && s.initialMedia.InterfaceID != expected.ID {
 			return false
 		}
-		if !ok || status.CoreID != core || u.Interface != expected || !protocol.PersistentMediaUnitCapable(status, u) || u.State != protocol.MediaUnitReady || status.PersistenceMode != "persistent" || u.Persistence == nil || !u.Persistence.Valid() || u.Persistence.GameID != s.initialMedia.GameID || u.Persistence.BaseMediaID != s.initialMedia.BaseMediaID {
+		if !ok || u.Interface != expected || !protocol.PersistentMediaUnitCapable(status, u) || u.State != protocol.MediaUnitReady || status.PersistenceMode != "persistent" || u.Persistence == nil || !u.Persistence.Valid() || u.Persistence.GameID != s.initialMedia.GameID || u.Persistence.BaseMediaID != s.initialMedia.BaseMediaID {
 			return false
 		}
 	}
@@ -402,8 +403,8 @@ func (s coreLoadSource) matchesLoadedIdentity(status *protocol.CorePackageStatus
 				u.Persistence == nil || u.Persistence.Mode != "persistent" || u.Persistence.GameID != s.machine.GameID || u.Persistence.BaseMediaID != disk.SHA256 {
 				return false
 			}
-		} else if status.CoreID == "fes.pcxt-dos" || (s.entry != nil && s.entry.CoreID == "fes.pcxt-dos") {
-			if status.CoreID != "fes.pcxt-dos" || !ok || u.Interface != protocol.PcxtFloppyInterface() || status.PersistenceMode != "persistent" ||
+		} else if s.pcxtFloppy {
+			if !ok || u.Interface != protocol.PcxtFloppyInterface() || status.PersistenceMode != "persistent" ||
 				(s.initialMedia == nil && (u.State != protocol.MediaUnitEmpty || u.Persistence != nil)) {
 				return false
 			}
