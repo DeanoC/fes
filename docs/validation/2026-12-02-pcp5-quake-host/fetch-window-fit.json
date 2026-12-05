@@ -49,6 +49,31 @@
         "sta_report_sha256": "41120c74156ebb06bbf3de236d98afc886472e782ba3818fa9c9af7b5b5e347c",
         "leased_result_sha256": "32da6280ee12f6d1e97736550c9fb6f046a5362632e0f68ef7001e2cdc5bcd8d"
       }
+    },
+    {
+      "revision": "4faa4dc682e93cff4819e78d0d2897ef6a79f66d",
+      "result": "not-run-lease-cap",
+      "lease_cap_minutes": 100,
+      "clock_hz": 61437908,
+      "routed": false,
+      "prior_offset_mux_removed": true,
+      "preparation": {
+        "directory": "/data/projects/fes-pcp5-front-recovery/4faa4dc682/seed2",
+        "record_sha256": "f59be9188cf4ef0d3f32b6d3cb25f49e4789e282284d9613b501d40a300d8e5c"
+      },
+      "lease": {
+        "directory": "/data/projects/fes-pcp5-front-recovery/4faa4dc682/lease",
+        "result_sha256": "7b2e9060946a52b0469724a6bbb1d18bfe96038352c7a80c33b40d4fb0cbe8c2"
+      },
+      "host_evidence": {
+        "directory": "/home/deano/fes/out/cache/pcp5-front-recovery",
+        "identical_replay_rows_to_first_attempt": 12,
+        "sha256": {
+          "onehot-final.log": "bfb00aad9f9815c6f964ef3a56f36dcb5124837e44241c95745d48163e112398",
+          "onehot-final-no-wait.log": "2d82bed1563288c171a30bcfba34ac2b10f4f207a0541a9110ffd99b8dc5ee9b",
+          "onehot-focused.log": "776269c9b9ef528c99e39c6d7fc7fdf749b6085e1f657a7820c383b12c7f7c18"
+        }
+      }
     }
   ]
 }
