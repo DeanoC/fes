@@ -332,7 +332,19 @@ Both BUILD_IDs and bitstreams differ from the `4668cc6f` builds. Comparing the
 R52 build-input records, the only source input that changed is
 `boards/de25nano/producers/build_machine_package.py`, which the producer
 imports. It is in the record's closure, so it moves the design identity. B2
-and B3 hold at the merged head. B4's R52 pass is for the `4668cc6f` package
-(`aa796dc2…`); the merged head's R52 package (`27ee8a47…`) has not been on
-the kit, and the kit runs are expected to be redone after the repository
-moves.
+and B3 hold at the merged head. B4's first R52 pass was for the `4668cc6f` package
+(`aa796dc2…`).
+
+### B4 at the exact head
+
+No file under `sources/misteross` changes after `a1c0547d`, so the merged
+head's R52 package (`27ee8a47…`, BUILD_ID `2a702ad7…`, the build above) is
+the package this branch's head builds. It ran on J8G (Kit D25) through
+`scripts/powerboat/hil-de25-core.sh` at head `1e0dd45b` on 5 December 2026,
+started 17:18:00+02:00 (`b4-head/driver.sh`, `b4-head/driver.txt`). All nine
+checks pass (`b4-head/result-sdram.json`), including `ramtest_sdram`: fresh
+128 MiB SDRAM RUNNING in the first two frames, then two PASS frames, bound to
+the launched session (`b4-head/ramtest-screen-sdram.json`). J8G was restored
+and released FREE (baseline verified) at 2026-12-05T17:20:31+02:00
+(`b4-head/ledger.txt`, `b4-head/restore-verification.json`). R100c3's B4
+stays the recorded fail and was not rerun.
