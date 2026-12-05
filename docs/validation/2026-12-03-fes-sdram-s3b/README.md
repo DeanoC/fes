@@ -243,3 +243,25 @@ the chosen phase for the production build.
   the inverted machine clock, the PHY's default phase and the falling edge this
   pin model answers on.
 - `boards/de25nano/ramtest_managed/sim.py`: passes.
+
+### B2 and B3: production builds
+
+`prod_build.py <model>` at `4668cc6f`, Quartus Pro 26.3 under the Pro lease on
+fes-gcp-burst (`quartus_jobs.py remote --host auto`, a clean checkout of the
+pushed commit), seed 1. `4668cc6f` differs from `d3c34463`, which holds the
+regenerated IPs, only in `prod_build.py`. The JSON records are in
+`prod-<model>/`.
+
+| Row | Admission | Failed rules | Capture clock setup / hold | `DRAM_CLK` setup / hold | Machine clock setup / hold | BUILD_ID | Package |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| R52 | admitted; every reported check passes | 3, all reviewed | +3.870 ns (slow 100C) / +3.949 ns (fast 0C) | +5.258 / +5.950 ns | +2.306 / +0.003 ns | `e6d0489959a3fcbf0d3aff1da2bf9e07` | `aa796dc2…`, file sha256 `bc02bbe2…` |
+| R100c3 | admitted; every reported check passes | 3, all reviewed | +0.306 ns (slow 100C) / +0.450 ns (fast 0C) | +0.901 / +1.343 ns | +4.530 / +0.018 ns | `094bb9360ca646824f8fe94b9a981d0d` | `1f5ef1b7…`, file sha256 `c404f193…` |
+
+The capture clock rows are the DQ inputs at the capture registers (B3); both
+are positive, so neither row fails B3, and R100c3's margins match the ±420 ps
+its window left. The three failed rules are Stage A's reviewed HDMI and audio
+findings (RDC-50003, TMC-20011, TMC-20012); none is unreviewed. Peak RSS
+24.4 GiB (R52) and 24.8 GiB (R100c3).
+
+R52 passes B2 and B3. R100c3 passes B2 and B3, the first row above the
+shipped rate to do so.
