@@ -281,6 +281,8 @@ The seed 2 integer-magnitude fit, before leading-byte normalization, passes hold
 
 An isolated timing control uses the 91.59 MHz normalization source plus only the staged head-page compare and discarded-fraction changes. This compares the two paths at the top of the normalization report without including the additional scalar, FISTP and IRQ cuts. Focused AT and staged fetch tests pass at both profiles and the exact 16 replay rows are unchanged. [Fetch and discarded-fraction control simulation receipt](target100-fetch-fraction-control-sim.json)
 
+At seed 2 the FISTP range-band build improves on its signed/IRQ parent from −1.668 to **−1.363 ns** machine setup. Hold is **+0.005 ns**. Machine setup is the only negative row of 166, with 6,060 failing setup endpoints. Its longest path starts at a selected x87 fetch tap and runs through qword store width and invalid-result admission into the AT response state. The independent FRNDINT discard path remains at −1.322 ns. The normalization fit stays ahead on worst slack. [FISTP range-band timing receipt](target100-fistp-band-fit.json)
+
 ## What counts
 
 The frame probe observes two original instructions in CL_GetDemoMessage. It matches their bytes in the protected guest fetch window and requires retirement at the matching instruction address, on either integer pipe. The first confirmed event records the guest control registers and selects the expected privilege level for the installed DOS extender. The store of EDX to td_lastframe begins at EIP 3AADh, file offset 32ADh. The successful-message return begins at EIP 3BA2h, file offset 33A2h. Their linear addresses are 10003AADh and 10003BA2h in both original DPMI hosts. The QEMU plugin independently matches the same execution addresses and instruction bytes.
