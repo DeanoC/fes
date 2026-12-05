@@ -1665,7 +1665,9 @@ module pcp5_boot16 (
         // ENTER checks the final allocated stack operand after the saved BP write.
         if (phase==FRAME_SP && allocating_frame &&
             {1'b0,stack_cursor[15:0]}+(pref32 ? 17'd4 : 17'd2)>17'h10000) range_error=1;
+`ifndef PCP5_HIGH_CLOCK
         if (phase==RUN && loop_taken && wide && n_ip[31:16]!=0) range_error=1;
+`endif
         if ((int_push || iret_pop || call_push || (ret_pop && !(return_near && (stack_addr32 || (cr0[0] && code32))))) &&
             {1'b0,frame_offset}+{1'b0,stack_step}>17'h10000) range_error=1;
         if (all_access && !cr0[0] && all_last>33'hffff) range_error=1;
@@ -1675,12 +1677,10 @@ module pcp5_boot16 (
         if (phase==RUN && has_seg && !(load_gdt && !cr0[0]) && !memory_alu && !far_mem && !near_branch && !staged_mov && !lods && !string_transfer && !divide && !seg_stack && !all_stack && !ext_move && !pointer_load && !memory_stack && !setcc && !multiply_memory && !lea && !reg_only_data && !memory_bts && !memory_xchg && !memory_shift && !machine_status && !load_gdt) supported=0;
         if (phase==RUN && has_seg && !(load_gdt && !cr0[0]) && seg_id[2] && !staged_mov && !pm_alu && !(memory_alu && !cr0[0]) && !lods && !far_mem && !near_branch && !string_transfer && !divide && !seg_stack && !all_stack && !ext_move && !pointer_load && !memory_stack && !setcc && !multiply_memory && !lea && !reg_only_data && !memory_bts && !memory_xchg && !memory_shift && !machine_status && !load_gdt) supported=0;
         if (phase==RUN && address_prefix && !cpuid && !bit_register && !register_setcc && !pm_operand && !lea && !addr_movs && !lods && !all_stack && op!=8'h90) supported=0;
-`ifdef PCP5_HIGH_CLOCK
-        if (phase==RUN && cr0[0] && near_cc_taken && near_cc_limit_fault(near_cc_full,cs_limit,wide))
-`else
+`ifndef PCP5_HIGH_CLOCK
         if (phase==RUN && cr0[0] && op==8'h0f && mr[7:4]==8 && condition(mr[3:0],eflags) && n_ip>cs_limit)
-`endif
             range_error=1;
+`endif
         if ((phase==LODS_READ || phase==MOVS_READ || phase==MOVS_WRITE || phase==STRING_READ_DST || phase==INS_PORT) &&
             (checked_string ? !segment_permits :
              string_addr32 ? ({1'b0,string_offset}+33'(string_step)-33'd1) >
@@ -1756,6 +1756,13 @@ module pcp5_boot16 (
         end
         mem_valid=mem_valid && valid && supported && !range_error;
         io_valid=io_valid && valid && supported && !range_error;
+`ifdef PCP5_HIGH_CLOCK
+        // LOOP/JCXZ and near Jcc never request memory or I/O in RUN. Keep
+        // their target checks off bus admission while still blocking retirement.
+        if (phase==RUN && ((loop_taken && wide && n_ip[31:16]!=0) ||
+            (cr0[0] && near_cc_taken && near_cc_limit_fault(near_cc_full,cs_limit,wide))))
+            range_error=1;
+`endif
         memory_fault=mem_valid && mem_ready && mem_fault && !event_gate && !loading_descriptor && !task_image;
         complete=valid && supported && !range_error && (!mem_valid || mem_ready) && (!io_valid || io_ready) && !memory_fault;
         if ((stack_addr32 || (cr0[0] && (code32 || (phase==RUN && seg_stack)))) && eflags[16] && ((direct_stack_access && !pop_segment) ||
