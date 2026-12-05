@@ -470,16 +470,28 @@ module pcp5_fp (
     wire empty_compare = compare_op && !memory && (!valid[src0] || !valid[srci]);
     wire [79:0] raw_store = valid[src0] ? arg0 : 80'hffffc000000000000000;
     wire empty_extended_store = action == STORE_REAL80 && !valid[src0];
-    wire [6:0] dispatch_flags = empty_compare || empty_copy || empty_extended_store ||
-                                (qword_integer_store && !valid[src0]) ? 7'h41 :
-                                action == STORE_REAL ? real_store_flags :
-                                action == ROUND_INTEGER ? integral_flags :
-                                {1'b0,action == STORE_INT ? int_flags :
-                                 action == LOAD && memory ? operand_flags : 6'd0};
+    wire dispatch_stack_fault = empty_compare || empty_copy || empty_extended_store ||
+                                (qword_integer_store && !valid[src0]);
+    wire [6:0] nonreal_dispatch_flags = dispatch_stack_fault ? 7'h41 :
+                                       action == ROUND_INTEGER ? integral_flags :
+                                       {1'b0,action == STORE_INT ? int_flags :
+                                        action == LOAD && memory ? operand_flags : 6'd0};
+    wire [6:0] dispatch_flags = action == STORE_REAL && !dispatch_stack_fault ?
+                                real_store_flags : nonreal_dispatch_flags;
     // FISTP m64 still stores and pops for unmasked precision. It reports
     // that exception at the next waiting x87 instruction.
+`ifdef PCP5_HIGH_CLOCK
+    // Supported FST(P) formats mask rounding exceptions. Classify the only
+    // possible unmasked exception before narrowing, keeping all narrowing
+    // flags in dispatch_flags for the queue's architectural status update.
+    wire real_store_invalid = !valid[src0] || is_unsupported(arg0) || is_snan(arg0);
+    wire dispatch_unmasked = qword_integer_store ? invalid_int64 && unmasked[0] :
+                             action == STORE_REAL ? real_store_invalid && unmasked[0] :
+                             |(nonreal_dispatch_flags[5:0] & unmasked);
+`else
     wire dispatch_unmasked = qword_integer_store ? invalid_int64 && unmasked[0] :
                              |(dispatch_flags[5:0] & unmasked);
+`endif
     wire await_arithmetic = serial && action == ARITH && !empty_compare;
     wire nonwaiting = action inside {STORE_STATUS,STORE_CONTROL,STORE_ENV,INIT,CLEAR_FLAGS};
     assign waits_for_error = pending_error && action != INVALID && !nonwaiting;

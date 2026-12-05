@@ -177,6 +177,45 @@ static void check_store_fault() {
     check(m.word(0x880)==1 && m.rtl.pc==m.cursor-2,"failed to restart FISTP");
 }
 
+static void check_real_store_admission() {
+    enum Case { MaskedOverflow, UnsupportedOverflowMask, InvalidSNaN, InvalidEmpty };
+    for (bool wide : {false,true}) for (Case test : {MaskedOverflow,UnsupportedOverflowMask,InvalidSNaN,InvalidEmpty}) {
+        Machine m;
+        constexpr unsigned source=0x800, control=0x810, dest=0x900, untouched=0xdeadbeef;
+        if (test!=InvalidEmpty) {
+            m.word(source,test==InvalidSNaN ? 1 : 0);
+            m.word(source+4,0x80000000);
+            m.word(source+8,test==InvalidSNaN ? 0x7fff : 0x4400);
+            m.bytes({0xdb,0x2d}); m.imm(source); // FLD m80, retaining the raw encoding
+        }
+        m.word(control,test==MaskedOverflow ? 0x037f : test==UnsupportedOverflowMask ? 0x0377 : 0x037e);
+        m.bytes({0xd9,0x2d}); m.imm(control); // FLDCW
+        unsigned store=m.cursor;
+        m.word(dest,untouched); m.word(dest+4,untouched);
+        m.bytes({uint8_t(wide ? 0xdd : 0xd9),0x1d}); m.imm(dest); // FSTP m32/m64
+        m.bytes({0x9b,0x0f,0x0b});
+        m.run();
+        if (test==MaskedOverflow) {
+            check(m.rtl.pc==store+7 && !m.rtl.fp_st0_valid && (m.rtl.fp_status&0x28)==0x28 &&
+                  m.word(dest)==(wide ? 0 : 0x7f800000) && m.word(dest+4)==(wide ? 0x7ff00000 : untouched),
+                  "masked real overflow did not store/pop or retain its sticky flags");
+        } else {
+            check(m.word(dest)==untouched && m.word(dest+4)==untouched && bool(m.rtl.fp_st0_valid)==(test!=InvalidEmpty),
+                  "suppressed real store changed memory or stack");
+            if (test==UnsupportedOverflowMask) {
+                check(m.rtl.pc==store && (m.rtl.fp_status&0x3f)==0,
+                      "store with unsupported overflow mask executed");
+            } else {
+                check(m.rtl.pc==store+6 && (m.rtl.fp_status&0x41)==(test==InvalidEmpty ? 0x41 : 1),
+                      "unmasked real invalid did not surface at WAIT");
+                if (test==InvalidSNaN)
+                    check(m.rtl.fp_st0[0]==1 && m.rtl.fp_st0[1]==0x80000000 && m.rtl.fp_st0[2]==0x7fff,
+                          "suppressed real store changed the raw SNaN");
+            }
+        }
+    }
+}
+
 // Bounded x87 stages a decoded memory operand once, including across stalls
 // and invalidated instruction bytes. Full-range integer and FP issue bypass it.
 static void check_bounded_prepare() {
@@ -213,6 +252,7 @@ int main(int argc, char** argv) {
         check_bounded_prepare();
         for (unsigned pc : {0,2,3}) check_fp(pc);
         check_store_fault();
+        check_real_store_admission();
         check_rounding();
         check_store_forwarding();
         check_compare_and_stack();
