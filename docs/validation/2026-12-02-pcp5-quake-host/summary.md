@@ -181,7 +181,7 @@ Quartus Pro 26.3 generated the new clock/reset parent on Powerboat. The window b
 
 The first seed 2 fit checked a 9.893 ns machine period. TimeQuest reported **−5.428 ns setup** and **−2.712 ns hold** on that clock. The worst setup paths ran from scalar frame checks or interrupt and x87 control through the U/V operand mux and address adders. The worst hold paths were video status and presenter fetch bundles sampled in the machine domain. These are separate failures. Compilation produced no timing-qualified artifact. [First routed timing receipt](target100-seed2.json)
 
-For `target100`, U/V now takes an exclusive integer owner instead of the scalar port's late write strobes. It computes the U and V addresses before selecting the payload, keeping interrupt and x87 policy on request admission and retirement. The focused P5 suite passes in both clock profiles. Neither the address change nor the first fit qualifies the video crossings.
+For `target100`, U/V now takes an exclusive integer owner instead of the scalar port's late write strobes. It computes the U and V addresses before selecting the payload, keeping interrupt and x87 policy on request admission and retirement. The focused P5 suite passes in both clock profiles. Fresh simulator builds matched all 16 frozen replay rows counter for counter across both profiles, paging modes, issue modes, and wait policies. In particular the paged paired result remains 951 clocks at `target100` and 866 at `bringup` with periodic backpressure. Neither the address change nor the first fit qualifies the video crossings.
 
 ## What counts
 

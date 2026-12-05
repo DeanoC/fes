@@ -268,6 +268,12 @@ def fit_prepared(output, quartus_root, *, observe_clock_parent=False):
         pc.board.generate(pc, output, scanout, combined, hps, display, tool, version)
         hps.compile_project(directory, tool)
         pc.board.verify(pc, output, scanout, hps, display)
+    if mailbox_source := record.get("video_mailboxes_sha256"):
+        from boards.de25nano.pcp5 import video_mailboxes
+        if profile != "target100" or mailbox_source != sha(Path(video_mailboxes.__file__).read_bytes()):
+            raise ValueError("prepared video mailbox derivation differs from the selected build")
+        ram_report = (project / "output_files/golden_top.fit.rpt").read_text(errors="replace")
+        record["video_mailboxes_fitted"] = video_mailboxes.fit_evidence(ram_report)
     record.update(fitted_qsf_sha256=sha((project / "golden_top.qsf").read_bytes()),
                   quartus=version, resources=resources(project), timing=timing(project, record["machine_clock_hz"]),
                   fit_summary_sha256=sha((project / "output_files/golden_top.fit.summary").read_bytes()))
