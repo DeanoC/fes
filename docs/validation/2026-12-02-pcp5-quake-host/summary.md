@@ -277,6 +277,8 @@ The scalar metadata candidate feeds packet register selectors and address shape 
 
 The x87 discarded-fraction cut computes guard and sticky in parallel byte groups, leaving the integer magnitude shifter unchanged. It targets the FRNDINT path in the normalization fit without inserting an execution edge. SAT covers all shift distances and verifies identical FISTP and FRNDINT results, flags and C1. Focused executors pass at both profiles and the exact 16 replay rows are unchanged. [Discarded-fraction simulation receipt](target100-x87-discarded-fraction-sim.json)
 
+The seed 2 integer-magnitude fit, before leading-byte normalization, passes hold at **+0.001 ns** and misses setup by **−1.864 ns**, with all other timing rows passing. Its worst path still runs from the AT reply-data mux into the x87 operand. The later leading-byte normalization fit remains ahead. [Integer magnitude timing receipt](target100-x87-integer-magnitude-fit.json)
+
 ## What counts
 
 The frame probe observes two original instructions in CL_GetDemoMessage. It matches their bytes in the protected guest fetch window and requires retirement at the matching instruction address, on either integer pipe. The first confirmed event records the guest control registers and selects the expected privilege level for the installed DOS extender. The store of EDX to td_lastframe begins at EIP 3AADh, file offset 32ADh. The successful-message return begins at EIP 3BA2h, file offset 33A2h. Their linear addresses are 10003AADh and 10003BA2h in both original DPMI hosts. The QEMU plugin independently matches the same execution addresses and instruction bytes.
