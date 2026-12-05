@@ -158,6 +158,9 @@ def stage(args, profile, replay):
                       parent_sha256=clock["parent_sha256"], guest_rates=pc.guest_rates(fit.MODEL))
         if define := clocks.rtl_define(profile):
             record["verilog_define"] = define
+    effort = "HIGH PERFORMANCE EFFORT" if profile == "target100" else None
+    if effort:
+        record["fitter_optimization_mode"] = effort
     build_id = fit.sha(json.dumps(record, sort_keys=True).encode())[:32]
     if replay:
         for key in record.keys() - {"driver_sha256", "fit_driver_sha256"}:
@@ -173,6 +176,15 @@ def stage(args, profile, replay):
     # resolves component_files in that module, not on the registered wrapper.
     board = pc.board.delegate
     standard_board = board.component_files
+    original_seeded_qsf = board.seeded_qsf
+
+    def performance_seeded_qsf(qsf, seed):
+        qsf = original_seeded_qsf(qsf, seed)
+        if effort:
+            if re.search(r"(?m)^\s*set_global_assignment\s+-name\s+OPTIMIZATION_MODE\b", qsf):
+                raise ValueError("a second fitter optimization mode would be ambiguous")
+            qsf += f'\nset_global_assignment -name OPTIMIZATION_MODE "{effort}"\n'
+        return qsf
 
     def component(sources, model):
         files, derived = standard(sources, model)
@@ -200,7 +212,8 @@ def stage(args, profile, replay):
             pc, "machine_netlist", lambda *a: boot_netlist(*a, connect=connect, bus=bus, core=core,
                                                           lean_configure=lean_configure, elaborate=elaborate,
                                                           derivations=derivations, mailboxes=mailboxes)), patch.object(
-            board, "component_files", board_component):
+            board, "component_files", board_component), patch.object(
+            board, "seeded_qsf", performance_seeded_qsf):
         output, *_ = board.prepare(pc, args.vendor_archive, args.output, revision, fit.MODEL,
                                   package_build_id=build_id, seed=args.seed)
     if display_reply is not None:
