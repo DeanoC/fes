@@ -213,7 +213,7 @@ def timing(project, machine_hz=None):
             "sta_summary_sha256": sha(summary.encode())}
 
 
-def fit_prepared(output, quartus_root):
+def fit_prepared(output, quartus_root, *, observe_clock_parent=False):
     """Run the already staged (possibly transferred) project under the Pro lease."""
     receipt = output / "shell-fit.json"
     record = json.loads(receipt.read_text())
@@ -236,11 +236,35 @@ def fit_prepared(output, quartus_root):
     inner = output / "combined/functional-source" / pc.BOARD
     hps = combined.load(inner / "hps/build.py", "pcp5_selected_hps")
     display = combined.load(inner / "display/build.py", "pcp5_selected_display")
-    tool, version = hps.BOARD_BUILD.locate_quartus(quartus_root)
     from boards.de25nano.pcp5 import clocks
-    with clocks.select(pc, record.get("clock_profile", "performance")) as clock:
+    profile = record.get("clock_profile", "performance")
+    define = clocks.rtl_define(profile)
+    high_clock_macros = re.findall(r'(?m)^\s*set_global_assignment\s+-name\s+VERILOG_MACRO\s+('
+                                   + clocks.HIGH_CLOCK_DEFINE + r'(?:=\S+)?)[ \t]*$',
+                                   (project / "golden_top.qsf").read_text())
+    if record.get("verilog_define") != define or high_clock_macros != ([define + "=1"] if define else []):
+        raise ValueError("prepared P5 RTL define differs from its clock profile")
+    if observe_clock_parent and profile != "target100":
+        raise ValueError("clock-parent observation requires the target100 profile")
+    with clocks.select(pc, profile) as clock:
         if record["machine_clock_hz"] != clock["hz"]:
             raise ValueError("prepared clock differs from selected PLL")
+        if define and record.get("parent_sha256") != clock["parent_sha256"]:
+            raise ValueError("prepared reset parent pin differs from the selected profile; restage the project")
+        if not observe_clock_parent and clock["parent_sha256"] is None:
+            raise ValueError("target100 needs a reviewed parent pin; use --observe-clock-parent first")
+        tool, version = hps.BOARD_BUILD.locate_quartus(quartus_root)
+        if observe_clock_parent:
+            # Generate normally but stop before sharing any reset pipelines
+            # or compiling. This path can only report a proposed new pin.
+            combined.generate(output / "combined", hps, display, tool, version)
+            parent = clocks.review_generated_parent(project, scanout.shared_reset_helper(directory))
+            observed = {"motherboard_revision": committed, "machine_clock_hz": clock["hz"],
+                        "profile": profile, "quartus": version, "fit_and_timing": "not-run", **parent}
+            observation = output / "clock-parent-observation.json"
+            observation.write_text(json.dumps(observed, indent=2) + "\n")
+            print(observation.read_text(), flush=True)
+            return
         pc.board.generate(pc, output, scanout, combined, hps, display, tool, version)
         hps.compile_project(directory, tool)
         pc.board.verify(pc, output, scanout, hps, display)
@@ -269,11 +293,13 @@ def main():
     stage = parser.add_mutually_exclusive_group()
     stage.add_argument("--project-only", action="store_true", help="elaborate and stage without invoking Quartus")
     stage.add_argument("--run-prepared", action="store_true", help="fit a staged project without rerunning the frontend")
+    stage.add_argument("--observe-clock-parent", action="store_true",
+                       help="generate a staged target100 project and review its raw parent without fitting")
     args = parser.parse_args()
     if not args.project_only and not held_quartus_lease("pro"):
         parser.error("run the fit under scripts/quartus_jobs.py run --edition pro")
-    if args.run_prepared:
-        fit_prepared(args.output.resolve(), args.quartus_root)
+    if args.run_prepared or args.observe_clock_parent:
+        fit_prepared(args.output.resolve(), args.quartus_root, observe_clock_parent=args.observe_clock_parent)
         return
     if args.cache_root is None or args.vendor_archive is None:
         parser.error("staging requires --vendor-archive and --cache-root")

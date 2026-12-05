@@ -113,12 +113,15 @@ def stage(args, profile, replay):
     }
     if fp_derivations:
         record["derived_engine_sources"] = fp_derivations
-    if profile == "bringup":
+    if profile in clocks.PRIVATE_PROFILES:
         clock = pc.model_clock(fit.MODEL)
-        if fit.sha(read(clock["pll_ip"])) != clocks.BRINGUP["pll_ip_sha256"]:
-            raise ValueError("selected bring-up PLL IP differs from its reviewed bytes")
-        record.update(clock_profile=profile, pll_ip_sha256=clocks.BRINGUP["pll_ip_sha256"],
+        pll_sha256 = clocks.PRIVATE_PROFILES[profile]["pll_ip_sha256"]
+        if fit.sha(read(clock["pll_ip"])) != pll_sha256:
+            raise ValueError(f"selected {profile} PLL IP differs from its reviewed bytes")
+        record.update(clock_profile=profile, pll_ip_sha256=pll_sha256,
                       parent_sha256=clock["parent_sha256"], guest_rates=pc.guest_rates(fit.MODEL))
+        if define := clocks.rtl_define(profile):
+            record["verilog_define"] = define
     build_id = fit.sha(json.dumps(record, sort_keys=True).encode())[:32]
     if replay:
         for key in record.keys() - {"driver_sha256", "fit_driver_sha256"}:
