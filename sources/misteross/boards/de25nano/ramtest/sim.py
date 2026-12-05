@@ -43,7 +43,8 @@ def main():
             subprocess.run(['verilator','--cc','--exe','--build','-j','2',
                 '--top-module',top,'-Wno-WIDTHEXPAND','-Wno-WIDTHTRUNC',
                 '--Mdir',str(output),'-GPOWERUP_CYCLES=16',
-                '-CFLAGS',f'-O2 -DDUT=V{top} -DDUT_HEADER=\\"V{top}.h\\"',
+                '-CFLAGS',f'-O2 -DDUT=V{top} -DDUT_HEADER=\\"V{top}.h\\"'
+                          +(' -DCAP_CLK' if top=='fes_sdram_de25_avalon' else ''),
                 *map(str,sources),str(HERE/'sdram_tb.cpp')],check=True)
             subprocess.run([str(output/f'V{top}')],check=True,cwd=output)
 

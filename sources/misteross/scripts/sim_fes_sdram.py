@@ -24,11 +24,17 @@ import tomllib
 if __package__ in (None, ''):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from scripts.verilator_waivers import lint_config
+import importlib.util
 
 ROOT = Path(__file__).resolve().parents[1]
 RTL = ROOT / 'cores/fes-common/rtl/sdram'
 SIM = ROOT / 'cores/fes-common/sim/sdram'
 PARTS = RTL / 'parts.toml'
+# The DE25 RAM tester's models: each one's rate, CAS latency and read capture.
+MODEL_CLOCKS = ROOT / 'boards/de25nano/ramtest_managed/model_clocks.py'
+# The steps a clock is cut into for a DE25 PHY case, so its capture clock can
+# sit at the model's phase.
+DE25_STEPS = 64
 TIMES = ('t_rcd_ps', 't_rp_ps', 't_ras_ps', 't_rc_ps', 't_rrd_ps', 't_wr_ps', 't_rfc_ps',
          't_mrd_ps', 't_mrd_ck', 't_init_ps')
 
@@ -76,6 +82,19 @@ def case(name, board, part, clk_ps, burst=1, open_row=1, out_regs=0, in_regs=0, 
                 mutate=mutate, de25_phy=de25_phy)
 
 
+def de25_models(path=MODEL_CLOCKS):
+    spec = importlib.util.spec_from_file_location('sim_fes_sdram_model_clocks', path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.MODEL_CLOCKS
+
+
+def de25_phy(entry, **override):
+    """A DE25 PHY case's overrides for one RAM tester model: its CAS latency and read capture."""
+    return {'CAS': entry['cas'], 'READ_SAMPLE_PS': entry['read_sample_ps'],
+            'CAPTURE_PS': entry['capture_ps'], **override}
+
+
 def cases(tier):
     out = []
     # Rate sweep: every board rate the part tables allow, both row policies.
@@ -98,16 +117,18 @@ def cases(tier):
                 if tier == 'full':
                     out.append(case(tag + '-bl4', board, part, clk_ps, burst=4,
                                     open_row=open_row, out_regs=1, in_regs=2, override=policy))
-    # The real DE25 board PHY (fes_sdram_de25) at the managed RAM tester's
-    # 52.222 MHz machine clock: the chips run on its inverted forwarded clock
-    # and it captures on the falling edge itself.
-    for open_row in (1, 0):
-        for burst in (1, 4):
-            if tier == 'smoke' and (open_row == 0 or burst != 1):
-                continue
-            out.append(case(f'de25-phy-52.2mhz-{"open" if open_row else "close"}-bl{burst}',
-                            'de25-board', 'de25-board', 19148, burst=burst, open_row=open_row,
-                            de25_phy=1, override={'BANK_LOW': 0 if open_row else 1}))
+    # The real DE25 board PHY (fes_sdram_de25) at each managed RAM tester
+    # model's rate, CAS latency and read capture: the chips run on its inverted
+    # forwarded clock and it captures on its capture clock.
+    for model, entry in de25_models().items():
+        for open_row in (1, 0):
+            for burst in (1, 4):
+                if tier == 'smoke' and (open_row == 0 or burst != 1):
+                    continue
+                out.append(case(f'de25-phy-{model}-{"open" if open_row else "close"}-bl{burst}',
+                                'de25-board', 'de25-board', entry['clk_ps'], burst=burst,
+                                open_row=open_row, de25_phy=1,
+                                override=de25_phy(entry, BANK_LOW=0 if open_row else 1)))
     # PHY depth and burst corners at the common DE10 rate.
     for burst, out_regs, in_regs in ((1, 0, 0), (2, 0, 1), (8, 2, 1)):
         if tier == 'smoke' and burst != 8:
@@ -151,11 +172,13 @@ def cases(tier):
                         in_regs=1, expect='mismatch', ops=ops, mutate=mutate))
     out.append(case('checker-phy-depth', 'de25-board', 'de25-board', 10000, out_regs=1, in_regs=1,
                     expect='mismatch', override={'PHY_ERR': 1}, ops=2000))
-    # The DE25 PHY told it takes read data a clock late.
-    out.append(case('checker-de25-phy-depth', 'de25-board', 'de25-board', 19148, de25_phy=1,
-                    expect='mismatch', ops=2000,
-                    mutate=('localparam integer PHY_READ_EXTRA = 0;',
-                            'localparam integer PHY_READ_EXTRA = 1;', 1, 'fes_sdram_de25.v')))
+    # The DE25 PHY told it takes read data a clock late, at each model.
+    depth = 'localparam integer PHY_READ_EXTRA = NEXT_EDGE + (FALL_STAGE ? 1 : 0) - CAS - 1;'
+    for model, entry in de25_models().items():
+        out.append(case(f'checker-de25-phy-depth-{model}', 'de25-board', 'de25-board',
+                        entry['clk_ps'], de25_phy=1, expect='mismatch', ops=2000,
+                        override=de25_phy(entry),
+                        mutate=(depth, depth.replace(' - 1;', ';'), 1, 'fes_sdram_de25.v')))
     # Chip faults are seen as data errors.
     for fault in range(1, 10):
         if tier == 'smoke' and fault not in (2, 3):
@@ -203,6 +226,11 @@ def parameters(spec, parts, boards):
     defines = {'BURST': spec['burst'], 'ADDR_W': addr_w, 'CS_COUNT': board['cs_count'],
                'DE25_PHY': spec['de25_phy'],
                'REFI_CYCLES': refi_cycles, 'CLK_KHZ': 10**9 // clk}
+    if spec['de25_phy']:
+        # The capture clock rises at the step nearest its phase after clk.
+        params['STEPS'] = DE25_STEPS
+        cap_step = round(params.get('CAPTURE_PS', clk // 2) * DE25_STEPS / clk) % DE25_STEPS
+        defines.update(STEPS=DE25_STEPS, CAP_STEP=cap_step or DE25_STEPS)
     return params, defines
 
 

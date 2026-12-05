@@ -643,6 +643,8 @@ def fpga_cores(path):
     if path in EMBEDDED_CONTROL_INPUTS or embedded_producer_input(path) or embedded_board_control_input(path):
         return (), 'standalone embedded-control endpoint; no shipped core consumer'
     if len(parts) >= 3 and parts[:2] == ('boards', 'de25nano') and '..' not in parts:
+        if parts[2:4] == ('ramtest_managed', 'model_clocks.py'):
+            return ('de25-ramtest', 'sdram'), 'DE25 RAM tester model clocks, which the SDRAM bench also reads'
         if parts[2] == 'ramtest_managed' or (parts[2] == 'ramtest' and len(parts) >= 4 and
                 (parts[3] == 'managed' or parts[3] == 'scan.v')):
             return ('de25-ramtest',), 'DE25 managed SDRAM tester'

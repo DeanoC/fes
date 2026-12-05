@@ -2,7 +2,9 @@
 // Drives fes_sdram_bench and checks every read against a scoreboard.
 //
 // Build-time defines (from scripts/sim_fes_sdram.py): BURST, ADDR_W, CS_COUNT,
-// ROW_W, COL_W, BANK_W, REFI_CYCLES, CLK_KHZ.
+// ROW_W, COL_W, BANK_W, REFI_CYCLES, CLK_KHZ; and STEPS, the steps a clock is
+// cut into, with CAP_STEP, the step after clk's rising edge at which cap_clk
+// rises (1 to STEPS; STEPS is with clk). step_clk has an edge every step.
 // Plusargs: +expect=pass|violation|mismatch  +fault=N  +fault_chip=N  +ops=N
 //
 // Phases: address-bit walk (aliasing), random mixed traffic with partial byte
@@ -56,10 +58,39 @@ static void check_read() {
     }
 }
 
+#ifndef STEPS
+#define STEPS 2
+#endif
+#ifndef CAP_STEP
+#define CAP_STEP (STEPS / 2)
+#endif
+static_assert(STEPS >= 2 && STEPS % 2 == 0, "STEPS is even");
+static_assert(CAP_STEP >= 1 && CAP_STEP <= STEPS, "CAP_STEP is a step of the clock");
+static int step = 0;  // Steps since clk's last rising edge.
+
+// One step of the grid: clk high for the first half clock after its rising
+// edge, cap_clk high for the half clock from CAP_STEP.
+static void advance() {
+    step = step % STEPS + 1;
+    top->step_clk = !top->step_clk;
+    top->clk = step == STEPS || step < STEPS / 2;
+    top->cap_clk = (step - CAP_STEP + STEPS) % STEPS < STEPS / 2;
+    top->eval();
+}
+
+// From clk's rising edge to its falling edge, inclusive.
+static void fall_half() {
+    while (step % STEPS != STEPS / 2) advance();
+}
+
+// From clk's falling edge to its rising edge, inclusive.
+static void rise_half() {
+    while (step != STEPS) advance();
+}
+
 // One clock. The request on the inputs is taken if ready is high before the edge.
 static bool tick() {
-    top->clk = 0;
-    top->eval();
+    fall_half();
     bool take = top->req_valid && top->req_ready;
     bool w = top->req_write;
     uint32_t addr = top->req_addr;
@@ -67,8 +98,7 @@ static bool tick() {
     uint16_t be = top->req_be;
     for (int beat = 0; beat < BURST; ++beat)
         data[beat] = (top->req_wdata[beat / 2] >> (16 * (beat & 1))) & 0xffff;
-    top->clk = 1;
-    top->eval();
+    rise_half();
     ++cycles;
     if (take) {
         ++accepted;
@@ -176,22 +206,19 @@ static bool reset_mid_write(const std::string &phase) {
     // samples it on the next falling clk edge.
     uint32_t columns_before = top->columns;
     if (phase == "low") {
-        top->clk = 0;
-        top->eval();
+        fall_half();
         top->reset = 1;
         top->eval();
     } else {
         top->reset = 1;
         top->eval();
-        top->clk = 0;
-        top->eval();
+        fall_half();
     }
     if (top->columns != columns_before + 1) {
         std::printf("FAIL reset test the issued WRITE was not sampled once at its edge\n");
         return false;
     }
-    top->clk = 1;
-    top->eval();
+    rise_half();
     if (!reset_pins_safe()) {
         std::printf("FAIL reset test pins not safe at the first rising clk after assertion\n");
         return false;
@@ -316,8 +343,7 @@ int main(int argc, char **argv) {
     top->stop = 1;
     top->req_valid = 1;
     for (int i = 0; i < 200; ++i) {
-        top->clk = 0;
-        top->eval();
+        fall_half();
         if (top->req_ready) {
             std::printf("FAIL ready while stopped\n");
             ++lost;
