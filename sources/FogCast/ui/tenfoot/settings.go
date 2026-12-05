@@ -14,13 +14,13 @@ import (
 // only when it has rows, and Controllers only while a pad is attached. Library &
 // rooms holds the rows outside v1 and is listed with Show all cores.
 const (
-	settingsSectionList           = ""
-	settingsSectionFolders        = "folders"
-	settingsSectionFirmware       = "firmware"
-	settingsSectionDisplay        = "display"
-	settingsSectionControllers    = "controllers"
-	settingsSectionBluetooth      = "bluetooth"
-	settingsSectionNetwork        = "network"
+	settingsSectionList        = ""
+	settingsSectionFolders     = "folders"
+	settingsSectionFirmware    = "firmware"
+	settingsSectionDisplay     = "display"
+	settingsSectionControllers = "controllers"
+	settingsSectionBluetooth   = "bluetooth"
+	settingsSectionNetwork     = "network"
 	settingsSectionUpdates        = "updates"
 	settingsSectionCatalogSources = "catalog-sources"
 	settingsSectionAbout          = "about"

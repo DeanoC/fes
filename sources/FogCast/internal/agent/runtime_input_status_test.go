@@ -137,12 +137,8 @@ func TestFreshRuntimeInputObservationDoesNotBlockControl(t *testing.T) {
 }
 
 func TestStatusClonePreservesExplicitEmptyInterfaceList(t *testing.T) {
-	status := protocol.Status{CorePackage: &protocol.CorePackageStatus{ActiveInterfaces: []protocol.RuntimeInterface{}}}
-	if cloneStatus(status).CorePackage.ActiveInterfaces == nil {
-		t.Fatal("explicit empty interface list became unknown")
-	}
-	status.CorePackage.ActiveInterfaces = nil
-	if cloneStatus(status).CorePackage.ActiveInterfaces != nil {
-		t.Fatal("unknown interface list became explicit")
-	}
+	status:=protocol.Status{CorePackage:&protocol.CorePackageStatus{ActiveInterfaces:[]protocol.RuntimeInterface{}}}
+	if cloneStatus(status).CorePackage.ActiveInterfaces==nil {t.Fatal("explicit empty interface list became unknown")}
+	status.CorePackage.ActiveInterfaces=nil
+	if cloneStatus(status).CorePackage.ActiveInterfaces!=nil {t.Fatal("unknown interface list became explicit")}
 }
