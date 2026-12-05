@@ -1421,8 +1421,12 @@ and transitions reserve admission first and wait up to 2 s (bounded by caller
 context) for any single in-flight read to finish so shelf polling does not
 reject a concurrent Stop or Launch with `BUSY`.
 
-The `fes.computer` 1.1 pc386 `fes.media.ata-disk` unit is a fixed 1..128 MiB
-unit with 65,536-byte chunks and always reports `saveable:false`. Its package
+The `fes.computer` 1.1 pc386 `fes.media.ata-disk` unit is a fixed unit with
+65,536-byte chunks and always reports `saveable:false`: 1..128 MiB in DDR on
+DE10, or 1..2048 MiB (2 GiB) on DE25 cores that also declare
+`fes.fabric.de25-ata-paged` 1.0 (served on demand over an 8 KiB shared window
+region, with optional BIOS CMOS `39h` LBA/LARGE/RECHS translation carried in
+`DiskGeometry.Translation` and `X-FogCast-Disk-Geometry`). Its package
 remains persistent when the unit is empty, and a loaded disk keeps its
 game/base/revision binding in status. FogCast validates that binding and gives
 Stop the persistent-data deadline, while keeping the unit outside the Atari ST
@@ -2403,7 +2407,9 @@ removal of unreferenced images after an upload has been verified. When the
 release volume is short, the upload is verified on the mounted FESDATA3
 volume, or a directory bind-mounted from it, before any image is deleted.
 tmpfs and ramfs are not used. Factory, known-good, previous, pending, trial,
-the `boot.json` image, and loop-backed images in the release store stay. A
+confirmed, the `boot.json` image and its fallback sidecar, images pinned in the
+checksummed `kept.json` sidecar, and loop-backed images in the release store stay;
+`POST /v1/update/delete` only removes unprotected stored images. A
 volume that is still too small, or that has nowhere outside itself to verify
 the upload, fails the stage with HTTP 507 `UPDATE_NO_SPACE`
 (`insufficient release storage`). Without a qualifying spill no images are
@@ -4229,7 +4235,8 @@ bytes. The pinned MiSTer profiles declare 1..4194304 bytes for Mega Drive,
 1..524288 bytes for Master System, 32768..65536 bytes for Game Boy,
 32768..4194304 bytes for SNES, 24592..40976 bytes for NES, and
 8192..1048576 bytes for PC Engine HuCards. Game Boy Advance streams accept
-an unbound 32 KiB diagnostic or an 8 MiB library cartridge with SRAM.
+an unbound 32 KiB diagnostic, an 8 MiB library cartridge with SRAM, or an
+8 or 16 MiB library cartridge with 128 KiB Flash or EEPROM, without RTC.
 Game Boy, Game Boy Advance, SNES, NES, and PC Engine library launches bind
 the ROM digest and game ID for persistent cartridge or console backup memory.
 The runtime checks the exact cartridge header and ROM length. Unknown

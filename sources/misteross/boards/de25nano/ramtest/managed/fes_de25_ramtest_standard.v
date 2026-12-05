@@ -147,9 +147,9 @@ module fes_de25_ramtest_standard #(
     fes_de25_ramtest_video status_video (
         .pixel_clk(pixel_clk), .result_flags(scan_flags), .video(machine_video)
     );
-    // The qualified ramtest controller, on the machine clock. Its refresh
-    // interval is a cycle count, so it only shortens here.
-    fes_de25_sdram #(.POWERUP_CYCLES(SDRAM_POWERUP_CYCLES)) sdram (
+    // fes_sdram (#2451 S3) behind the old controller's Avalon port, on the
+    // machine clock: 52.222 MHz, a 19.148 ns period rounded down, CAS 2.
+    fes_sdram_de25_avalon #(.CLK_PS(19148), .POWERUP_CYCLES(SDRAM_POWERUP_CYCLES)) sdram (
         .clk(machine_clk), .reset_n(machine_reset_n),
         .address(sdram_address), .burstcount(sdram_burstcount), .read(sdram_read), .write(sdram_write),
         .writedata(sdram_writedata), .byteenable(sdram_byteenable),

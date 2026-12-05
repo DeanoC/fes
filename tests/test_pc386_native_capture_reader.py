@@ -278,6 +278,17 @@ class TestPc386NativeCaptureReader(unittest.TestCase):
         self.assertGreater(profile['tcp']['sender_cpu_ns'], 0)
         self.assertGreaterEqual(profile['socket_write']['calls'], sum(counts.values()))
         self.assertIn('calls', profile['socket_writable'])
+        timeline = [json.loads(line) for line in error.splitlines()
+                    if line.startswith(b'{"profile":"pc386-queue-v1"')]
+        self.assertTrue(timeline)
+        self.assertEqual(timeline[0]['offset_s'], 0)
+        self.assertEqual({row['capture_id'] for row in timeline}, {CAPTURE_ID})
+        bins = [sample for row in timeline for sample in row['bins']]
+        self.assertEqual(max(row[0] for row in bins), profile['video_queue_peak'])
+        self.assertEqual(max(row[1] for row in bins), profile['audio_queue_peak'])
+        self.assertEqual(sum(row[2] for row in bins), counts[b'FVC2'])
+        self.assertEqual(sum(row[3] for row in bins), profile['video_payload_bytes_sent'])
+        self.assertEqual(sum(row[4] for row in bins), counts[b'FAC1'])
 
     def test_refuses_a_published_frame_with_incomplete_pixels(self):
         with self.capture('--profile') as child:

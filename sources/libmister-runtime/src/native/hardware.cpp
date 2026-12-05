@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "native/hardware.hpp"
+#include "native/de25_ata_paged.hpp"
 #include "native/de25_hps_window.hpp"
 
 #include "native/artifacts.hpp"
@@ -366,6 +367,7 @@ NativeHardware::NativeHardware(ArtifactOpener& opener, FpgaManager& fpga,
 NativeHardware::~NativeHardware()
 {
 	SetFaultSink(nullptr);
+	ForgetAtaDisk();
 	if (input_open_) (void)StopInput(Deadline(clock_, timeouts_.core_io_ms));
 }
 
@@ -384,13 +386,15 @@ Error NativeHardware::ReleaseHpsWindow(const char* operation, const std::string&
 	const std::string& core, bool machine_quiesced, std::uint64_t deadline)
 {
 	if (!hps_window_) return {};
+	const Error paged_error = StopPagedAtaServer();
 	Error error;
 	if (machine_quiesced) error = hps_window_->ReleaseAfterQuiesce(clock_, deadline);
 	else {
 		error = hps_window_->Blocking();
 		if (error.ok() && hps_window_->Ready()) error = hps_window_->Release();
-		else if (error.ok()) return {};
+		else if (error.ok() && paged_error.ok()) return {};
 	}
+	if (error.ok() && !paged_error.ok()) error = paged_error;
 	log_.Write({operation, system, core, "hps_window_release", error});
 	return error;
 }
@@ -1272,7 +1276,7 @@ Capabilities NativeHardware::capabilities() const
 					// The streaming ABI advertises its transport minimum.
 					// The cartridge size is enforced when loading the payload.
 					result.media_stream.min_bytes = generated::FesSimpleComputerMediaStreamMinBytes;
-					result.media_stream.max_bytes = gba ? kGbaRetailRomBytes : (pce || megacd) ? kPceCdMaximumBytes : nes ? kNesMaximumRomBytes : gameboy ? kGameBoyMbc1RomBytes :
+					result.media_stream.max_bytes = gba ? kGbaFlashRomBytes : (pce || megacd) ? kPceCdMaximumBytes : nes ? kNesMaximumRomBytes : gameboy ? kGameBoyMbc1RomBytes :
 						(sms ? kSmsCartridgeBytes : (snes ? kSnesMaximumRomBytes : kMegaDriveCartridgeBytes));
 					result.media_stream.chunk_bytes = generated::FesSimpleComputerMediaStreamChunkMaxBytes;
 				}
@@ -1495,8 +1499,8 @@ Error NativeHardware::LoadGba(const std::string& path, std::uint32_t size,
 	const MediaDataQuery& binding)
 {
 	const bool battery = !binding.game_id.empty();
-	if (!disk_window_ || size != (battery ? kGbaRetailRomBytes : kGbaDiagnosticBytes))
-		return {ErrorCode::invalid_request, "GBA requires an unbound diagnostic or a bound 8 MiB cartridge", "request"};
+	if (!disk_window_ || (battery ? (size != kGbaRetailRomBytes && size != kGbaFlashRomBytes) : size != kGbaDiagnosticBytes))
+		return {ErrorCode::invalid_request, "GBA requires an unbound diagnostic or a bound 8 or 16 MiB cartridge", "request"};
 	const auto deadline = Deadline(clock_, timeouts_.media_io_ms);
 	ComputerMediaSnapshot snapshot;
 	auto error = snapshot.Prepare(path, size, size, clock_, deadline);
@@ -1510,6 +1514,10 @@ Error NativeHardware::LoadGba(const std::string& path, std::uint32_t size,
 	std::unique_ptr<MediaDataFile> file;
 	MediaDiskRecord record;
 	if (battery) {
+		const auto backup_size = GbaBackupSize(bytes);
+		if (!backup_size) return {ErrorCode::invalid_request, "unsupported GBA save hardware", "request"};
+		const auto layout = backup_size == kGbaEepromBytes ? MediaDataLayout::gba_eeprom :
+			backup_size == kGbaFlashBytes ? MediaDataLayout::gba_flash : MediaDataLayout::gba_sram;
 		Sha256 digest;
 		digest.Update(bytes.data(), bytes.size());
 		if (Sha256Hex(digest.Final()) != binding.base_media_id)
@@ -1519,14 +1527,19 @@ Error NativeHardware::LoadGba(const std::string& path, std::uint32_t size,
 		if (error.ok()) error = file->Read(&record);
 		if (error.ok()) error = file->CheckWritable();
 		if (!error.ok()) return error;
-		if (record.revision == "absent") record.bytes.assign(kGbaBackupBytes, 0xff);
+		if (record.revision == "absent") {
+			record.layout = layout;
+			record.bytes.assign(backup_size, 0xff);
+		} else if (record.layout != layout || record.bytes.size() != backup_size) {
+			return {ErrorCode::invalid_request, "GBA backup record does not match cartridge save hardware", "media_data"};
+		}
 	}
 
 	// The stock core's FS slot reads the HPS DDR at 0x300c0000.
 	// Revoke the grant to write back the CPU caches before file end.
 	constexpr std::uint32_t rom_offset = 0x000c0000;
 	constexpr std::size_t padding = 4096;
-	static_assert(rom_offset + kGbaRetailRomBytes + padding <= generated::FesApplicationHpsDdrWindowBytes,
+	static_assert(rom_offset + kGbaFlashRomBytes + padding <= generated::FesApplicationHpsDdrWindowBytes,
 		"GBA ROM must fit the reserved DDR window");
 	error = driver->LoadGba(bytes, [&] {
 		return disk_window_->Access(rom_offset, bytes.size() + padding, [&](unsigned char* memory) -> Error {
@@ -1728,15 +1741,18 @@ Error NativeHardware::PrepareAtaDisk(AdmittedCorePackage* package, const std::st
 		declared |= interface.id == generated::FesComputerInterfaceMediaAtaDiskID && interface.required;
 	if (!declared || descriptor.abi.id != generated::FesComputerABIID)
 		return {ErrorCode::unsupported_interface, "package has no ATA disk", "admission"};
-	if (!ValidAtaDiskGeometry(image.size, image.cylinders, image.heads, image.sectors_per_track))
+	const std::uint32_t max_bytes = DeclaresDe25AtaPaged(descriptor) ?
+		generated::FesDe25AtaPagedMaxBytes : generated::FesComputerAtaDiskMaxBytes;
+	if (!ValidAtaDiskGeometry(image.size, image.cylinders, image.heads, image.sectors_per_track,
+		max_bytes, image.translation))
 		return {ErrorCode::invalid_request, "invalid ATA disk size or geometry", "admission"};
 	auto prepared = std::unique_ptr<PreparedAtaDisk>(new PreparedAtaDisk);
 	prepared->image = image;
 	prepared->identity = {descriptor.core.id, game_id, image.base_media_id, 0};
 	if (!ValidMediaDataIdentity(prepared->identity))
 		return {ErrorCode::invalid_request, "invalid ATA disk binding", "admission"};
-	Error error = AtaBaseImage::Open(image.path, image.size, &prepared->base);
-	if (error.ok()) error = AtaDeltaFile::Open(image.data_root, prepared->identity, image.size, &prepared->file);
+	Error error = AtaBaseImage::Open(image.path, image.size, &prepared->base, max_bytes);
+	if (error.ok()) error = AtaDeltaFile::Open(image.data_root, prepared->identity, image.size, &prepared->file, max_bytes);
 	AtaDiskDelta delta;
 	if (error.ok()) error = prepared->file->Read(&delta);
 	if (error.ok()) error = prepared->file->CheckWritable();
@@ -1765,14 +1781,34 @@ Error NativeHardware::ClearPc386GuestMemory()
 	return error;
 }
 
-// Held, after identity: Prepare; the base image with the delta's chunks
-// over it, written through the window in turn while the base's SHA-256 and
-// the image's CRC-32 are computed; DiskCommit with that CRC; ready.
+// Held, after identity: on DE25 paged ATA, start the on-demand 8 KiB sector
+// server, Prepare, and Commit with CMOS translation flags (no full-image DDR
+// copy). On DE10, Prepare; copy base + delta chunks into DDR while computing
+// the base SHA-256 and image CRC-32; Commit with that CRC.
 Error NativeHardware::LoadAtaDisk(FesGpCoreDriver& driver, PreparedAtaDisk& disk)
 {
 	const std::uint64_t deadline = Deadline(clock_, timeouts_.media_io_ms);
 	Error error = disk.file->Read(&ata_delta_);
-	if (error.ok()) error = driver.AtaDiskControl(generated::FesComputerDiskControlPrepare, deadline);
+	if (!error.ok()) return error;
+	if (driver.AtaDiskPagedCapable()) {
+		if (!hps_window_)
+			return {ErrorCode::unsupported_interface, "DE25 HPS window is unavailable for paged ATA", "input"};
+		std::unique_ptr<De25PagedAtaServer> server(new De25PagedAtaServer);
+		error = server->Start(*hps_window_, std::move(disk.base), disk.file.get(), ata_delta_,
+			disk.image.size, disk.identity.base_media_id);
+		if (error.ok()) error = driver.AtaDiskControl(generated::FesComputerDiskControlPrepare, deadline);
+		if (error.ok())
+			error = driver.CommitAtaDisk(disk.image.size / generated::FesComputerAtaDiskSectorBytes,
+				disk.image.cylinders, disk.image.heads, disk.image.sectors_per_track, 0, deadline,
+				disk.image.translation);
+		if (!error.ok()) {
+			(void)server->Stop();
+			return error;
+		}
+		ata_paged_server_ = std::move(server);
+		return {};
+	}
+	error = driver.AtaDiskControl(generated::FesComputerDiskControlPrepare, deadline);
 	if (!error.ok()) return error;
 	constexpr std::uint32_t kChunk = generated::FesComputerAtaDiskChunkBytes;
 	constexpr std::uint32_t kGrant = 64 * kChunk;  // 4 MiB a grant
@@ -1845,23 +1881,36 @@ Error NativeHardware::FlushAtaDiskSave()
 		return checked;
 	};
 	if (error.ok()) error = check_window();
-	if (error.ok()) error = driver->ReadAtaDirty(deadline, &dirty);
-	constexpr std::uint32_t kChunk = generated::FesComputerAtaDiskChunkBytes;
 	std::vector<AtaDeltaChunk> changed;
-	for (std::uint32_t index : dirty) {
-		if (!error.ok()) break;
-		const std::uint32_t length = AtaDiskChunkLength(ata_size_, index);
-		if (!length) { error = {ErrorCode::save_failed, "dirty chunk past the ATA disk image", "media_data"}; break; }
-		std::string sha256;
-		error = disk_window_->Access(generated::FesComputerAtaDiskWindowOffset + std::uint64_t(index) * kChunk,
-			kChunk, [&](unsigned char* window) { return ata_delta_file_->WriteChunk(window, length, &sha256); });
-		if (error.ok()) changed.push_back({index, sha256});
+	if (driver->AtaDiskPagedCapable()) {
+		if (error.ok() && !ata_paged_server_)
+			error = {ErrorCode::save_failed, "paged ATA server is not active", "media_data"};
+		if (error.ok()) error = ata_paged_server_->FlushDirty(&changed);
+		if (error.ok()) error = check_window();
+		AtaDiskDelta current;
+		if (error.ok()) error = ata_delta_file_->Read(&current);
+		if (error.ok() && !changed.empty()) {
+			error = ata_delta_file_->Publish(MergeAtaDelta(current, changed), current.revision, &ata_delta_);
+			if (error.ok()) ata_paged_server_->CommitPublished(ata_delta_);
+		}
+	} else {
+		if (error.ok()) error = driver->ReadAtaDirty(deadline, &dirty);
+		constexpr std::uint32_t kChunk = generated::FesComputerAtaDiskChunkBytes;
+		for (std::uint32_t index : dirty) {
+			if (!error.ok()) break;
+			const std::uint32_t length = AtaDiskChunkLength(ata_size_, index);
+			if (!length) { error = {ErrorCode::save_failed, "dirty chunk past the ATA disk image", "media_data"}; break; }
+			std::string sha256;
+			error = disk_window_->Access(generated::FesComputerAtaDiskWindowOffset + std::uint64_t(index) * kChunk,
+				kChunk, [&](unsigned char* window) { return ata_delta_file_->WriteChunk(window, length, &sha256); });
+			if (error.ok()) changed.push_back({index, sha256});
+		}
+		if (error.ok()) error = check_window();
+		AtaDiskDelta current;
+		if (error.ok()) error = ata_delta_file_->Read(&current);
+		if (error.ok() && !changed.empty())
+			error = ata_delta_file_->Publish(MergeAtaDelta(current, changed), current.revision, &ata_delta_);
 	}
-	if (error.ok()) error = check_window();
-	AtaDiskDelta current;
-	if (error.ok()) error = ata_delta_file_->Read(&current);
-	if (error.ok() && !changed.empty())
-		error = ata_delta_file_->Publish(MergeAtaDelta(current, changed), current.revision, &ata_delta_);
 	if (error.ok()) error = driver->AtaDiskControl(generated::FesComputerDiskControlSaved, deadline);
 	if (!error.ok()) {
 		error.code = ErrorCode::save_failed;
@@ -1871,8 +1920,17 @@ Error NativeHardware::FlushAtaDiskSave()
 	return {};
 }
 
+Error NativeHardware::StopPagedAtaServer()
+{
+	if (!ata_paged_server_) return {};
+	const Error error = ata_paged_server_->Stop();
+	ata_paged_server_.reset();
+	return error;
+}
+
 void NativeHardware::ForgetAtaDisk()
 {
+	(void)StopPagedAtaServer();
 	ata_delta_file_.reset();
 	ata_delta_ = {};
 	ata_identity_ = {};
@@ -1891,7 +1949,7 @@ void NativeHardware::ReportAtaDisk(std::vector<MediaUnitCapability>* units) cons
 	unit.unit = generated::FesComputerAtaDiskUnit;
 	unit.interface = {generated::FesComputerInterfaceMediaAtaDiskID, 1, 0};
 	unit.min_bytes = generated::FesComputerAtaDiskMinBytes;
-	unit.max_bytes = generated::FesComputerAtaDiskMaxBytes;
+	unit.max_bytes = driver->AtaDiskMaxBytes();
 	unit.chunk_bytes = generated::FesComputerAtaDiskChunkBytes;
 	unit.state = ata_ready_ ? MediaUnitState::ready : MediaUnitState::empty;
 	unit.saveable = false;

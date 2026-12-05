@@ -304,6 +304,84 @@ void TestGbaSram()
 	assert(!retry.ReadBackup(&read, 100).ok());
 }
 
+void TestGbaFlash()
+{
+	using Words = std::vector<std::uint16_t>;
+	Wire wire;
+	wire.core_name = "GBA;";
+	wire.ram.resize(257 * 256);
+	MisterCartridgeDriver driver(wire, MisterCartridge::gba);
+	assert(driver.Identify({}, 100).error.ok());
+	wire.requests.clear();
+	std::vector<std::uint8_t> rom(kGbaFlashRomBytes);
+	rom[0xb2] = 0x96;
+	rom[0xbd] = 0x51;
+	const std::string flash = "FLASH1M_V103";
+	std::copy(flash.begin(), flash.end(), rom.begin() + 0x300);
+	std::vector<std::uint8_t> backup(kGbaFlashBytes, 0xff);
+	backup[kGbaFlashBytes / 2] = 0x12;
+	backup.back() = 0x34;
+	bool staged = false;
+	auto stage = [&]() -> Error {
+		staged = true;
+		assert(wire.requests.back() == Words({0x53, 0xff, 0, 256}));
+		return {};
+	};
+	const std::vector<std::uint8_t> sram(kGbaBackupBytes, 0xff);
+	assert(!driver.LoadGba(rom, stage, &sram, 100).ok());
+	for (const std::string marker : {"SIIRTC_V", "SRAM_V", "EEPROM_V", "FLASH512_V"}) {
+		std::copy(marker.begin(), marker.end(), rom.begin() + 0x400);
+		assert(!driver.LoadGba(rom, stage, &backup, 100).ok());
+		std::fill_n(rom.begin() + 0x400, marker.size(), 0);
+	}
+	assert(!staged && wire.requests.empty());
+	assert(driver.LoadGba(rom, stage, &backup, 100).ok());
+	assert(staged && wire.sector == 257);
+	assert(wire.requests[5] == Words({0x1d, 0, 2, 0, 0}));
+	assert(wire.ram[kGbaFlashBytes / 4] == 0xff12);
+	assert(wire.ram[kGbaFlashBytes / 2 - 1] == 0x34ff);
+	assert(wire.ram[kGbaFlashBytes / 2] == 0xffff && wire.ram.back() == 0xffff);
+	std::vector<std::uint8_t> read;
+	assert(driver.ReadBackup(&read, 100).ok());
+	assert(wire.sector == 256 && read == backup);
+}
+
+void TestGbaEeprom()
+{
+	using Words = std::vector<std::uint16_t>;
+	Wire wire;
+	wire.core_name = "GBA;";
+	wire.ram.resize(257 * 256);
+	MisterCartridgeDriver driver(wire, MisterCartridge::gba);
+	assert(driver.Identify({}, 100).error.ok());
+	wire.requests.clear();
+	std::vector<std::uint8_t> rom(kGbaFlashRomBytes);
+	rom[0xb2] = 0x96;
+	rom[0xbd] = 0x51;
+	const std::string eeprom = "EEPROM_V124";
+	std::copy(eeprom.begin(), eeprom.end(), rom.begin() + 0x300);
+	std::vector<std::uint8_t> backup(kGbaEepromBytes, 0xff);
+	backup[0] = 0x56;
+	backup.back() = 0x78;
+	auto stage = [] { return Error{}; };
+	for (const std::string marker : {"SIIRTC_V", "SRAM_V", "FLASH1M_V"}) {
+		std::copy(marker.begin(), marker.end(), rom.begin() + 0x400);
+		assert(!driver.LoadGba(rom, stage, &backup, 100).ok());
+		std::fill_n(rom.begin() + 0x400, marker.size(), 0);
+	}
+	const std::vector<std::uint8_t> short_eeprom(512, 0xff);
+	assert(!driver.LoadGba(rom, stage, &short_eeprom, 100).ok());
+	assert(wire.requests.empty());
+	assert(driver.LoadGba(rom, stage, &backup, 100).ok());
+	assert(wire.requests[5] == Words({0x1d, 8192, 0, 0, 0}));
+	assert(wire.sector == 257 && wire.ram[0] == 0xff56);
+	assert(wire.ram[kGbaEepromBytes / 2 - 1] == 0x78ff);
+	assert(wire.ram[kGbaEepromBytes / 2] == 0xffff && wire.ram.back() == 0xffff);
+	std::vector<std::uint8_t> read;
+	assert(driver.ReadBackup(&read, 100).ok());
+	assert(wire.sector == 16 && read == backup);
+}
+
 void TestMegaCdLeadIn()
 {
 	constexpr unsigned offset = 16 + 12 + kMegaCdBiosBytes;
@@ -505,6 +583,8 @@ int main()
 	TestMegaCdLeadIn();
 	TestGbaDdrDownload();
 	TestGbaSram();
+	TestGbaFlash();
+	TestGbaEeprom();
 	Wire wire;
 	MisterCartridgeDriver driver(wire, MisterCartridge::megadrive);
 	CoreDriverContext context;

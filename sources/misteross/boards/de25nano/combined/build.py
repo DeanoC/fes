@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Compose the locked DE25 GHRD and local idle/menu-pattern display; never program."""
 from __future__ import annotations
+
+QUARTUS_NEEDS_VENDOR = "de25"
 import argparse
 import ast
 import hashlib

@@ -3280,7 +3280,11 @@ ASM_END
     current++;
     write_word_DS(&EbdaData->ata.trsfsectors,current);
     count--;
-    if(ioflag == 0) await_ide(NOT_BSY, iobase1, IDE_TIMEOUT);
+    // FES 2026-12-04: wait for !BSY after sector writes too (ATA-3/ATA-4 PIO
+    // data-out protocol): DE25 demand-paged ATA holds BSY until the sector
+    // write RPC finishes, so reading status before !BSY saw BSY=1 and
+    // returned error 6/7 (INT 13h AH=0Ch, "sector not found", fes#2635).
+    await_ide(NOT_BSY, iobase1, IDE_TIMEOUT);
     status = inb(iobase1 + ATA_CB_STAT);
     if(ioflag == 0)
     {

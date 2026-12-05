@@ -8,8 +8,9 @@
 #   DONE <fcore> <sha256> <slug>
 set -euo pipefail
 PR=$1 HEAD=$2 SELECTION=$3 KIND=${4:-core}
-Q=${SEAL_Q:-/home/deano/fes-hil-work/hilq}
-R=${SEAL_R:-/home/deano/fes-hil-work/fes}
+FES_HOST_ROOT=${FES_HOST_ROOT:-$HOME}
+Q=${SEAL_Q:-$FES_HOST_ROOT/fes-hil-work/hilq}
+R=${SEAL_R:-$FES_HOST_ROOT/fes-hil-work/fes}
 B=$Q/builds/$PR-${HEAD:0:8} W=$Q/builds/$PR-${HEAD:0:8}/wt-seal BW=$Q/builds/$PR-${HEAD:0:8}/wt-base
 PRODUCER_TIME_CAP=10800
 mkdir -p "$B/logs" "$B/package-out" "$Q/heartbeats"
@@ -20,7 +21,7 @@ case "$SELECTION" in de25:?*) SELECT=${SELECTION#de25:} ;; *) fail "not a DE25 s
 [ -n "${QUARTUS_ROOTDIR:-}" ] && [ -x "$QUARTUS_ROOTDIR/bin/quartus_sh" ] || fail "Quartus Pro 26.3 installation missing"
 "$QUARTUS_ROOTDIR/bin/quartus_sh" --version > "$B/logs/quartus-version.txt" 2>&1 || fail "Quartus version query failed"
 grep -q '26.3' "$B/logs/quartus-version.txt" || fail "Quartus Pro 26.3 required"
-free=$(df --output=avail -BG /home/deano | tail -1 | tr -dc 0-9); [ "$free" -ge 30 ] || fail "low disk ${free}G (minimum 30G)"
+free=$(df --output=avail -BG "$FES_HOST_ROOT" | tail -1 | tr -dc 0-9); [ "$free" -ge 30 ] || fail "low disk ${free}G (minimum 30G)"
 if [ ! -d "$W" ]; then
   if ! git -C "$R" cat-file -e "$HEAD^{commit}" 2>/dev/null; then
     if [[ "$PR" == baseline-* ]]; then
@@ -59,6 +60,11 @@ printf 'RUNNING\n' > "$B/seal.result"
 trap 'kill "$HEARTBEAT" 2>/dev/null || true' EXIT
 cd "$W/sources/misteross"
 RESULTS=()
+if grep -q 'build_pc386_package' "$B/de25-jobs.tsv" 2>/dev/null && [ ! -f build/firmware/pc386/pc386-rom.hex ]; then
+  python3 scripts/build_pc386_firmware.py --download > "$B/logs/de25-pc386-firmware.log" 2>&1 || \
+    fail "pc386 firmware build failed: $(tail -n 1 "$B/logs/de25-pc386-firmware.log")"
+  [ -f build/firmware/pc386/pc386-rom.hex ] || fail "pc386-rom.hex still missing after build_pc386_firmware.py"
+fi
 while IFS=$'\t' read -r SLUG SRC MODEL CORE PACKAGE_CORE; do
   [[ "$SLUG" =~ ^fes\.[a-z0-9][a-z0-9._-]*$ && "$SRC" == boards/de25nano/producers/*.py && -f "$SRC" && "$PACKAGE_CORE" =~ ^fes\.[a-z0-9][a-z0-9._-]*$ ]] || fail "invalid DE25 plan row: $SLUG $SRC $PACKAGE_CORE"
   OUT=$W/sources/misteross/build/hilq-de25/$SLUG
@@ -67,19 +73,7 @@ while IFS=$'\t' read -r SLUG SRC MODEL CORE PACKAGE_CORE; do
   rm -rf "$OUT" "$PKG_OUT"; mkdir -p "$PKG_OUT" "$(dirname "$OUT")"
   MODEL_ARGS=(); [ "$MODEL" = - ] || MODEL_ARGS=(--model "$MODEL")
   if [ "$CORE" = fes.pc386 ]; then
-    if [ ! -f build/firmware/pc386/pc386-rom.hex ]; then
-      python3 scripts/build_pc386_firmware.py --download > "$B/logs/de25-pc386-firmware-$SLUG.log" 2>&1 || \
-        fail "pc386 firmware build failed: $(tail -n 1 "$B/logs/de25-pc386-firmware-$SLUG.log")"
-    fi
-    ROUTER=${FES_GPU_ROUTER:-}
-    if [ -z "$ROUTER" ]; then
-      if command -v nvcc >/dev/null 2>&1 || [ -x /usr/local/cuda/bin/nvcc ]; then
-        PATH="/usr/local/cuda/bin:$PATH"
-        ROUTER=CUDA
-      else
-        ROUTER=HIP
-      fi
-    fi
+    ROUTER=${FES_GPU_ROUTER:-OFF}
     MODEL_ARGS+=(--gpu-router "$ROUTER")
   fi
   printf 'started %s %s %s model=%s\n' "$(date -Is)" "$SLUG" "$SRC" "$MODEL" >> "$B/logs/de25-seal.log"

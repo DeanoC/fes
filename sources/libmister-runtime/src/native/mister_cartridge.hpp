@@ -35,7 +35,11 @@ constexpr std::size_t kPceBackupBytes = 2u << 10;
 
 constexpr std::size_t kGbaDiagnosticBytes = 32u << 10;
 constexpr std::size_t kGbaRetailRomBytes = 8u << 20;
+constexpr std::size_t kGbaFlashRomBytes = 16u << 20;
 constexpr std::size_t kGbaBackupBytes = 32u << 10;
+constexpr std::size_t kGbaFlashBytes = 128u << 10;
+constexpr std::size_t kGbaEepromBytes = 8u << 10;
+std::size_t GbaBackupSize(const std::vector<std::uint8_t>& rom);
 
 class MisterCartridgeDriver final : public CoreDriver {
 public:
@@ -84,6 +88,7 @@ private:
 	bool transfer_failed_ = false;
 	bool cartridge_loaded_ = false;
 	bool backup_mounted_ = false;
+	std::size_t gba_backup_bytes_ = 0;
 	bool pce_external_sdram_ = false;
 	const char* CoreName() const;
 	Error Status(bool reset, std::uint64_t deadline, std::uint32_t flags = 0);
