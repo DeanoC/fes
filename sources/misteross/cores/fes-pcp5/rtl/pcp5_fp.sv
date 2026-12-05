@@ -200,8 +200,26 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
                                 format == INT16 ? {{48{mem_rdata[15]}},mem_rdata[15:0]} :
                                                   {{32{mem_rdata[31]}},mem_rdata};
     // Narrow integers use the low bits of the same modular negation.
-    // The raw operand can enter the carry chain before the format arrives.
-    wire [63:0] negated_raw64 = -raw64;
+    wire [63:0] negated_raw64;
+`ifdef PCP5_HIGH_CLOCK
+    // Two's-complement negation flips each bit above the lowest set bit.
+    // Reduce whole lower bytes in parallel with the local bit prefix.
+    wire [7:0] byte_nonzero;
+    for (genvar n=0; n<8; n++) begin : negate_byte
+        assign byte_nonzero[n] = |raw64[8*n+:8];
+        wire lower_bytes_nonzero;
+        if (n == 0) assign lower_bytes_nonzero = 0;
+        else assign lower_bytes_nonzero = |byte_nonzero[n-1:0];
+        for (genvar b=0; b<8; b++) begin : negate_bit
+            wire lower_bits_nonzero;
+            if (b == 0) assign lower_bits_nonzero = 0;
+            else assign lower_bits_nonzero = |raw64[8*n+:b];
+            assign negated_raw64[8*n+b] = raw64[8*n+b] ^ (lower_bytes_nonzero || lower_bits_nonzero);
+        end
+    end
+`else
+    assign negated_raw64 = -raw64;
+`endif
     logic [63:0] load_magnitude;
     always_comb begin
         case (format)

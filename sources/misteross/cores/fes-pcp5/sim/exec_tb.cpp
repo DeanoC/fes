@@ -108,6 +108,31 @@ static void check_rounding() {
     }
 }
 
+static void check_integer_load_magnitude() {
+    constexpr uint64_t poison=0xa53c5ac3966930cf, negative257=uint64_t(0)-257;
+    for (unsigned width : {16,32,64}) for (unsigned test=0; test<3; ++test) {
+        Machine m;
+        const uint64_t sign=uint64_t(1)<<(width-1), mask=sign|(sign-1);
+        const uint64_t raw=((test==0 ? 0 : test==1 ? sign : negative257)&mask)|(poison&~mask);
+        m.word(0x800,uint32_t(raw)); m.word(0x804,uint32_t(raw>>32));
+        m.bytes({uint8_t(width==32 ? 0xdb : 0xdf),uint8_t(width==64 ? 0x2d : 0x05)}); // FILD m16/m32/m64
+        m.imm(0x800);
+        m.bytes({0x9b,0x0f,0x0b});
+        m.run();
+        const unsigned exponent=test==0 ? 0 : test==1 ? 0xbfff+width-1 : 0xc007;
+        const uint32_t high=test==0 ? 0 : test==1 ? 0x80000000 : 0x80800000;
+        check(m.rtl.fp_st0_valid && m.rtl.fp_st0[0]==0 && m.rtl.fp_st0[1]==high &&
+              m.rtl.fp_st0[2]==exponent && (m.rtl.fp_status&0x3f)==0,"signed FILD normalization or raw-width mask");
+    }
+    Machine m;
+    m.word(0x800,uint32_t(negative257));
+    m.bytes({0xd9,0xe8,0xda,0x0d}); m.imm(0x800); // FLD1; FIMUL m32
+    m.bytes({0x9b,0x0f,0x0b});
+    m.run();
+    check(m.rtl.fp_st0_valid && m.rtl.fp_st0[0]==0 && m.rtl.fp_st0[1]==0x80800000 &&
+          m.rtl.fp_st0[2]==0xc007 && (m.rtl.fp_status&0x3f)==0,"signed memory FIMUL normalization");
+}
+
 static void check_frndint() {
     struct Case {
         uint64_t before, after;
@@ -340,6 +365,7 @@ int main(int argc, char** argv) {
         check_store_fault();
         check_real_store_admission();
         check_rounding();
+        check_integer_load_magnitude();
         check_frndint();
         check_integer_store_precision_mask();
         check_trig_snapshot();
