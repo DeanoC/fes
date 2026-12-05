@@ -4,7 +4,7 @@
 // values; mem_fault cancels the transfer, including any store side effect.
 module pcp5_uv #(parameter bit REGISTERED_U_LENGTH = 0, REGISTERED_DECODE = 0) (
     input wire clk, reset, redirect_valid, advance_external, pair_enable,
-    input wire cancel_packet,
+    input wire cancel_packet, integer_owner,
     input wire [31:0] redirect_pc,
     // Scalar operands and x87 effective addresses read the same register file
     // independently. A scalar write still holds U/V issue for that clock.
@@ -543,8 +543,9 @@ module pcp5_uv #(parameter bit REGISTERED_U_LENGTH = 0, REGISTERED_DECODE = 0) (
         decoded_t decoded_u, decoded_v;
         logic [4:0] decoded_count;
         logic decoded_pair, valid, operand_started;
-        wire active_owner = insn_count != 0 && !redirect_valid && !advance_external &&
-                            !scalar_gpr_we && !scalar_flags_we;
+        // The shared machine gives integer issue an exclusive owner.
+        // A live scalar write-enable must not drive the U/V memory mux.
+        wire active_owner = integer_owner && insn_count != 0 && !redirect_valid && !advance_external;
         assign u = decoded_u;
         assign v = decoded_v;
         assign execute_count = decoded_count;
@@ -574,7 +575,8 @@ module pcp5_uv #(parameter bit REGISTERED_U_LENGTH = 0, REGISTERED_DECODE = 0) (
         assign decode_ready = 1;
     end
     result_t ru, rv;
-    logic issue, paired, memory_in_v;
+    logic issue, pair_eligible, paired, memory_in_v;
+    wire direct_port_busy = !REGISTERED_DECODE && (scalar_gpr_we || scalar_flags_we);
     assign packet_finish = issue && !advance_external && (!mem_valid || mem_ready);
     logic [4:0] v_available;
     logic [2:0] ud, vd;
@@ -593,23 +595,29 @@ module pcp5_uv #(parameter bit REGISTERED_U_LENGTH = 0, REGISTERED_DECODE = 0) (
         // U must fit before pairing. Calculate the rest of the window
         // from U's length while the second instruction is being decoded.
         v_available = execute_count - {1'b0,u.len};
-        issue = !reset && !redirect_valid && !scalar_gpr_we && !scalar_flags_we && !stopped && decode_ready &&
+        issue = !reset && !redirect_valid && !direct_port_busy && !stopped && decode_ready &&
                 {1'b0,u.len} <= execute_count && u.supported;
-        paired = issue && pair_allowed && !patches_v && v.supported && !u.stack_access && !v.stack_access &&
+        pair_eligible = pair_allowed && v.supported && !u.stack_access && !v.stack_access &&
                  !u.word_size &&
                  {1'b0,v.len} <= v_available &&
                  v.op != SHL && v.op != SHR && v.op != SAR && v.op != JMP_INDIRECT &&
                  !(u.memory && v.memory) && u.op != JCC && u.op != JMP && u.op != JMP_INDIRECT &&
                  !(u.writes_reg && (v.reads[ud] || (v.writes_reg && ud == vd))) &&
                  !((v.op == ADC || v.op == SBB) && u.op != MOV && u.op != LEA);
-        memory_in_v = paired && v.memory;
+        paired = issue && pair_eligible && !patches_v;
+        // A V memory operand requires non-memory U, so U's code-store
+        // overlap check cannot affect this choice. Compute the high-clock
+        // address candidates before applying late issue/interrupt/FP policy.
+        // Only mem_valid admits the selected payload to the AT controller.
+        memory_in_v = (REGISTERED_DECODE ? pair_eligible : paired) && v.memory;
         memory_insn = memory_in_v ? v : u;
         stack_limit = u.stack_access && u_store_addr > 32'hffff_fffc;
         mem_valid = issue && !stack_limit && (u.memory || memory_in_v);
         mem_write = mem_valid && memory_insn.store;
         mem_be = (memory_insn.byte_size || memory_insn.byte_src) ? 4'b0001 :
                  (memory_insn.word_src || memory_insn.word_size) ? 4'b0011 : 4'b1111;
-        mem_addr = address_of(memory_insn);
+        mem_addr = REGISTERED_DECODE ? (memory_in_v ? address_of(v) : u_store_addr) :
+                   address_of(memory_insn);
         mem_wdata = (u.op == CALL_NEAR || u.op == CALL_INDIRECT) ? vpc : memory_insn.immediate ? memory_insn.imm :
                     read_reg(memory_insn.src, memory_insn.byte_size);
     end

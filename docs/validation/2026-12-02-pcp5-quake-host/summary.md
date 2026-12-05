@@ -177,7 +177,11 @@ The `target100` profile uses the existing PLL VCO with an integer divider of 31,
 
 The matched paged Quake paired replay takes 951 clocks under periodic backpressure with both cuts, compared with 866 clocks in the bring-up configuration. It still matches 173 instructions, 47 pairs, 67 operand reads, 30 writes, pixels and x87 state. The focused tests check that accepted memory requests preserve precise U/V faults and that unissued decoded groups are canceled on a code write. The fetch checks cover warm lookahead, A20 changes, CPL changes, MMIO priority over IRQ entry and stale demanded-page faults. These results exercise the new RTL but do not prove the FPGA can run it at 101.075269 MHz. [Frozen simulation and prepared project](target100-simulation.json)
 
-Quartus Pro 26.3 generated the new clock/reset parent on Powerboat. The window body matched after normalizing the generated module name, and all ten reset children matched the bring-up reference byte for byte. The measured parent digest is pinned. Seed 2 at 101.075269 MHz is the next TimeQuest gate. [Clock-parent evidence](target100-clock-parent.json)
+Quartus Pro 26.3 generated the new clock/reset parent on Powerboat. The window body matched after normalizing the generated module name, and all ten reset children matched the bring-up reference byte for byte. The measured parent digest is pinned. [Clock-parent evidence](target100-clock-parent.json)
+
+The first seed 2 fit checked a 9.893 ns machine period. TimeQuest reported **−5.428 ns setup** and **−2.712 ns hold** on that clock. The worst setup paths ran from scalar frame checks or interrupt and x87 control through the U/V operand mux and address adders. The worst hold paths were video status and presenter fetch bundles sampled in the machine domain. These are separate failures. Compilation produced no timing-qualified artifact. [First routed timing receipt](target100-seed2.json)
+
+For `target100`, U/V now takes an exclusive integer owner instead of the scalar port's late write strobes. It computes the U and V addresses before selecting the payload, keeping interrupt and x87 policy on request admission and retirement. The focused P5 suite passes in both clock profiles. Neither the address change nor the first fit qualifies the video crossings.
 
 ## What counts
 

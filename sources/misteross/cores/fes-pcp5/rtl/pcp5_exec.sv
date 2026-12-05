@@ -202,7 +202,9 @@ module pcp5_exec #(parameter bit REGISTERED_U_LENGTH = 0, REGISTERED_DECODE = 0)
     end
 
     pcp5_uv #(.REGISTERED_U_LENGTH(REGISTERED_U_LENGTH), .REGISTERED_DECODE(REGISTERED_DECODE)) integer_pipes (
-        .clk, .reset, .pair_enable, .cancel_packet, .scalar_gpr_we(scalar_gpr_we || store_ax), .scalar_flags_we,
+        .clk, .reset, .pair_enable, .cancel_packet, .integer_owner(!scalar_active && !fp_head),
+        .scalar_gpr_we((scalar_gpr_we && (!REGISTERED_DECODE || scalar_active)) || store_ax),
+        .scalar_flags_we(scalar_flags_we && (!REGISTERED_DECODE || scalar_active)),
         .scalar_gpr_addr(store_ax ? 3'd0 : scalar_gpr_addr),
         .scalar_gpr_data(store_ax ? {base_value[31:16],fp_status} : scalar_gpr_data),
         .scalar_flags_data, .redirect_valid, .advance_external(fp_handshake),
