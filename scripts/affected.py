@@ -752,20 +752,15 @@ def fpga_cores(path):
     if parts[:3] == ('cores', 'fes-common', 'rtl') and parts[3:4] in {('sh4',), ('holly',)}:
         return ('sh4',), 'Dreamcast SH-4 and Holly simulation'
     if len(parts) >= 3 and parts[0] == 'cores':
-        if parts[1:5] == ('fes-common', 'rtl', 'i386', 'fes_i386_pkg.sv'):
-            return ('pc386', 'pcp5'), 'i386 bus definitions used by both AT machines'
-        if parts[1:4] == ('fes-common', 'rtl', 'i386') and parts[-1] in {
-                'fes_x87_pkg.sv', 'fes_x87_core.sv', 'fes_x87_fast.sv', 'fes_x87_slow.sv', 'fes_x87_round.sv'}:
-            return ('pc386', 'pcp5', 'de25-x87'), 'shared x87 arithmetic and rounding'
-        # The x87 arithmetic backend is i386 RTL -- fes_i386_x87
-        # instantiates fes_x87_core -- but the
-        # standalone fes_x87_pipe built from the same files is still checked
-        # by the de25-x87 family, so a change to them must run both.
-        if parts[1] == 'fes-common' and '/'.join(parts[2:]) in (
-                'rtl/i386/fes_x87_pipe.sv',
-                'rtl/i386/fes_x87_trans_pkg.sv', 'rtl/i386/fes_x87_trans_rom.sv',
-                'rtl/i386/fes_x87_trans.sv'):
-            return ('pc386', 'de25-x87'), 'the x87 arithmetic backend, shared by the i386 CPU and the standalone DE25 pipeline'
+        if parts[1:4] == ('fes-common', 'rtl', 'i386'):
+            if parts[4:] in (('fes_i386_pkg.sv',), ('fes_i386_tlb.sv',)):
+                return ('pc386', 'pcp5'), 'i386 bus and paging inputs used by both AT machines'
+            if len(parts) == 5 and parts[4] in {
+                    'fes_x87_pkg.sv', 'fes_x87_core.sv', 'fes_x87_fast.sv', 'fes_x87_slow.sv', 'fes_x87_round.sv',
+                    'fes_x87_trans_pkg.sv', 'fes_x87_trans_rom.sv', 'fes_x87_trans.sv'}:
+                return ('pc386', 'pcp5', 'de25-x87'), 'shared x87 arithmetic, rounding and transcendental inputs'
+            if parts[4:] == ('fes_x87_pipe.sv',):
+                return ('pc386', 'de25-x87'), 'i386 and standalone DE25 x87 pipeline'
         if parts[1] == 'fes-common' and '/'.join(parts[2:]) in (
                 'sim/gp_tb.cpp', 'sim/audio_tb.cpp', 'generated/exchanges.json',
                 'generated/controller-exchanges.json'):
@@ -810,7 +805,7 @@ def fpga_cores(path):
         if parts[1:4] == ('fes-pcxt', 'rtl', 'pcxt_machine_settings.sv'):
             return ('pcxt', 'pc386'), 'PC/XT machine settings RTL and shared storage exchange suite'
         if (parts[1] == 'fes-pc386' and (parts[2] in ('rtl', 'vendor', 'firmware')
-                or parts[2:] in (('sim', 'system_tb.cpp'), ('sim', 'pc386_ddr_model.h')))):
+                or parts[2:] in (('sim', 'system_tb.cpp'), ('sim', 'pc386_ddr_model.h'), ('sim', 'pc386.vlt')))):
             return ('pc386', 'pcp5'), 'AT motherboard hardware, firmware and system testbench'
         if parts[1] in CORE_DIRECTORIES:
             return CORE_DIRECTORIES[parts[1]], 'core family and dependent consumers'

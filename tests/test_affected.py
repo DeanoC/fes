@@ -761,6 +761,7 @@ class AffectedTests(unittest.TestCase):
             'cores/fes-common/vendor/kf8253/terminal_count_wrap.patch': {'pcxt', 'pc386', 'pcp5'},
             'cores/fes-common/rtl/fes_dma8237.sv': {'pcxt', 'pc386', 'pcp5'},
             'cores/fes-pc386/rtl/pc386_at_core.sv': {'pc386', 'pcp5'},
+            'cores/fes-pc386/sim/pc386.vlt': {'pc386', 'pcp5'},
             'cores/fes-common/rtl/i386/fes_x87_round.sv': {'pc386', 'pcp5', 'de25-x87'},
             'cores/fes-pcp5/rtl/pcp5_fp.sv': {'pcp5'},
             'boards/de25nano/pcp5/fit_shell.py': {'pcp5'},
@@ -873,6 +874,22 @@ print('\\n'.join(sorted(str(path.relative_to(Path.cwd())) for path in paths)))
         for source in inputs:
             with self.subTest(source=source):
                 self.assertIn('pcp5', plan(['sources/misteross/' + source])['cores'])
+
+    def test_pcp5_selects_shared_paging_and_x87_simulation_inputs(self):
+        # A dependency-only edit must select PCP5 without any PCP5 path in the diff.
+        i386 = 'sources/misteross/cores/fes-common/rtl/i386/'
+        x87_core = {'pc386', 'pcp5', 'de25-x87'}
+        inputs = {
+            'fes_i386_pkg.sv': {'pc386', 'pcp5'},
+            'fes_i386_tlb.sv': {'pc386', 'pcp5'},
+            **{f'fes_x87_{name}.sv': x87_core for name in (
+                'pkg', 'fast', 'slow', 'core', 'round', 'trans_pkg', 'trans_rom', 'trans',
+            )},
+            'fes_x87_pipe.sv': {'pc386', 'de25-x87'},
+        }
+        for path, cores in inputs.items():
+            with self.subTest(path=path):
+                self.assertEqual(set(plan([i386 + path])['cores']), cores)
 
     def test_i386_rtl_selects_pc386_consumer(self):
         for path in ('fes_i386_qalign.sv', 'fes_i386_cpu.sv', 'new_cpu_unit.sv'):
