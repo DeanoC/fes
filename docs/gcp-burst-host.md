@@ -1,7 +1,7 @@
 # GCP Burst Host (`fes-gcp-burst`)
 
 `fes-gcp-burst` is an optional, on-demand Google Compute Engine VM (`c3d-standard-16`,
-16 AMD Genoa vCPUs, 64 GB / ~62 GiB usable RAM, 200 GB balanced SSD) in **Frankfurt
+16 AMD Genoa vCPUs, 64 GB / ~62 GiB usable RAM, 400 GB balanced SSD) in **Frankfurt
 (`europe-west3-a`)** for when `powerboat` and `chip-30x0-ai-dev` are both busy.
 
 - **Local hosts always win:** [`quartus_jobs.py`](../sources/misteross/scripts/quartus_jobs.py)
@@ -17,7 +17,7 @@
   wake stamp, while any `/tmp/fes-quartus-*.lock` lease is held, while any build
   or simulation process runs, while an interactive SSH login is open, or while
   5-minute loadavg exceeds `0.35`). Once stopped, CPU billing drops to \$0/hr;
-  only the 200 GB disk remains (~ \$20/mo against Google AI Ultra's \$100/mo GCP
+  only the 400 GB disk remains (~ \$40/mo against Google AI Ultra's \$100/mo GCP
   credits).
 - **MAC-stable for Quartus Pro:** Stopping (`poweroff`) keeps the VM's primary
   NIC MAC address so the free Agilex 5 E-Series (`quartus_agilex5e`) license
@@ -66,7 +66,7 @@ What this script ([`provision-cloud-shell.sh`](../scripts/gcp-burst/provision-cl
   `constraints/compute.vmExternalIpAccess`, avoids public SSH exposure, and lets
   Cloud Console SSH + Tailscale work cleanly).
 - Creates `fes-gcp-burst` (`c3d-standard-16`, `--no-address`, Ubuntu 24.04 LTS,
-  200 GB `pd-balanced`, Frankfurt `europe-west3-a`) with a startup script that
+  400 GB `pd-balanced`, Frankfurt `europe-west3-a`) with a startup script that
   installs all Verilator/Quartus runtime packages, Tailscale, `/data`
   directories, and `fes-idle-poweroff.timer`.
 - Creates a restricted custom IAM role (`fesBurstWaker`) with **only**
@@ -230,3 +230,43 @@ python3 scripts/quartus_pool_compat.py install
 sudo python3 scripts/quartus_pool_compat.py install \
     --write-tmpfiles /etc/tmpfiles.d/fes-quartus-pool.conf
 ```
+
+## Resizing the boot disk
+
+GCE `pd-balanced` boot disks can be expanded in place with no data loss (they
+cannot be shrunk in place, and are billed ~\$0.10/GB/month even while the VM is
+stopped).
+
+1. **Resize the disk in GCP** (works whether `fes-gcp-burst` is stopped or
+   running) from Cloud Shell — or via **Compute Engine → Storage → Disks** in
+   Cloud Console:
+   ```sh
+   gcloud compute disks resize fes-gcp-burst \
+     --project=YOUR_PROJECT_ID \
+     --zone=europe-west3-a \
+     --size=400GB
+   ```
+2. **Grow the root filesystem inside the VM:**
+   - If the VM is stopped, `cloud-init` expands the partition and ext4
+     filesystem automatically on the next boot.
+   - If the VM is already running (or `df -h /` still reports the old size),
+     expand it live over SSH (prefix `<vm-user>@fes-gcp-burst` if your local
+     username differs from the VM user):
+     ```sh
+     ssh fes-gcp-burst '
+       set -euo pipefail
+       root_part=$(findmnt -no SOURCE /)
+       disk="/dev/$(lsblk -no PKNAME "$root_part")"
+       part_num=$(cat "/sys/class/block/$(basename "$root_part")/partition")
+       rc=0
+       sudo growpart "$disk" "$part_num" || rc=$?
+       [ "$rc" -eq 0 ] || [ "$rc" -eq 1 ] || exit "$rc"
+       sudo resize2fs "$root_part"
+       df -h /
+     '
+     ```
+
+To reclaim space on an existing VM without growing the disk, remove
+`/data/fes-verilator-build` once pinned Verilator 5.054 is installed under
+`/data/fes-verilator`, prune old completed runs under
+`/data/projects/fes-sim/runs`, and use the Quartus run retention controls above.
