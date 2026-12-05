@@ -1,6 +1,7 @@
 import ast
 import json
 import subprocess
+import sys
 import os
 import re
 import stat
@@ -350,7 +351,7 @@ class AffectedTests(unittest.TestCase):
                             ('producers/build_c64_package.py', ['c64']),
                             ('pcxt/derive.py', ['pcxt']), ('pcxt/pcxt-clocks.sdc', ['pcxt']),
                             ('producers/build_pcxt_package.py', ['pcxt']),
-                            ('pc386/derive.py', ['pc386']), ('pc386/pc386-clocks.sdc', ['pc386']),
+                            ('pc386/derive.py', ['pc386', 'pcp5']), ('pc386/pc386-clocks.sdc', ['pc386']),
                             ('producers/build_pc386_package.py', ['pc386']),
                             ('producers/build_machine_package.py', ['atari-st', 'c64', 'de25-ramtest', 'pc386', 'pcxt', 'spectrum']),
                             ('machine/board.py', ['atari-st', 'c64', 'pc386', 'pcxt', 'spectrum']),
@@ -701,9 +702,9 @@ class AffectedTests(unittest.TestCase):
             'cores/fes-common/generated/exchanges.json': {'application'},
             'cores/fes-common/generated/controller-exchanges.json': {'application'},
             'cores/fes-common/generated/fes_application.vh': set(CORES),
-            'cores/fes-menu/rtl/fes_menu_reader.v': {'menu', 'zx81', 'spectrum', 'c64', 'coleco', 'pc386'},
-            'cores/fes-menu/rtl/fes_menu_control.v': {'menu', 'zx81', 'spectrum', 'c64', 'coleco', 'pc386'},
-            'cores/fes-menu/rtl/fes_menu_video.v': {'menu', 'zx81', 'spectrum', 'c64', 'coleco', 'pc386'},
+            'cores/fes-menu/rtl/fes_menu_reader.v': {'menu', 'zx81', 'spectrum', 'c64', 'coleco', 'pc386', 'pcp5'},
+            'cores/fes-menu/rtl/fes_menu_control.v': {'menu', 'zx81', 'spectrum', 'c64', 'coleco', 'pc386', 'pcp5'},
+            'cores/fes-menu/rtl/fes_menu_video.v': {'menu', 'zx81', 'spectrum', 'c64', 'coleco', 'pc386', 'pcp5'},
             'cores/fes-menu/rtl/fes_menu_ddr.v': {'menu'},
             'cores/fes-menu/sim/ddr_model.v': {'menu', 'zx81', 'spectrum', 'c64', 'coleco'},
             'scripts/sim_fes_menu.py': {'menu'},
@@ -712,14 +713,14 @@ class AffectedTests(unittest.TestCase):
             'scripts/build_zx81_openrom.py': {'zx81'},
             'scripts/z80asm.py': {'zx81'},
             'cores/fes-zx81/openrom/core.asm': {'zx81'},
-            'cores/fes-common/rtl/fes_display_plane.v': {'zx81', 'spectrum', 'c64', 'coleco', 'pc386'},
-            'cores/fes-common/rtl/fes_display_cdc.v': {'zx81', 'spectrum', 'c64', 'coleco', 'pc386'},
+            'cores/fes-common/rtl/fes_display_plane.v': {'zx81', 'spectrum', 'c64', 'coleco', 'pc386', 'pcp5'},
+            'cores/fes-common/rtl/fes_display_cdc.v': {'zx81', 'spectrum', 'c64', 'coleco', 'pc386', 'pcp5'},
             'cores/fes-common/sim/display_plane_tb.cpp': {'zx81'},
-            'cores/fes-common/generated/fes_display_plane.vh': {'menu', 'zx81', 'spectrum', 'c64', 'coleco', 'pc386'},
+            'cores/fes-common/generated/fes_display_plane.vh': {'menu', 'zx81', 'spectrum', 'c64', 'coleco', 'pc386', 'pcp5'},
             'cores/fes-apple2/rtl/apple2_machine.sv': {'apple2'},
             'cores/fes-c64/rtl/c64_machine.sv': {'c64'},
             'cores/fes-common/rtl/cpu6502/cpu6502.v': {'apple2', 'c64'},
-            'cores/fes-common/rtl/fes_computer_mailbox.v': {'apple2', 'c64', 'spectrum', 'atari-st', 'zx81', 'pc386', 'pcxt'},
+            'cores/fes-common/rtl/fes_computer_mailbox.v': {'apple2', 'c64', 'spectrum', 'atari-st', 'zx81', 'pc386', 'pcp5', 'pcxt'},
             'cores/fes-common/rtl/t80pa.v': {'coleco', 'sms'},
             'scripts/apple2_slots.py': {'apple2'},
             'scripts/build_apple2_slot_card.py': {'apple2'},
@@ -754,16 +755,20 @@ class AffectedTests(unittest.TestCase):
             'scripts/sim_fes_pcxt_dos.py': {'pcxt'},
             'scripts/build_pcxt_freedos_image.py': {'pcxt'},
             'scripts/pcxt_acceptance_media.py': {'pcxt'},
-            'cores/fes-common/vendor/kf8259/KF8259.sv': {'pcxt', 'pc386'},
-            'cores/fes-common/vendor/kf8253/read_back.patch': {'pcxt', 'pc386'},
-            'cores/fes-common/vendor/kf8253/control_word_reset.patch': {'pcxt', 'pc386'},
-            'cores/fes-common/vendor/kf8253/terminal_count_wrap.patch': {'pcxt', 'pc386'},
-            'cores/fes-common/rtl/fes_dma8237.sv': {'pcxt', 'pc386'},
-            'cores/fes-pc386/rtl/pc386_at_core.sv': {'pc386'},
-            'cores/fes-pc386/firmware/rombios/rombios.c': {'pc386'},
-            'scripts/sim_fes_pc386.py': {'pc386'},
-            'scripts/build_pc386_firmware.py': {'pc386'},
-            'scripts/build_pc386_freedos_image.py': {'pc386'},
+            'cores/fes-common/vendor/kf8259/KF8259.sv': {'pcxt', 'pc386', 'pcp5'},
+            'cores/fes-common/vendor/kf8253/read_back.patch': {'pcxt', 'pc386', 'pcp5'},
+            'cores/fes-common/vendor/kf8253/control_word_reset.patch': {'pcxt', 'pc386', 'pcp5'},
+            'cores/fes-common/vendor/kf8253/terminal_count_wrap.patch': {'pcxt', 'pc386', 'pcp5'},
+            'cores/fes-common/rtl/fes_dma8237.sv': {'pcxt', 'pc386', 'pcp5'},
+            'cores/fes-pc386/rtl/pc386_at_core.sv': {'pc386', 'pcp5'},
+            'cores/fes-pc386/sim/pc386.vlt': {'pc386', 'pcp5'},
+            'cores/fes-common/rtl/i386/fes_x87_round.sv': {'pc386', 'pcp5', 'de25-x87'},
+            'cores/fes-pcp5/rtl/pcp5_fp.sv': {'pcp5'},
+            'boards/de25nano/pcp5/fit_shell.py': {'pcp5'},
+            'cores/fes-pc386/firmware/rombios/rombios.c': {'pc386', 'pcp5'},
+            'scripts/sim_fes_pc386.py': {'pc386', 'pcp5'},
+            'scripts/build_pc386_firmware.py': {'pc386', 'pcp5'},
+            'scripts/build_pc386_freedos_image.py': {'pc386', 'pcp5'},
             'scripts/pc386_quartus.py': {'pc386'},
             'scripts/yosys_netlist.py': {'pc386'},
             # The pc386 sealer's lockstep gate pins it (#1581 S5).
@@ -850,6 +855,41 @@ class AffectedTests(unittest.TestCase):
                 selected = plan(['sources/misteross/scripts/' + name])
                 self.assertTrue(selected['lanes']['fpga'])
                 self.assertEqual(selected['cores'], [])
+
+    def test_pcp5_selects_every_de25_motherboard_simulation_input(self):
+        # Read the actual source lists in a child interpreter: the imported
+        # motherboard helpers use their own misteross scripts namespace.
+        repo = Path(__file__).resolve().parents[1]
+        module = repo / 'sources/misteross'
+        program = """from boards.de25nano.pc386 import sim as board
+from pathlib import Path
+paths = set(board.sim.SYSTEM_RTL) - set(board.sim.CPU_RTL)
+paths.update(board.DE25_RTL)
+paths.update((board.COMMON_GUARD, board.ROOT / 'cores/fes-common/rtl/i386/fes_i386_pkg.sv'))
+print('\\n'.join(sorted(str(path.relative_to(Path.cwd())) for path in paths)))
+"""
+        inputs = subprocess.check_output([sys.executable, '-c', program], cwd=module, text=True).splitlines()
+        self.assertIn('cores/fes-pc386/rtl/pc386_kbc.sv', inputs)
+        self.assertIn('cores/fes-pc386/rtl/pc386_vga.sv', inputs)
+        for source in inputs:
+            with self.subTest(source=source):
+                self.assertIn('pcp5', plan(['sources/misteross/' + source])['cores'])
+
+    def test_pcp5_selects_shared_paging_and_x87_simulation_inputs(self):
+        # A dependency-only edit must select PCP5 without any PCP5 path in the diff.
+        i386 = 'sources/misteross/cores/fes-common/rtl/i386/'
+        x87_core = {'pc386', 'pcp5', 'de25-x87'}
+        inputs = {
+            'fes_i386_pkg.sv': {'pc386', 'pcp5'},
+            'fes_i386_tlb.sv': {'pc386', 'pcp5'},
+            **{f'fes_x87_{name}.sv': x87_core for name in (
+                'pkg', 'fast', 'slow', 'core', 'round', 'trans_pkg', 'trans_rom', 'trans',
+            )},
+            'fes_x87_pipe.sv': {'pc386', 'de25-x87'},
+        }
+        for path, cores in inputs.items():
+            with self.subTest(path=path):
+                self.assertEqual(set(plan([i386 + path])['cores']), cores)
 
     def test_i386_rtl_selects_pc386_consumer(self):
         for path in ('fes_i386_qalign.sv', 'fes_i386_cpu.sv', 'new_cpu_unit.sv'):
