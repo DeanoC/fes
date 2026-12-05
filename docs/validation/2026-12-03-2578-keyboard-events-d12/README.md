@@ -204,3 +204,11 @@ because this PR changes pc386's RTL:
 No product route, timing, seal, or HIL is claimed for the review head here.
 These product gates remain open, so this record does not sign off `fes.pc386`
 on either board or establish hardware merge readiness.
+
+### Deano's relaxed FES merge gate (5 December 2026)
+
+Under Deano's relaxed FES merge gate, exact-head DE10/DE25 timing seals, seed
+proofs, and combined or knock-on D12 qualification are not required for this
+merge. Green CI simulations and synthesis, plus kit HIL with restore verified,
+suffice; kit HIL is tracked separately. This note does not claim that any HIL
+was run.

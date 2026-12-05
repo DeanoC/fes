@@ -2595,6 +2595,103 @@ void TestKeyboardSnapshotsQueueBehindEventService()
 		assert(snapshots[1] == released);
 	}
 }
+
+void TestKeyboardSnapshotsAreClearedOnGenerationRetirement()
+{
+	Fixture f;
+	UseComputerPackage(f.hardware);
+	for (auto& interface : f.hardware.core_info.descriptor.interfaces)
+		if (interface.id == "fes.keyboard.hid") interface.id = "fes.keyboard.events";
+	for (auto& interface : f.hardware.supported.abis.back().interfaces)
+		if (interface.id == "fes.keyboard.hid") interface.id = "fes.keyboard.events";
+	Start(f);
+	const std::string id(64, 'a');
+	assert(f.runtime.LoadCore("/packages/apple2", id).ok());
+	auto active = f.runtime.status();
+
+	std::mutex service_mutex;
+	std::condition_variable service_condition;
+	unsigned service_entries = 0;
+	bool release_first_service = false;
+	bool release_second_service = false;
+	f.hardware.on_keyboard_service = [&] {
+		std::unique_lock<std::mutex> lock(service_mutex);
+		const unsigned entry = ++service_entries;
+		service_condition.notify_all();
+		if (entry == 1)
+			service_condition.wait(lock, [&] { return release_first_service; });
+		else if (entry == 2)
+			service_condition.wait(lock, [&] { return release_second_service; });
+	};
+
+	std::mutex snapshots_mutex;
+	std::vector<mister::KeyboardHidRows> snapshots;
+	mister::KeyboardHidRows initial{};
+	initial[0] = 0x0010;
+	f.hardware.on_keyboard_hid = [&] {
+		bool first = false;
+		{
+			std::lock_guard<std::mutex> lock(snapshots_mutex);
+			snapshots.push_back(f.hardware.keyboard_hid_rows);
+			first = snapshots.size() == 1;
+		}
+		if (first) f.hardware.keyboard_steps_pending = 3;
+	};
+	assert(f.runtime.SetKeyboardHid(active.runtime_instance, id, active.generation, initial).ok());
+	{
+		std::unique_lock<std::mutex> lock(service_mutex);
+		assert(service_condition.wait_for(lock, std::chrono::seconds(2),
+			[&] { return service_entries >= 1; }));
+	}
+
+	// This pressed snapshot stays queued while the worker is in its service
+	// step. Retirement between steps must discard it before the next core loads.
+	mister::KeyboardHidRows stale{};
+	stale[0] = 0x0020;
+	assert(f.runtime.SetKeyboardHid(active.runtime_instance, id, active.generation, stale).ok());
+	{
+		std::lock_guard<std::mutex> lock(service_mutex);
+		release_first_service = true;
+	}
+	service_condition.notify_all();
+	{
+		std::unique_lock<std::mutex> lock(service_mutex);
+		assert(service_condition.wait_for(lock, std::chrono::seconds(2),
+			[&] { return service_entries >= 2; }));
+	}
+
+	// Stop retries only across the worker's bounded busy interval. It retires
+	// the generation after service returns and before queued input is replayed.
+	std::atomic<bool> stop_done{false};
+	std::thread stopper([&] {
+		for (unsigned attempt = 0; attempt < 2000; ++attempt) {
+			const mister::Error error = f.runtime.Stop();
+			if (error.ok()) {
+				stop_done = true;
+				return;
+			}
+			std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		}
+	});
+	{
+		std::lock_guard<std::mutex> lock(service_mutex);
+		release_second_service = true;
+	}
+	service_condition.notify_all();
+	stopper.join();
+	assert(stop_done.load());
+
+	assert(f.runtime.LoadCore("/packages/apple2", id).ok());
+	active = f.runtime.status();
+	mister::KeyboardHidRows neutral{};
+	assert(f.runtime.SetKeyboardHid(active.runtime_instance, id, active.generation, neutral).ok());
+	{
+		std::lock_guard<std::mutex> lock(snapshots_mutex);
+		assert(snapshots.size() == 2);
+		assert(snapshots[0] == initial);
+		assert(snapshots[1] == neutral);
+	}
+}
 #endif
 
 int main(int argc, char** argv)
@@ -2635,6 +2732,7 @@ int main(int argc, char** argv)
 	TestComputerMouseBindingAndFaultRetirement();
 	TestComputerKeyboardBindingSerializationAndFaults();
 	TestKeyboardSnapshotsQueueBehindEventService();
+	TestKeyboardSnapshotsAreClearedOnGenerationRetirement();
 	TestComputerMediaUnitsStayLiveAndReportUnitState();
 	TestStaticCompositionRequiresStopAndReportsExactSelection();
 	TestCompositionUsesExistingLifecycle();

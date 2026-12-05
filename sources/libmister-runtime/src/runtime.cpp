@@ -1469,6 +1469,8 @@ public:
 	{
 		capture_.Retire();
 		active_generation_ = 0;
+		keyboard_snapshots_.clear();
+		keyboard_generation_ = 0;
 	}
  // Give one lifecycle operation a bounded chance to claim the runtime after
  // the current display transfer. New frames cannot enter while it waits.
@@ -1708,6 +1710,7 @@ public:
 			if (generation == 0) continue;
 			if (generation != active_generation_ || pending_fault_generation_ != 0 ||
 				status_.state != State::running_development) {
+				keyboard_snapshots_.clear();
 				keyboard_generation_ = 0;
 				continue;
 			}
