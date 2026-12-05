@@ -11,15 +11,7 @@ import (
 )
 
 func initialSTDisk(d corepackage.Descriptor, media *coreEntryMedia) bool {
-	if d.Format != 3 || d.Core.ID != "fes.atari-st" || media.unit == nil || *media.unit != protocol.AtariStFloppyUnit {
-		return false
-	}
-	for _, iface := range d.Interfaces {
-		if iface.ID == protocol.AtariStFloppyWriteInterface().ID && iface.Required && iface.Major == 1 && iface.Minor == 0 {
-			return true
-		}
-	}
-	return false
+	return d.Format == 3 && media.unit != nil && *media.unit == protocol.AtariStFloppyUnit && corepackage.DeclaresWritableAtariStFloppy(d)
 }
 
 func initialPcxtDisk(d corepackage.Descriptor, media *coreEntryMedia) bool {
@@ -46,17 +38,8 @@ func (s *Service) pcxtStartDisk(d corepackage.Descriptor, entry catalog.CoreEntr
 // written to it: format 2 with its BIOS in the bitstream, or format 3 (DE25)
 // with the BIOS uploaded as firmware.
 func pcxtWritableFloppyPackage(d corepackage.Descriptor) bool {
-	if d.Core.ID != pcxtCoreID || !(d.Format == 2 && d.ROM == nil || d.Format == 3 && d.ROM != nil && d.ROM.Role == "firmware") || len(d.ROMs) != 0 {
-		return false
-	}
-	base, write := false, false
-	for _, iface := range d.Interfaces {
-		if iface.Required && iface.Major == 1 && iface.Minor == 0 {
-			base = base || iface.ID == protocol.PcxtFloppyInterface().ID
-			write = write || iface.ID == protocol.PcxtFloppyWriteInterface().ID
-		}
-	}
-	return base && write
+	return (d.Format == 2 && d.ROM == nil || d.Format == 3 && d.ROM != nil && d.ROM.Role == "firmware") && len(d.ROMs) == 0 &&
+		corepackage.DeclaresWritablePcxtFloppy(d)
 }
 
 func snapshotInitialPcxtDisk(entry catalog.CoreEntry, media *coreEntryMedia) (*corepackage.InitialMedia, error) {
