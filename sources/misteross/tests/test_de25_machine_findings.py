@@ -70,27 +70,12 @@ def generated_response_fifos(output):
         'qsys_top/altera_mm_interconnect_fixture/synth/qsys_fixture.v': (
             'module fixture ();\n'
             'qsys_top_axi_slave_ni #(\n'
+            '  .ST_DATA_W (294),\n'
             '  .WRITE_ACCEPTANCE_CAPABILITY (16),\n'
             '  .READ_ACCEPTANCE_CAPABILITY (16),\n'
             '  .USE_MEMORY_BLOCKS (0),\n'
             '  .SYNC_RESET (1)\n'
             ') subsys_hps_f2sdram_adapter_axi4_sub_agent ();\n'
-            'endmodule\n'),
-        'qsys_top/subsys_hps_f2sdram_adapter_axi4_sub_agent.v': (
-            'module qsys_top_axi_slave_ni;\n'
-            'sc_fifo #(\n'
-            '  .SYMBOLS_PER_BEAT (1),\n'
-            '  .BITS_PER_SYMBOL (295),\n'
-            '  .FIFO_DEPTH (WRITE_ACCEPTANCE_CAPABILITY),\n'
-            '  .CHANNEL_WIDTH (0),\n'
-            '  .ERROR_WIDTH (0),\n'
-            '  .USE_PACKETS (0),\n'
-            '  .USE_FILL_LEVEL (0),\n'
-            '  .EMPTY_LATENCY (1),\n'
-            '  .USE_STORE_FORWARD (0),\n'
-            '  .SYNC_RESET (1),\n'
-            '  .USE_MEMORY_BLOCKS (USE_MEMORY_BLOCKS)\n'
-            ') write_rsp_fifo ();\n'
             'endmodule\n'),
         'peripheral_subsys/peripheral_subsys/altera_mm_interconnect_fixture/synth/peripheral_fixture.v': (
             'module fixture ();\n'
@@ -106,6 +91,44 @@ def generated_response_fifos(output):
             ') fes_mem_cdc_s0_agent_rsp_fifo ();\n'
             'endmodule\n'),
     }
+    files.update({
+        'qsys_top/altera_merlin_axi_slave_ni_19135/synth/'
+        'qsys_top_altera_merlin_axi_slave_ni_19135_4abusly.sv': (
+            'module qsys_top_altera_merlin_axi_slave_ni_19135_4abusly #(\n'
+            '    parameter EMPTY_LATENCY = 1\n'
+            ') ();\n'
+            'generate\n'
+            '   if (ENABLE_OOO == 0) begin\n'
+            '    //altera_avalon_sc_fifo #(\n'
+            '    qsys_top_altera_merlin_axi_slave_ni_altera_avalon_sc_fifo_19135_sn7i57q #(\n'
+            '        .SYMBOLS_PER_BEAT    (1),\n'
+            '        .BITS_PER_SYMBOL     (ST_DATA_W + 1),\n'
+            '        .FIFO_DEPTH          (WRITE_ACCEPTANCE_CAPABILITY),\n'
+            '        .CHANNEL_WIDTH       (0),\n'
+            '        .ERROR_WIDTH         (0),\n'
+            '        .USE_PACKETS         (0),\n'
+            '        .USE_FILL_LEVEL      (0),\n'
+            '        .EMPTY_LATENCY       (EMPTY_LATENCY),\n'
+            '        .USE_MEMORY_BLOCKS   (USE_MEMORY_BLOCKS),\n'
+            '        .USE_STORE_FORWARD   (0),\n'
+            '        .USE_ALMOST_FULL_IF  (0),\n'
+            '        .USE_ALMOST_EMPTY_IF (0),\n'
+            '        .MEM_TYPE            ("AUTO"),\n'
+            '        .SYNC_RESET          (SYNC_RESET)\n'
+            '    ) write_rsp_fifo (\n'
+            '        .clk               (aclk),\n'
+            '        .reset             (areset),\n'
+            '        .in_data           (write_rsp_fifo_indata),\n'
+            '        .in_valid          (write_rsp_fifo_invalid),\n'
+            '        .in_ready          (write_rsp_fifo_inready),\n'
+            '        .out_data          (write_rsp_fifo_outdata),\n'
+            '        .out_valid         (write_rsp_fifo_outvalid),\n'
+            '        .out_ready         (write_rsp_fifo_outready)\n'
+            '    );\n'
+            '   end\n'
+            'endgenerate\n'
+            'endmodule\n')
+    })
     for name, text in files.items():
         path = project / name
         path.parent.mkdir(parents=True, exist_ok=True)

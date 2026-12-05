@@ -20,6 +20,7 @@ AXI = """module top ();
 \t\t.clk (clk)
 \t);
 \tqsys_top_axi_slave_ni #(
+\t\t.ST_DATA_W                   (294),
 \t\t.WRITE_ACCEPTANCE_CAPABILITY (16),
 \t\t.READ_ACCEPTANCE_CAPABILITY  (16),
 \t\t.USE_MEMORY_BLOCKS           (0),
@@ -47,14 +48,42 @@ endmodule
 """
 NAMES = ("qsys_top/altera_mm_interconnect_1920/synth/qsys_top_altera_mm_interconnect_1920_a.v",
          "peripheral_subsys/peripheral_subsys/altera_mm_interconnect_1920/synth/peripheral_subsys_altera_mm_interconnect_1920_b.v")
-SIM_FIFO_NAME = "qsys_top/subsys_hps_f2sdram_adapter_axi4_sub_agent.v"
-SIM_FIFO = """module qsys_top_axi_slave_ni;
-    altera_avalon_sc_fifo #(
-        .SYMBOLS_PER_BEAT (1), .BITS_PER_SYMBOL (295), .FIFO_DEPTH (WRITE_ACCEPTANCE_CAPABILITY),
-        .CHANNEL_WIDTH (0), .ERROR_WIDTH (0), .USE_PACKETS (0), .USE_FILL_LEVEL (0),
-        .EMPTY_LATENCY (1), .USE_STORE_FORWARD (0), .SYNC_RESET (1),
-        .USE_MEMORY_BLOCKS (USE_MEMORY_BLOCKS)
-    ) write_rsp_fifo (.clk(clk));
+SIM_FIFO_NAME = (
+    "qsys_top/altera_merlin_axi_slave_ni_19135/synth/"
+    "qsys_top_altera_merlin_axi_slave_ni_19135_4abusly.sv")
+SIM_FIFO = """module qsys_top_altera_merlin_axi_slave_ni_19135_4abusly #(
+    parameter EMPTY_LATENCY = 1
+) ();
+generate
+   if (ENABLE_OOO == 0) begin
+    //altera_avalon_sc_fifo #(
+    qsys_top_altera_merlin_axi_slave_ni_altera_avalon_sc_fifo_19135_sn7i57q #(
+        .SYMBOLS_PER_BEAT    (1),
+        .BITS_PER_SYMBOL     (ST_DATA_W + 1),
+        .FIFO_DEPTH          (WRITE_ACCEPTANCE_CAPABILITY),
+        .CHANNEL_WIDTH       (0),
+        .ERROR_WIDTH         (0),
+        .USE_PACKETS         (0),
+        .USE_FILL_LEVEL      (0),
+        .EMPTY_LATENCY       (EMPTY_LATENCY),
+        .USE_MEMORY_BLOCKS   (USE_MEMORY_BLOCKS),
+        .USE_STORE_FORWARD   (0),
+        .USE_ALMOST_FULL_IF  (0),
+        .USE_ALMOST_EMPTY_IF (0),
+        .MEM_TYPE            ("AUTO"),
+        .SYNC_RESET          (SYNC_RESET)
+    ) write_rsp_fifo (
+        .clk               (aclk),
+        .reset             (areset),
+        .in_data            (write_rsp_fifo_indata),
+        .in_valid           (write_rsp_fifo_invalid),
+        .in_ready           (write_rsp_fifo_inready),
+        .out_data           (write_rsp_fifo_outdata),
+        .out_valid          (write_rsp_fifo_outvalid),
+        .out_ready          (write_rsp_fifo_outready)
+    );
+   end
+endgenerate
 endmodule
 """
 
@@ -100,10 +129,10 @@ class ResponseFifoStorage(unittest.TestCase):
         directory = self.project()
         self.assertEqual(pc386.verify_response_fifo_sim_shape(directory / "project"),
                          pc386.RESPONSE_FIFO_SIM_SHAPES["f2sdram_write"])
-        for old, new in ((".BITS_PER_SYMBOL (295)", ".BITS_PER_SYMBOL (294)"),
-                         (".FIFO_DEPTH (WRITE_ACCEPTANCE_CAPABILITY)", ".FIFO_DEPTH (8)"),
-                         (".USE_PACKETS (0)", ".USE_PACKETS (1)"),
-                         (".EMPTY_LATENCY (1)", ".EMPTY_LATENCY (0)")):
+        for old, new in ((".BITS_PER_SYMBOL     (ST_DATA_W + 1)", ".BITS_PER_SYMBOL     (ST_DATA_W + 2)"),
+                         (".FIFO_DEPTH          (WRITE_ACCEPTANCE_CAPABILITY)", ".FIFO_DEPTH          (8)"),
+                         (".USE_PACKETS         (0)", ".USE_PACKETS         (1)"),
+                         (".EMPTY_LATENCY       (EMPTY_LATENCY)", ".EMPTY_LATENCY       (0)")):
             directory = self.project()
             fifo = directory / "project" / SIM_FIFO_NAME
             fifo.write_text(SIM_FIFO.replace(old, new))

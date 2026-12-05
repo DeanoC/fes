@@ -148,25 +148,43 @@ def verify_response_fifo_sim_shape(project):
     project = Path(project)
     outer_matches = []
     fifo_matches = []
+    fifo_sources = []
+    # The generated AXI slave agent is emitted as a hashed module under
+    # qsys_top/altera_merlin_axi_slave_ni_*/synth. Other HPS subsystems also
+    # contain write_rsp_fifo instances, so searching the whole project counts
+    # unrelated EMIF simulation models as duplicates.
+    agent_files = sorted(project.glob(
+        "qsys_top/altera_merlin_axi_slave_ni_*/synth/*_4abusly.sv"))
     for path in sorted((*project.rglob("*.v"), *project.rglob("*.sv"))):
         text = path.read_text(errors="replace")
         if re.search(r"\)\s+subsys_hps_f2sdram_adapter_axi4_sub_agent\s+\(", text):
             outer_matches.append(response_fifo_instance_parameters(text, "subsys_hps_f2sdram_adapter_axi4_sub_agent")[1])
+    for path in agent_files:
+        text = path.read_text(errors="replace")
         if re.search(r"\)\s+" + re.escape(F2SDRAM_SIM_FIFO_INSTANCE) + r"\s+\(", text):
             fifo_matches.append(response_fifo_instance_parameters(text, F2SDRAM_SIM_FIFO_INSTANCE)[1])
+            fifo_sources.append(text)
     if len(outer_matches) != 1:
         raise ValueError("generated F2SDRAM response FIFO agent not found exactly once")
     if len(fifo_matches) != 1:
         raise ValueError("generated F2SDRAM simulated write response FIFO not found exactly once")
     outer = {key: response_fifo_parameter_value(value) for key, value in outer_matches[0].items()}
-    expected_outer = {"WRITE_ACCEPTANCE_CAPABILITY": "16", "READ_ACCEPTANCE_CAPABILITY": "16", "SYNC_RESET": "1"}
+    expected_outer = {"ST_DATA_W": "294", "WRITE_ACCEPTANCE_CAPABILITY": "16",
+                      "READ_ACCEPTANCE_CAPABILITY": "16", "SYNC_RESET": "1"}
     if any(outer.get(key) != value for key, value in expected_outer.items()):
         raise ValueError("generated F2SDRAM response FIFO agent shape differs")
     expected = RESPONSE_FIFO_SIM_SHAPES["f2sdram_write"]
     actual = {}
     for key, value in fifo_matches[0].items():
-        if key == "FIFO_DEPTH" and value.strip() in outer:
-            value = outer[value.strip()]
+        value = value.strip()
+        if key == "BITS_PER_SYMBOL" and re.fullmatch(r"ST_DATA_W\s*\+\s*1", value):
+            value = str(int(outer["ST_DATA_W"]) + 1)
+        elif value in outer:
+            value = outer[value]
+        elif key == "EMPTY_LATENCY" and value == "EMPTY_LATENCY" and re.search(
+                r"\bparameter\s+EMPTY_LATENCY\s*=\s*1\s*[,)]", fifo_sources[0]):
+            # Qsys leaves this parameter at the generated agent's checked default.
+            value = "1"
         actual[key] = response_fifo_parameter_value(value)
     if any((key in actual and actual[key] != value) or
            (key not in actual and key not in RESPONSE_FIFO_OPTIONAL_MODEL_KEYS)
