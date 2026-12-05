@@ -11,6 +11,7 @@ MANAGED_LIVE_VIDEO ?= 0
 MANAGED_WIP ?= 0
 HPS_CXX ?= aarch64-linux-g++
 VERILATOR ?= verilator
+VERILATOR_WAIVERS = $(shell $(PYTHON) ../../../scripts/verilator_waivers.py "$(VERILATOR)")
 BUILD_DIR ?= ../../../../../out/de25-dreamcast
 BUILD := $(abspath $(BUILD_DIR))
 JOBS := ../../../scripts/quartus_jobs.py
@@ -84,7 +85,7 @@ SDRAM := $(SH4)/../sdram
 SDRAM_SIM := $(SH4)/../../sim/sdram
 test-aica-sdram:
 	mkdir -p "$(BUILD)/aica-sdram"
-	$(VERILATOR) --binary --timing --timescale 1ps/1ps --assert -Wall -Wno-PINCONNECTEMPTY -Wno-BLKSEQ \
+	$(VERILATOR) $(VERILATOR_WAIVERS) --binary --timing --timescale 1ps/1ps --assert -Wall -Wno-PINCONNECTEMPTY -Wno-BLKSEQ \
 		-Wno-WIDTHEXPAND -Wno-WIDTHTRUNC -Wno-UNUSEDSIGNAL --top-module fes_dreamcast_wave_sdram_tb \
 		--Mdir "$(BUILD)/aica-sdram" "$(SDRAM)/fes_sdram.v" "$(SDRAM)/fes_sdram_de25.v" \
 		"$(SDRAM_SIM)/fes_sdram_chip.v" "$(SDRAM_SIM)/fes_sdram_bench.v" \
