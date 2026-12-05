@@ -2384,39 +2384,41 @@
       {
         "label": "ZX81 family",
         "cells": {
-          "fes.zx81": "sealed",
+          "fes.zx81": "kit-accepted",
           "fes.zx80": "kit-accepted",
           "fes.ts1000": "sealed",
           "fes.ts1500": "kit-accepted"
         },
         "packages": {
           "fes.zx81": {
-            "sha256": "c663984731e56e025dc01a0ad408716341287c13c5103e5320ae07b180e82de9",
-            "evidence": "docs/validation/2026-11-30-de25-zx81-family-hdmi-reseal/smoke-receipt-zx81.json"
+            "sha256": "496f2cde93edac478554bf38b1cd755a75bc2971145d69abbc7e7b51bb7bcdb8",
+            "evidence": "docs/validation/2026-12-05-de25-zx81-family-k12/smoke-receipt-zx81.json",
+            "acceptance": "docs/validation/2026-12-05-de25-zx81-family-k12/acceptance-receipt-zx81.json"
           },
           "fes.zx80": {
-            "sha256": "62149db3c8e3f697372e04dbb7edb3f4e9af0bf72f3169b6d4d1f4717bc7ee9c",
-            "evidence": "docs/validation/2026-12-01-de25-zx81-game-acceptance/smoke-receipt-zx80.json",
-            "acceptance": "docs/validation/2026-12-01-de25-zx81-game-acceptance/acceptance-receipt-zx80.json"
+            "sha256": "f406b30391c764d1e446922822297591fdd261431c8a5ef2ae4e3c0fdbc34aa5",
+            "evidence": "docs/validation/2026-12-05-de25-zx81-family-k12/smoke-receipt-zx80.json",
+            "acceptance": "docs/validation/2026-12-05-de25-zx81-family-k12/acceptance-receipt-zx80.json"
           },
           "fes.ts1000": {
-            "sha256": "93806b63b7f2fb9f8f1ed59f7ebc5ed81633e366df226b2ee4823b4308448ef7",
-            "evidence": "docs/validation/2026-11-30-de25-zx81-family-hdmi-reseal/smoke-receipt-ts1000.json"
+            "sha256": "45c2bba0805a175452c9b47101fd0d3206aec8d374985df0b78b178076db0763",
+            "evidence": "docs/validation/2026-12-05-de25-zx81-family-k12/smoke-receipt-ts1000.json"
           },
           "fes.ts1500": {
-            "sha256": "1518b65de76d4453ade8c8e82ced39134bfb865c31788221300a5f6bf6cdec6e",
-            "evidence": "docs/validation/2026-12-01-de25-zx81-game-acceptance/smoke-receipt-ts1500.json",
-            "acceptance": "docs/validation/2026-12-01-de25-zx81-game-acceptance/acceptance-receipt-ts1500.json"
+            "sha256": "14b71d74af42368e2bf7a50dc20d9c9452c07e6a71211a4df19551716ccaca9d",
+            "evidence": "docs/validation/2026-12-05-de25-zx81-family-k12/smoke-receipt-ts1500.json",
+            "acceptance": "docs/validation/2026-12-05-de25-zx81-family-k12/acceptance-receipt-ts1500.json"
           }
         },
         "issues": [
           2262,
           1568,
           1875,
-          2527
+          2527,
+          2659
         ],
-        "proven": "ZX80 and TS1500: the exact-main packages (sealed at `732fdf20`; no ZX81-family identity moved by main `80d394c2`; same RBF and BUILD_ID as the #2510 seal) passed smoke, conformance and the corpus on Kit D25 in claim K4 at main `80d394c2`: Z5 Quack! on the TS1500, two 800 s runs (about 738 s each outside the game's front end) with 59 games each, a new hiscore, GAME OVER and returns to the front end; Z6 on the ZX80, two runs of over 5 minutes with 19 and 18 sums, every response correct for the input received and the first two matching EightyOne, Stop, relaunch and LIST after reload; silent audio throughout, 60 fps cadence encodes during play, restore verified, no black frame in 210 stills and 7202 video frames (`docs/validation/2026-12-01-de25-zx81-game-acceptance/`). ZX81 and TS1000: exact-main (`ca42c480`) packages passed smoke and conformance on Kit D25 at main `13eff0c0`; the `732fdf20` packages with the same RBFs passed them again in K2, K3 and K4 (`docs/validation/2026-11-30-de25-zx81-family-hdmi-reseal/`, `docs/validation/2026-12-01-de25-zx81-game-acceptance/`). Earlier: MENU and ZX81 baseline promotion, F12 to the media selector (`docs/validation/2026-11-16-de25-kit-parity/`).",
-        "missing": "ZX81 and TS1000: corpus cases Z1–Z4 (1K Tetris, Slicer) are deferred on DE25 until the open-ROM fix for #2527 merges, then a reseal and a Z1–Z4 run (`docs/plans/zx81-game-corpus.md`). Zon X and 16K carts wait on expansions."
+        "proven": "the stock-RAM packages from #2610 (1 KiB ZX81 and ZX80, 2 KiB TS1000, 16 KiB TS1500; sealed at `b041c4ad`, same RBF and BUILD_ID as the #2610 reseal) in claim K12, 4–5 December 2026, run in short slices with the kit released between them (`docs/validation/2026-12-05-de25-zx81-family-k12/`). Smoke, conformance and restore pass on all four packages in each counted claim, except one TS1500 smoke `home_after_stop` black still in claim K12s7 (smoke passed in every other claim). ZX81: Z1 1K Tetris, two 335 s runs, 16 restarts after a loss and line clears in each; Z2 Slicer, 19 and 27 bar crossings reaching row 9, with a death on a bar in each. ZX80: Z6 Complex Maths… WITH DRAGONS!, runs of 304 s and 310 s with 17 sums each, right and wrong in turn; all 16 screen-checked sums judged correctly; the first two match EightyOne. TS1500: Z5 Quack!, two 805 s runs, 61 and 60 games, about 745 s each outside the front end, a new hiscore, GAME OVER and returns to the front end. Silent audio throughout; no black frame in 16800 cadence or 6600 in-play frames. Earlier: ZX80 and TS1500 corpus on the 16 KiB packages in K4 (`docs/validation/2026-12-01-de25-zx81-game-acceptance/`); MENU and ZX81 baseline promotion, F12 to the media selector (`docs/validation/2026-11-16-de25-kit-parity/`).",
+        "missing": "TS1000: corpus is inconclusive in K12. Z3 1K Tetris: r1 passes, r2 restarts after each loss but clears no line. Z4 Slicer: 1 of 3 runs crosses bars (8 crossings). The 2 KiB TS1000 drops typed keys (#2659); acceptance waits on that fix or two whole-objective Z3 and Z4 runs. TS1500: one smoke `home_after_stop` black still in K12s7 is open. Zon X and 16K carts wait on expansions."
       },
       {
         "label": "Spectrum family",

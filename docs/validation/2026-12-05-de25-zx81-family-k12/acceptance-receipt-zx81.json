@@ -9,6 +9,10 @@
  "date": "2026-12-05",
  "conformance": "PASS",
  "corpus": "PASS",
+ "persistence": "PASS",
+ "persistence_checks": [
+  "conformance (claim K12s10-a1): a BASIC program SAVEd to the shelf tape, listed in the library, kept over Stop, then loaded and listed after relaunch"
+ ],
  "verdict": "PASS",
  "record": "docs/validation/2026-12-05-de25-zx81-family-k12/summary.md",
  "smoke": "docs/validation/2026-12-05-de25-zx81-family-k12/smoke-receipt-zx81.json",

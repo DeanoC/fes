@@ -31,9 +31,12 @@ kit released FREE between them.
 - **Audio** is silent in every counted run.
 - **Restore** is verified after every claim.
 
-**Effect on the support matrix.** The ZX81 cell meets the kit-accepted bar (Z1, Z2). ZX80 (Z6) and TS1500
-(Z5) meet it again with the new packages. TS1000 does not meet it (Z3 and Z4 are inconclusive). This
-record does not change the matrix. That change, and the TS1000 decision, are left to #2610.
+**Support matrix.** Deano decided on 5 December 2026: "ZX81 now, hold TS1000". The DE25 ZX81 cell moves to
+`kit-accepted` (Z1, Z2). ZX80 (Z6) and TS1500 (Z5) stay `kit-accepted`, rebound to these packages and
+receipts. TS1000 stays `sealed` on its new package, with #2659 as the blocker.
+
+The acceptance receipts record persistence from conformance in `K12s10-a1`: a BASIC program is SAVEd to the
+shelf tape, listed in the library, kept over Stop, then loaded and listed after relaunch.
 
 ## Packages
 
