@@ -126,6 +126,60 @@ For the change as a whole:
 
 A rate becomes a selectable default only with B2, B3 and B4.
 
+## Method
+
+Written and committed before any check fit.
+
+**Models.** Each row is a managed tester model in
+`ramtest_managed/model_clocks.py`, the one source of each model's clock,
+CAS latency, read sample and capture phase. `build.py` writes the
+controller's parameters (`fes_de25_ramtest_sdram.vh`) and the read
+constraints (`ramtest-sdram.sdc`) from it, and `sim_fes_sdram.py` takes its
+DE25 PHY cases from it. Each model's power-up wait is R52's 10500 clocks of
+19.148 ns, rounded up in its own clocks.
+
+| Row | Model | Clock | CAS | Provisional read sample | Provisional capture phase |
+| --- | --- | --- | --- | --- | --- |
+| R52 | `sdram` | 19148 ps | 2 | 19148 ps | 9574 ps (Stage A's inverted clock) |
+| R100c2 | `sdram100c2` | 10000 ps | 2 | 17500 ps | 2500 ps |
+| R100c3 | `sdram100c3` | 10000 ps | 3 | 15500 ps | 500 ps |
+| R133c3 | `sdram133c3` | 7500 ps | 3 | 15500 ps | 4250 ps |
+
+The provisional samples are tAC plus the roughly 9 ns of pad overhead in
+A4's report, plus about 0.5 ns. They only place the check fit, since the
+rule below measures the window from its slacks.
+
+**PLL IPs.** [make_plls.py](make_plls.py) writes each model's IP with
+Quartus's `ip-deploy`, under the Pro lease. It keeps every `gui_*` parameter
+of the shared machine PLL and sets three clocks: output 0 the machine clock,
+output 1 the audio master, output 2 the capture clock at the model's phase.
+Quartus chooses the counters.
+
+**Bench (B1).** `fes_sdram_tb.cpp` runs a DE25 PHY case on a grid of 64
+steps per clock. `cap_clk` rises at the step nearest the model's phase, and
+the chip's word reaches the PHY delayed so that it holds one clock centred on
+the model's read sample. The case therefore passes only if the PHY's capture
+edge and derived read depth meet the word. Who drives DQ is checked at the
+chip, undelayed. Each model's checker case tells the PHY it takes the word a
+clock late, and must fail.
+
+**Check fit (rule step 1).** Per row, at a pushed commit holding that row's
+provisional phase: `build_ramtest_package --compile-only --model <model>`
+under the Pro lease, then `quartus_sta -t` [read_window.tcl](read_window.tcl)
+on that fit's project, under the same lease. For every DQ pin at every
+operating condition, the script reports the worst setup and hold path from
+`DRAM_CLK` to the capture registers.
+
+**Phase (rule step 2).** [read_window.py](read_window.py) takes the least
+setup slack S and hold slack H over all pins and conditions. Moving the
+capture edge later by d changes every setup slack by +d and every hold slack
+by -d, so the window is d in [-S, H], empty when S + H < 0. The chosen phase
+is the provisional phase plus (H - S) / 2, snapped to the nearest multiple of
+the IOPLL's phase step. That step is one eighth of the VCO period in the check
+fit's PLL report. The provisional and chosen values, the window and the grid
+go into `rows.json`, and the chosen values into `model_clocks.py`, before the
+production build.
+
 ## Results
 
 Not run yet.

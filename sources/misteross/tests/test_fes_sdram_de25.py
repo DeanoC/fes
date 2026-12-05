@@ -6,9 +6,13 @@ parts.toml, so this keeps the copies equal, and checks the managed RAM
 tester's machine clock against the composite's CAS 2 minimum period and the
 PHY's rounded-down period.
 """
+import importlib.util
 import re
+import shutil
+import subprocess
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from scripts.sim_fes_sdram import cas_for, load_parts
 
@@ -16,7 +20,10 @@ ROOT = Path(__file__).resolve().parents[1]
 PHY = ROOT / "cores/fes-common/rtl/sdram/fes_sdram_de25.v"
 AVALON = ROOT / "cores/fes-common/rtl/sdram/fes_sdram_de25_avalon.v"
 TESTER = ROOT / "boards/de25nano/ramtest/managed/fes_de25_ramtest_standard.v"
-MACHINE = ROOT / "boards/de25nano/machine/board.py"
+_spec = importlib.util.spec_from_file_location("test_fes_sdram_de25_ramtest",
+                                               ROOT / "boards/de25nano/ramtest_managed/build.py")
+RAMTEST = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(RAMTEST)
 TIMES = {"T_RCD_PS": "t_rcd_ps", "T_RP_PS": "t_rp_ps", "T_RAS_PS": "t_ras_ps",
          "T_RC_PS": "t_rc_ps", "T_RRD_PS": "t_rrd_ps", "T_WR_PS": "t_wr_ps",
          "T_RFC_PS": "t_rfc_ps", "T_MRD_PS": "t_mrd_ps", "T_MRD_CK": "t_mrd_ck",
@@ -46,17 +53,58 @@ class FesSdramDe25Test(unittest.TestCase):
         emrs = part["emrs"]
         self.assertIn(f".EMRS(1), .EMRS_BA(2'b{emrs['ba']:02b}), .EMRS_VALUE(13'd{emrs['value']})", text)
 
-    def test_tester_clock_is_inside_the_composite(self):
-        hz = int(re.search(r"^MACHINE_HZ = (\d+)$", MACHINE.read_text(), re.M).group(1))
-        clk_ps = 10**12 // hz
+    def test_every_tester_model_is_inside_the_composite(self):
+        """Each RAM tester model's rate admits its CAS latency, its machine clock is the controller's
+        period, and its power-up wait meets the part's."""
+        part = self.parts["de25-board"]
+        for model in RAMTEST.MODELS:
+            with self.subTest(model=model):
+                entry = RAMTEST.CLOCKS.MODEL_CLOCKS[model]
+                timing = RAMTEST.sdram_timing(model)
+                self.assertEqual(timing["clk_ps"], 10**12 // entry["hz"])
+                self.assertGreaterEqual(timing["clk_ps"], part["tck_min_ps"][str(timing["cas"])])
+                self.assertGreaterEqual(timing["powerup_cycles"] * timing["clk_ps"], part["t_init_ps"])
+                header = RAMTEST.sdram_header(model).decode()
+                for name in ("clk_ps", "cas", "read_sample_ps", "capture_ps", "powerup_cycles"):
+                    self.assertIn(f"`define FES_RAMTEST_SDRAM_{name.upper()} {timing[name]}\n", header)
+                constraints = RAMTEST.sdram_constraints(model).decode()
+                self.assertIn(f"-max {RAMTEST.READ_WINDOW_PS[timing['cas']][0] / 1000:.3f} $sdram_data", constraints)
+                self.assertIn(f"-setup -end {timing['setup_multicycle']} ", constraints)
         tester = TESTER.read_text()
-        self.assertIn(f"fes_sdram_de25_avalon #(.CLK_PS({clk_ps})", tester)
-        # CAS 2 is the PHY's default, and the composite allows it at this period.
-        self.assertIn("parameter integer CAS = 2,", PHY.read_text())
-        self.assertEqual(cas_for(self.parts["de25-board"], clk_ps), 2)
-        # The power-up wait the tester asks for meets the part's.
-        cycles = int(re.search(r"SDRAM_POWERUP_CYCLES = (\d+)", tester).group(1))
-        self.assertGreaterEqual(cycles * clk_ps, self.parts["de25-board"]["t_init_ps"])
+        self.assertIn(".CLK_PS(SDRAM_CLK_PS), .CAS(SDRAM_CAS)", tester)
+        self.assertIn(".READ_SAMPLE_PS(SDRAM_READ_SAMPLE_PS), .CAPTURE_PS(SDRAM_CAPTURE_PS)", tester)
+        # R52, the shipped tester, keeps its power-up wait.
+        self.assertEqual(RAMTEST.sdram_timing("sdram")["powerup_cycles"], 10500)
+
+    def test_a_capture_phase_that_is_not_the_samples_is_refused(self):
+        entry = dict(RAMTEST.CLOCKS.MODEL_CLOCKS["sdram100c2"])
+        for change in ({"capture_ps": entry["capture_ps"] + 1}, {"read_sample_ps": entry["read_sample_ps"] + 1}):
+            with self.subTest(change=change), mock.patch.dict(RAMTEST.CLOCKS.MODEL_CLOCKS,
+                                                              {"sdram100c2": dict(entry, **change)}):
+                with self.assertRaises(ValueError):
+                    RAMTEST.sdram_timing("sdram100c2")
+
+    @unittest.skipUnless(shutil.which("verilator"), "verilator is not installed")
+    def test_phy_refuses_an_inconsistent_capture(self):
+        """The PHY's elaboration guards: a capture phase that is not the sample's, a hop longer than
+        half a clock, and a sample before the READ's own word. A consistent pair elaborates."""
+        cases = (({"READ_SAMPLE_PS": 17500, "CAPTURE_PS": 2500, "CAS": 2, "CLK_PS": 10000}, None),
+                 ({"READ_SAMPLE_PS": 17500, "CAPTURE_PS": 2600, "CAS": 2, "CLK_PS": 10000},
+                  "fes_sdram_de25_capture_phase_mismatch"),
+                 ({"READ_SAMPLE_PS": 17500, "CAPTURE_PS": 2500, "CAS": 2, "CLK_PS": 10000, "HOP_PS": 6000},
+                  "fes_sdram_de25_hop_too_long"),
+                 ({"READ_SAMPLE_PS": -25000, "CAPTURE_PS": 0, "CAS": 3, "CLK_PS": 10000},
+                  "fes_sdram_de25_capture_before_read"))
+        for params, guard in cases:
+            with self.subTest(params=params):
+                result = subprocess.run(["verilator", "--lint-only", "-Wno-fatal", "--top-module", "fes_sdram_de25",
+                                         *(f"-G{k}={v}" for k, v in params.items()),
+                                         str(PHY.parent / "fes_sdram.v"), str(PHY)],
+                                        capture_output=True, text=True)
+                text = result.stdout + result.stderr
+                self.assertEqual(result.returncode == 0, guard is None, text)
+                if guard:
+                    self.assertIn(f"module: '{guard}'", text)
 
     def test_wrapper_passes_the_power_up_wait_in_clocks(self):
         self.assertIn(".T_INIT_PS(POWERUP_CYCLES * CLK_PS)", AVALON.read_text())
