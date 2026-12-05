@@ -1,6 +1,7 @@
 // Exercise entries which share a RAM-resident validity mask.
 module fes_holly_texture_cache_tb;
-    logic clk = 0, reset = 1, invalidate_all = 0, write_valid = 0;
+    logic clk;
+    logic reset = 1, invalidate_all = 0, write_valid = 0;
     logic [24:2] write_word = 0;
     logic [2:0] write_span = 0;
     logic request_valid = 0, request_ready, response_valid, read_valid, read_ready = 0;
@@ -11,7 +12,10 @@ module fes_holly_texture_cache_tb;
     logic [3:1][15:0] response_adjacent;
     logic [28:0] read_address;
     logic [255:0] read_data = 0;
-    always #5ns clk <= !clk;
+    initial begin
+        clk = 0;
+        forever #5ns clk = !clk;
+    end
     fes_holly_texture_cache dut (.*);
 
     task automatic fetch(input logic [22:2] word_addr, input logic [15:0] color,

@@ -1,6 +1,10 @@
 module fes_holly_sort_tb;
-    logic clk = 0, reset = 1, start = 0, six_words, feed_presort;
-    always #5 clk <= !clk;
+    logic clk;
+    logic reset = 1, start = 0, six_words, feed_presort;
+    initial begin
+        clk = 0;
+        forever #5 clk = !clk;
+    end
     logic valid, ready, clear_tile, draw, write_tile, done, fault;
     logic [22:0] address;
     logic [31:0] rdata;
@@ -12,7 +16,7 @@ module fes_holly_sort_tb;
     logic [2:0][23:0] offset_rgb;
     logic [2:0][17:0] u,v;
     logic [31:0] ram[1024];
-    int cycle = 0;
+    int cycle;
     localparam int COUNT = 20;
     assign ready = cycle % 4 != 0;
     wire accepted = ready && (clear_tile || draw || write_tile);
@@ -28,8 +32,11 @@ module fes_holly_sort_tb;
     fes_holly_region dut(.region_base(23'd0), .render_context(4'd0),
                          .clear_argb(unused_clear_argb), .clear_depth(unused_clear_depth), .visibility(unused_visibility), .resolve(unused_resolve), .primitive_tag(unused_tag), .raster_idle(1'b1), .tag_read(unused_read), .tag_address(unused_address), .tag_data(28'd0), .span_first(unused_first), .span_last_x(unused_last), .background_tag(27'd0), .background_depth(32'd0), .*);
     always @(posedge clk) begin
-        cycle <= cycle + 1;
-        assert (cycle < 100000 && !fault && !punch_through);
+        if (reset) cycle <= 0;
+        else begin
+            cycle <= cycle + 1;
+            assert (cycle < 100000 && !fault && !punch_through);
+        end
     end
     task automatic run(input bit type_two, tile_presort, global_presort, sorted);
         int emitted, expected;

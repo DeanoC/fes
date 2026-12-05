@@ -1,6 +1,7 @@
 module fes_holly_texture_stream_tb;
     localparam int SAMPLES = 48;
-    logic clk = 0, reset = 1;
+    logic clk;
+    logic reset = 1;
     logic fragment_valid, fragment_ready, color_valid, color_ready, dividing;
     logic read_valid, read_ready;
     logic [28:0] read_address;
@@ -19,7 +20,10 @@ module fes_holly_texture_stream_tb;
     logic active;
     logic [31:0] expected [SAMPLES];
 
-    always #5ns clk <= !clk;
+    initial begin
+        clk = 0;
+        forever #5ns clk = !clk;
+    end
     assign fragment_valid = active && sent < SAMPLES;
     assign weights = weight_set[sent < SAMPLES ? sent : 0];
     assign read_ready = read_valid && (!stall || (clock_count % 11 > 6));
