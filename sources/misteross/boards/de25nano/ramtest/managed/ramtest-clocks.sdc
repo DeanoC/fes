@@ -1,8 +1,8 @@
 # Managed RAM Tester uses the same qualified board/reset/fabric shell as
 # MENU and the standard ZX81. Select only its memory-fault hierarchy in that
-# shared constraint. One PLL on CLOCK1_50 makes the machine clock
-# (52.222222 MHz) and the audio master clock (12.287582 MHz); the PLL IP
-# declares both. The design treats the machine clock as unrelated to the
+# shared constraint. One PLL on CLOCK1_50 makes the model's machine clock,
+# the audio master clock and the SDRAM read-capture clock
+# (ramtest_managed/model_clocks.py); the PLL IP declares all three. The design treats the machine clock as unrelated to the
 # peripheral and pixel clocks, and the PCM crossing as unrelated to the audio
 # clock it shares a PLL with: every path between them is one of the crossings
 # named here. No clock group is cut, so an unnamed crossing is timed.
@@ -236,9 +236,10 @@ if {[get_collection_size $machine_clock_source] != 1} {error "DE25 RAM Tester ma
 create_generated_clock -name DRAM_CLK -source $machine_clock_source -invert [get_ports {DRAM_CLK}]
 # ISSI IS42/45VM16320G data sheet Rev. 0A, Table 11, taking the worst of the
 # -5, -6 and -75 grades: command, address and data-in setup 2.0 ns and hold
-# 1.0 ns; at CAS latency 2, access time tAC <= 8 ns and data-out hold
-# tOH >= 2.1 ns. No board trace delay is documented, so the pin budget assumes
-# zero external flight time for the clock and for every signal.
+# 1.0 ns. No board trace delay is documented, so the pin budget assumes zero
+# external flight time for the clock and for every signal. The read path's
+# input delays and capture window depend on the model's CAS latency and capture
+# clock: ramtest_managed/build.py writes them beside this file.
 set sdram_outputs [get_ports {DRAM_ADDR[*] DRAM_BA[*] DRAM_CS_n[*] DRAM_CKE DRAM_RAS_n DRAM_CAS_n DRAM_WE_n
     DRAM_LDQM DRAM_UDQM DRAM_DQ[*]}]
 set sdram_data [get_ports {DRAM_DQ[*]}]
@@ -247,5 +248,4 @@ if {[get_collection_size $sdram_outputs] != 39 || [get_collection_size $sdram_da
 }
 set_output_delay -clock DRAM_CLK -max 2.000 $sdram_outputs
 set_output_delay -clock DRAM_CLK -min -1.000 $sdram_outputs
-set_input_delay -clock DRAM_CLK -max 8.000 $sdram_data
-set_input_delay -clock DRAM_CLK -min 2.100 $sdram_data
+source [file join [file dirname [info script]] ramtest-sdram.sdc]

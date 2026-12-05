@@ -15,13 +15,19 @@
 //   sampled its data.
 // - initialized is the controller's ready. response is always OKAY.
 // - reset_n low resets the controller and this wrapper on the next clock.
+// - cap_clk is the PHY's read-capture clock, CAPTURE_PS after clk; a client
+//   at the old controller's timing ties it to ~clk with the defaults.
 module fes_sdram_de25_avalon #(
     parameter integer CLK_PS = 19148,
+    parameter integer CAS = 2,
+    // The PHY's read sample and capture phase (fes_sdram_de25).
+    parameter integer READ_SAMPLE_PS = CLK_PS,
+    parameter integer CAPTURE_PS = CLK_PS / 2,
     // The chips' power-up wait in controller clocks (at least 100 us).
     parameter integer POWERUP_CYCLES = 10000,
     parameter integer OPEN_ROW = 1
 ) (
-    input wire clk, reset_n,
+    input wire clk, cap_clk, reset_n,
     input wire [31:0] address,
     input wire [4:0] burstcount,
     input wire read, write,
@@ -68,10 +74,10 @@ module fes_sdram_de25_avalon #(
     wire ends_burst = write_left != 5'd0 ? write_left == 5'd1 : burstcount <= 5'd1;
 
     fes_sdram_de25 #(
-        .CLK_PS(CLK_PS), .OPEN_ROW(OPEN_ROW), .BANK_LOW(OPEN_ROW ? 0 : 1),
-        .T_INIT_PS(POWERUP_CYCLES * CLK_PS)
+        .CLK_PS(CLK_PS), .CAS(CAS), .OPEN_ROW(OPEN_ROW), .BANK_LOW(OPEN_ROW ? 0 : 1),
+        .T_INIT_PS(POWERUP_CYCLES * CLK_PS), .READ_SAMPLE_PS(READ_SAMPLE_PS), .CAPTURE_PS(CAPTURE_PS)
     ) phy (
-        .clk(clk), .reset(reset), .ready(ready),
+        .clk(clk), .cap_clk(cap_clk), .reset(reset), .ready(ready),
         .req_valid(req_valid), .req_ready(req_ready), .req_write(req_write),
         .req_addr(req_addr), .req_wdata(writedata), .req_be(byteenable),
         .rd_valid(readdatavalid), .rd_data(readdata), .wr_ack(wr_ack),
