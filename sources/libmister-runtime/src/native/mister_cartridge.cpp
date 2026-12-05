@@ -54,19 +54,6 @@ constexpr std::uint32_t kGbaLoadBackup = 1u << 12;
 constexpr std::uint32_t kGbaSaveBackup = 1u << 13;
 constexpr std::size_t kGbaRestoreBytes = 257 * 512;
 
-bool HasGbaSramSignature(const std::vector<std::uint8_t>& rom)
-{
-	const auto contains = [&rom](const char* start, const char* end) {
-		return std::search(rom.begin(), rom.end(), start, end) != rom.end();
-	};
-	const std::string sram = "SRAM_V";
-	const std::string unsupported[] = {"EEPROM_V", "FLASH_V", "FLASH512_V", "FLASH1M_V", "SIIRTC_V"};
-	return contains(sram.data(), sram.data() + sram.size()) &&
-		std::none_of(std::begin(unsupported), std::end(unsupported), [&](const std::string& marker) {
-			return contains(marker.data(), marker.data() + marker.size());
-		});
-}
-
 std::vector<std::uint16_t> SnesUploadHeader(std::size_t size, bool battery)
 {
 	// MiSTer consumes a 512-byte metadata block before the cartridge data.
@@ -83,6 +70,21 @@ std::vector<std::uint16_t> SnesUploadHeader(std::size_t size, bool battery)
 	return words;
 }
 
+}
+
+std::size_t GbaBackupSize(const std::vector<std::uint8_t>& rom)
+{
+	const auto contains = [&rom](const std::string& marker) {
+		return std::search(rom.begin(), rom.end(), marker.begin(), marker.end()) != rom.end();
+	};
+	if ((rom.size() != kGbaRetailRomBytes && rom.size() != kGbaFlashRomBytes) ||
+		contains("EEPROM_V") || contains("FLASH_V") || contains("FLASH512_V") || contains("SIIRTC_V"))
+		return 0;
+	const bool sram = contains("SRAM_V");
+	const bool flash = contains("FLASH1M_V");
+	if (sram == flash) return 0;
+	if (flash) return kGbaFlashBytes;
+	return rom.size() == kGbaRetailRomBytes ? kGbaBackupBytes : 0;
 }
 
 namespace {
@@ -183,6 +185,7 @@ void MisterCartridgeDriver::BeginSession()
 	StopDisc();
 	std::lock_guard<std::mutex> lock(mutex_);
 	identified_ = quiesce_safe_ = cartridge_loaded_ = transfer_failed_ = backup_mounted_ = pce_external_sdram_ = false;
+	gba_backup_bytes_ = 0;
 	disc_error_ = {};
 }
 
@@ -217,6 +220,7 @@ CoreDriverResult MisterCartridgeDriver::Identify(const CoreDriverContext&, std::
 {
 	std::lock_guard<std::mutex> lock(mutex_);
 	identified_ = quiesce_safe_ = cartridge_loaded_ = transfer_failed_ = backup_mounted_ = pce_external_sdram_ = false;
+	gba_backup_bytes_ = 0;
 	Error error = spi_.SynchronizeCore(deadline);
 	std::vector<std::uint16_t> request(11), response;
 	request[0] = 0x14;
@@ -320,7 +324,7 @@ Error MisterCartridgeDriver::ReadBackup(std::vector<std::uint8_t>* image, std::u
 	const bool nes = cartridge_ == MisterCartridge::nes;
 	const bool pce = cartridge_ == MisterCartridge::pce;
 	const bool gba = cartridge_ == MisterCartridge::gba;
-	const auto expected = gba ? kGbaBackupBytes : cartridge_ == MisterCartridge::megacd ? kMegaCdBackupBytes : pce ? kPceBackupBytes : nes ? kNesBackupBytes : snes ? kSnesBackupBytes : (gameboy ? kGameBoyBackupBytes : BackupBytes);
+	const auto expected = gba ? gba_backup_bytes_ : cartridge_ == MisterCartridge::megacd ? kMegaCdBackupBytes : pce ? kPceBackupBytes : nes ? kNesBackupBytes : snes ? kSnesBackupBytes : (gameboy ? kGameBoyBackupBytes : BackupBytes);
 	if (!image || !cartridge_loaded_ || !backup_mounted_)
 		return {ErrorCode::save_failed, "no running battery-backed cartridge"};
 	std::vector<std::uint8_t> snapshot(expected);
@@ -363,11 +367,13 @@ Error MisterCartridgeDriver::LoadGba(const std::vector<std::uint8_t>& bytes,
 	std::lock_guard<std::mutex> lock(mutex_);
 	if (!identified_) return Unidentified();
 	if (cartridge_ != MisterCartridge::gba || transfer_failed_ || cartridge_loaded_ ||
-		bytes.size() != (backup ? kGbaRetailRomBytes : kGbaDiagnosticBytes) ||
+		(!backup && bytes.size() != kGbaDiagnosticBytes) ||
+		(backup && bytes.size() != kGbaRetailRomBytes && bytes.size() != kGbaFlashRomBytes) ||
 		bytes[0xb2] != 0x96 || !stage)
-		return {ErrorCode::invalid_request, "expected a 32 KiB GBA diagnostic or a bound 8 MiB SRAM cartridge"};
-	if (backup && (backup->size() != kGbaBackupBytes || !HasGbaSramSignature(bytes)))
-		return {ErrorCode::invalid_request, "GBA cartridge does not declare SRAM"};
+		return {ErrorCode::invalid_request, "expected a GBA diagnostic or a bound cartridge"};
+	const auto backup_size = backup ? GbaBackupSize(bytes) : 0;
+	if (backup && (!backup_size || backup->size() != backup_size))
+		return {ErrorCode::invalid_request, "GBA backup does not match an admitted SRAM or 128 KiB Flash cartridge"};
 	std::uint8_t checksum = 0xe7;
 	for (std::size_t i = 0xa0; i < 0xbd; ++i) checksum -= bytes[i];
 	if (checksum != bytes[0xbd])
@@ -380,11 +386,11 @@ Error MisterCartridgeDriver::LoadGba(const std::vector<std::uint8_t>& bytes,
 	if (error.ok()) error = stage();
 	if (error.ok()) error = spi_.Exchange(kFileIoTarget, {0x53, 0}, nullptr, deadline);
 	if (error.ok() && backup) {
-		// The core uses the mounted size to select SRAM, then requests
+		// The mounted size sets the writable backup range. The core requests
 		// its full backup address range during a restore.
 		std::vector<std::uint8_t> restore(kGbaRestoreBytes, 0xff);
 		std::copy(backup->begin(), backup->end(), restore.begin());
-		error = spi_.Exchange(kUserIoTarget, {0x1d, kGbaBackupBytes, 0, 0, 0}, nullptr, deadline);
+		error = spi_.Exchange(kUserIoTarget, {0x1d, std::uint16_t(backup_size), std::uint16_t(backup_size >> 16), 0, 0}, nullptr, deadline);
 		if (error.ok()) error = spi_.Exchange(kUserIoTarget, {0x1c, 1}, nullptr, deadline);
 		if (error.ok()) error = Status(true, deadline, kGbaLoadBackup);
 		if (error.ok()) error = TransferBackup(true, restore, deadline);
@@ -392,6 +398,7 @@ Error MisterCartridgeDriver::LoadGba(const std::vector<std::uint8_t>& bytes,
 	if (error.ok()) error = Status(false, deadline);
 	cartridge_loaded_ = error.ok();
 	backup_mounted_ = error.ok() && backup;
+	gba_backup_bytes_ = backup_mounted_ ? backup_size : 0;
 	transfer_failed_ = !error.ok();
 	return error;
 }

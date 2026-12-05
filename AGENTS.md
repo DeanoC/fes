@@ -76,19 +76,10 @@ Merge authority: Lander may merge `lane:lander` PRs in fes, nextpnr, yosys and m
 - The scripts live in `~/lander-hilq` on Powerboat.
 
 ### Toolchains
-- Quartus is primary for DE25, pc386, PC/XT and the DE10 ZX81 family (ZX81, ZX80, TS1000, TS1500). nextpnr is advisory for those.
-- Use Quartus wherever nextpnr timing closure is hard (Deano, 15 November 2026). An advisory nextpnr table for such a core lives in `config/advisory-pnr-recipes.toml`.
-- DE25 is Quartus-only and needs Quartus Pro (Agilex 5). Both Powerboat and the 3090 box (fes-build-3090) have Quartus Pro 26.3 and can build DE25. Quartus Pro may run on either (Deano, 21 Nov 2026, replacing the 31 Oct "never run Quartus Pro locally on Powerboat"); `quartus_jobs.py pick` chooses by free slots and memory.
-- Cyclone V is the primary platform and builds with Quartus Lite on Powerboat or chip-30x0-ai-dev (same install and `quartus_sh` digest).
-- Every Quartus run holds the Quartus lease: one slot of the build host's pool for its edition, sized to that host's RAM ([design](docs/design/quartus-hosts.md)). `locate_quartus` in `sources/misteross/scripts/quartus_tools.py` takes it, so producers and fit scripts hold it without asking; a runner with several seeds takes `quartus_lease(edition)` once per seed so others can interleave. An audit hook refuses a licensed `quartus_*` program from a process that holds no lease. For a shell script or a manual `quartus_sh`, run it under `python3 scripts/quartus_jobs.py run --edition lite|pro -- …` from `sources/misteross`. Never wrap a job in a private lock, never unlink a slot file, and keep Lander's `/tmp/lander-quartus-*.lock` files: each is the last slot of its host's pool. `tests/test_quartus_lease.py` fails on an unleased Quartus invocation.
-- To use whichever build host has a free slot, run `python3 scripts/quartus_jobs.py remote --edition lite|pro -- COMMAND` from a pushed commit: on the host `pick` chooses, it checks that commit out clean into a new run directory under `/data/projects/fes-quartus`, runs COMMAND there under the lease, and replaces `{run}` in COMMAND with that run directory and `{cache}` with the host's toolchain cache. When both local hosts are full and `~/.config/fes/gcp-burst.toml` is configured, `quartus_jobs.py remote` automatically wakes and spills onto `fes-gcp-burst` (use `--no-burst` to stay local-only). Quartus output never goes to `/tmp` (Powerboat's `/tmp` is a shared 32 GB tmpfs).
-- For multi-target or full-tier Verilator simulations (`pcxt`, `pc386`, `coleco`, etc.) when local hosts are busy or running Quartus fits, run `python3 scripts/sim_jobs.py remote --core <family>` (or `-- <make-targets>`) from a pushed commit; it prefers idle local hosts first and spills to `fes-gcp-burst` automatically.
+- Quartus is primary for DE25 (`Pro 26.3`, Kit D25), pc386, PC/XT, and DE10 ZX81; Cyclone V uses Quartus Lite. All Quartus runs take a `quartus_jobs.py` lease from a listed host pool (unlisted hosts are refused unless `FES_QUARTUS_ALLOW_UNLISTED=1` is set); remote/burst builds use `quartus_jobs.py remote` and `scripts/sim_jobs.py remote`. Full lease, pool config, cache, and burst rules: [docs/ops/toolchains-and-d12.md](docs/ops/toolchains-and-d12.md#toolchains).
 
 ### Shared RTL under D12
-
-- **Merge to main.** For a change to RTL compiled by multiple machines or board variants, identify every affected core, board and product lane from the transitive compiled inputs, including generated RTL and includes. If coverage is uncertain, widen it to all possible consumers. On the reviewed head, pass the shared-block and affected consumer simulations and synthesis for each affected product configuration. Record the head, cells, commands and results on the PR. Mark physical qualification pending nightly only after the protected main nightly qualification has produced a first baseline; until then, shared-RTL PRs need normal pre-merge exact-head kit HIL like any other RTL change. These checks admit the source change to main. Core-specific RTL, producer, firmware, runtime and release-selection edits in a mixed PR still owe their own applicable merge checks.
-- **Nightly qualification.** Freeze one main SHA and compare each cell with its last qualified selection. Include pending cells from failed or missed nights. Run the combined simulations and synthesis, then route and seal each affected final cell once per candidate using its normal product recipe, including required seeds, timing gates and applicable exact-artifact HIL. Preserve each board's kit, restore and evidence requirements. Record the contributing changes, source SHA, package and companion digests and results. Only promote cells that pass; promote dependent artifacts as a compatible set. A failure stays pending under Lander. Failed cells stay on the last qualified build. A nightly failure is never a reason to revert a merged PR.
-- **OS and Tenfoot releases.** Select the last compatible qualified cores and board-specific MENU by immutable identity and record the selection in release evidence. Verify the selected board, runtime/driver capabilities, declared interfaces and required companions against the release. If a required cell has no compatible qualified selection, hold that release until one qualifies. Continue the release's own software, image and applicable hardware checks. A nightly pass qualifies the exact combined artifacts.
+- Shared RTL edits identify every affected core/board/lane from transitive compiled inputs and pass affected simulations + synthesis on the reviewed head (with pre-merge exact-head kit HIL until the protected main nightly qualification baseline exists). Nightly candidate promotion and release selection rules: [docs/ops/toolchains-and-d12.md](docs/ops/toolchains-and-d12.md#shared-rtl-under-d12).
 
 ### Hard rules
 - No rebase, force-push or amend.
@@ -99,16 +90,9 @@ Merge authority: Lander may merge `lane:lander` PRs in fes, nextpnr, yosys and m
 - For a core the support matrix records at `check_level: reduced`, that same closure change owes only the first of those three: its netlist comparison is still measured and recorded exactly as the rule above says, and the RBF reproduction, the timing and seal gate and the HIL are not expected of it. A netlist that is not byte-identical puts that core back under the full rule, as does any change that touches the core's own RTL, programs, toolchain lock or placement recipe, and as does any change that ships it. The levels are derived in `docs/support-matrix.py` from the quality ladder in `docs/plans/forward-plan.md` and are listed in [the support matrix](docs/support-matrix.md): they say which cores a sweep is not about, and they never lower a gate on work being done to a core, which the rule above this one still forbids. (#1863, accepted 2026-11-15)
 - Do not close PRs without Deano's OK.
 
-### Ops
-- Check disk before launching a job. Refuse under 30G free.
-- Every job needs a heartbeat and a Quartus time cap, and notifies on finish or fail.
-- When stuck or looping, change approach and say what changed.
 
-### Machines
-- Powerboat does HIL, the kits and capture. DE25 capture is `/dev/v4l/by-id/fes-ms2109-hil`; never open the raw MS2109 device.
-- The 3090 box (chip-30x0-ai-dev, also called fes-build-3090) is the second Quartus/CI builder, with Quartus Pro 26.3, and builds DE25 alongside Powerboat. It has 16 cores and 23 GB, so its Quartus pool holds one Pro job, or one Lite job beside it.
-- Powerboat has Quartus Pro 26.3 (DE25/Agilex 5) and Quartus Lite (Cyclone V, the primary platform).
-- `fes-gcp-burst` (optional on-demand GCE `c3d-standard-16`, 16 cores / 62 GiB usable RAM, 2 Pro + 3 Lite slots, Frankfurt `europe-west3-a`) is the cloud overflow builder for Quartus compiles (`quartus_jobs.py remote`) and Verilator simulations (`scripts/sim_jobs.py remote`). It wakes only when local hosts are busy and powers itself off after ~15 minutes idle ([setup guide](docs/gcp-burst-host.md)).
+### Ops & Machines
+- Check disk (`>=30G` free), use heartbeats/time caps, and run hardware/Quartus/burst jobs on designated hosts (Powerboat `~/kit-status/`, `chip-30x0-ai-dev`, `fes-gcp-burst`). Machine specs and capture rules: [docs/ops/toolchains-and-d12.md](docs/ops/toolchains-and-d12.md#machines).
 
 ## PR scope
 
@@ -118,56 +102,10 @@ Merge authority: Lander may merge `lane:lander` PRs in fes, nextpnr, yosys and m
 - Before opening a PR, check for an open PR that already covers the change, and don't duplicate it.
 - Stay inside the repo and the scope the task names.
 
+
 ## Shared kits and Powerboat (READ FIRST)
 
-Outside agent sessions have ignored these rules. Obey them.
-
-1. MUST claim the kit before you touch it, and log the result when you
-   finish. There is no separate Powerboat host claim. Record owner, PR,
-   and start time in that kit's Powerboat status file:
-   `~/kit-status/kitA-STATUS.md`, `kitB-STATUS.md`, or
-   `de25-TRWU8J8G-STATUS.md` for Kit D25. That
-   log is the single source of truth. NEVER take a kit that is leased or
-   claimed by someone else. NEVER use a Slack reservation, and NEVER
-   require a person to be present.
-2. Kits A and B are both designated test kits. They are interchangeable.
-   DE25 paths use Kit D25 (`de25-j8g`, serial `TRWU8J8G`); never substitute
-   a DE10 kit for its HIL gate.
-3. When a task installs a bundle, install that PR bundle on the kit's
-   running image. A core-only run that does not change the bundle does not
-   install one. Software goes before the image: before an image change,
-   activate a bundle the new image accepts (`fes-update` refuses an image
-   whose menu interfaces the selected bundle lacks). After use, restore the
-   designated baseline image and bundle the status file names, and log that
-   restore. Activating the baseline bundle does not change the booted image.
-   If the booted image is not the named baseline, first activate the
-   baseline bundle if the running image accepts it, then restore that image
-   and verify the boot; otherwise restore and verify the image, then
-   activate the baseline bundle. Verify the active bundle before logging the
-   kit restored. Confirm the kit is idle and lease-free before you release
-   it.
-4. MUST keep Kit B's `u-boot.txt` line `usb-storage.quirks=152d:0583:i`.
-5. Destructive actions need Deano's explicit OK: reimage, an image or
-   boot-config change, killing other people's processes, and closing PRs.
-6. These stay pre-approved: deleting old images (keep the running image
-   and the previous one), SD reburn, and bundle install-then-restore.
-   Never delete a factory or known-good rollback image. Before an SD
-   reburn, verify the device path is that kit's SD card.
-7. NEVER use broad `pkill` or `killall` patterns on Powerboat (for example
-   `pkill -f run.sh`). Kill only PIDs you started. Give your scripts
-   distinctive names.
-8. NEVER run interactive OAuth or browser logins on Powerboat. Its harness
-   `BROWSER` setting makes `xdg-open` loop and fork-bomb the host.
-
-Firmware, ROMs, media and software may be placed on either kit. Use the
-applicable kit lease and supported install, activation or media-delivery path;
-these rules do not require keeping those artifacts on a host or Powerboat.
-
-GPU jobs follow the [Shared GPUs](#shared-gpus) section.
-
-The four first-party modules develop only in this repository. Their former
-standalone repositories are archived; never send work or PRs there. Go import
-paths and dated provenance may keep the old names.
+Claim any kit in Powerboat `~/kit-status/` (`kitA-STATUS.md`, `kitB-STATUS.md`, `de25-TRWU8J8G-STATUS.md`) before touching it, keep Kit B's `usb-storage.quirks=152d:0583:i`, restore and verify the baseline image & bundle before freeing, never run broad `pkill`/`killall` or interactive OAuth/browser logins on Powerboat, and never open unrelated PRs on archived component repos. Full checklist: [docs/ops/shared-kits-and-powerboat.md](docs/ops/shared-kits-and-powerboat.md).
 
 ## Start every task here
 
@@ -216,187 +154,22 @@ never infer persistence from a display name, package path or raw RBF.
   tracks the current list. `make deadcode` fails CI on unused Go functions,
   types, fields and variables; delete what it reports.
 
-## Toolchain pin bump checklist
-
-- A committed toolchain pin bump is deliberate adoption and must force-build every core it touches before merging; a design-cache hit does not satisfy this check. A newer available compiler alone is advisory and does not require moving a lock.
-
-## Pre-release development and review
-
-FES has not made a release. Optimize routine work for a short edit/test/play
-cycle. Use the affected checks and the changed artifact's hardware path;
-do not run a full host/image/core campaign for every ready PR.
-
-- The default OS image contains MENU display firmware and the locked idle
-  RBF. Install playable cores independently through the catalog. A software
-  or OS change does not require rebuilding or qualifying every playable core.
-- Host changes use a private host. Kit agent/runtime/UI changes use
-  `make kit-software` and the existing install/test/restore procedure on the
-  running image. Core changes prepare and test the affected package.
-- Docs, tests and CI tooling need no kit deployment. Image/boot changes
-  still need a boot test; use `scripts/hil_plan.py` to identify deployed
-  consumers rather than treating a build-tool edit as deployed software.
-- Start with focused tests, then `make test-changed` and relevant parent
-  checks. Full regression campaigns, exhaustive instrumentation and
-  reproducibility checks belong to scheduled runs or explicit integration
-  milestones. Do not repeat successful checks without a changed input,
-  failure or unresolved concern. Reuse passing CI software evidence for the
-  tested inputs; a kit smoke test does not require rerunning the full host
-  suite on Powerboat.
-- Review is still required to merge. A ready PR carries its changed artifact,
-  completed checks and the specific remaining hardware check so Grokbot can
-  run the appropriate path. Do not substitute an all-core build for that plan.
-
-See [modular updates](docs/modular-updates.md#remaining-installer-separation)
-and [the forward plan](docs/plans/forward-plan.md) for OS, software, core and
-room installer separation.
-
-## Hardware, media and releases
-
-- Managed kits install immutable userspace bundles and queue activation at the next
-  free lease boundary; see [kit software releases](docs/kit-software-releases.md).
-  When the task installs a bundle, install that PR bundle on the kit's running
-  image. A core-only run that does not change the bundle does not install one.
-  Software goes before the image: before an image change, activate a bundle
-  the new image accepts ([image compatibility](docs/kit-software-releases.md#image-compatibility)).
-  After use, restore the designated baseline image and bundle named in the
-  status file and log that restore. Activating the baseline bundle does not
-  change the booted image. If the booted image is not the named baseline,
-  first activate the baseline bundle if the running image accepts it, then
-  restore that image and verify the boot; otherwise restore and verify the
-  image, then activate the baseline bundle. Verify the active bundle before
-  logging the kit restored.
-  Bundle install-then-restore is pre-approved. A successful selection stays
-  installed, and nothing restores a stock bundle automatically; the return to
-  the baseline bundle is an explicit activation of the ID in the status file.
-  Do not put another task's release in place of that baseline, require matching
-  host commits, or put file overlays on a kit.
-- A build never authorizes deployment. Kits A and B are both designated test
-  kits and are interchangeable. Claim one in its status file and hold the
-  session described in [kit sharing](docs/kit-sharing.md). Never bypass
-  another owner's lease with direct programming.
-- Report which kind of evidence you have: host-only check, hardware diagnostic,
-  or exact-artifact hardware acceptance. A new profile inherits no acceptance.
-- `make media`, `make verify-media` and `make rollback-media` hold the media
-  lease and never write a block device; see [bootable media](docs/bootable-media.md).
-  Change `media/current` only through these leased commands. Writing a physical
-  card needs an explicit device path plus the kit lease. An SD reburn of a
-  designated test kit is pre-approved. Verify the device path is that kit's
-  SD card before writing.
-- Versioned appliance images follow [appliance releases](docs/appliance-releases.md):
-  preserve factory, known-good, previous and loop-referenced images, and verify
-  the booted image identity after reboot.
 
 ## Shared GPUs
 
-Powerboat (AMD, HIP; GPU0 and GPU1) and the CUDA box `chip-30x0-ai-dev`
-(RTX 3070 and RTX 3090) are shared by agents and by Deano's Codex harness.
-All GPU jobs on those hosts go through `gpu-run`: one `flock` lease per GPU,
-first come, first served, and `gpu-status` shows the holders.
-Lander uses `--owner lander` and `GPU_LEASE_MAX_PER_OWNER=2`, so Lander holds
-at most 2 GPUs at once. Nobody kills a GPU job. Deano's Codex harness jobs
-are legitimate and must not be killed; they wait their turn like everyone else.
-GPU work on an Apple silicon Mac (nextpnr built with `-DGPU_ROUTER=METAL`) goes
-through the same `gpu-run`, which leases its one Metal GPU as id 0.
-
-nextpnr routing on HIP, CUDA, Metal and CPU gives bit-identical route outcomes. HIP,
-CUDA and Metal timing and route evidence are interchangeable: references, pins, seed
-results and replays from any of them remain valid on the others. This is route-result
-equivalence only; production builds, promotion and seal evidence still require an
-authenticated live HIP or CUDA backend as producer validators require, and they do
-not accept Metal yet. Registered producers reject CPU-reference fallback
-(`NEXTPNR_REQUIRE_GPU=1`), so CPU replays can inform experiments only. HIP, CUDA
-and Metal builds share a design-v1 `BUILD_ID` when their design inputs match;
-backend remains part of toolchain and recording identity. The front end that
-elaborates the logic is the same kind of input: on a design-v1 record `front_end`
-(`yosys`, `quartus-lite`, `quartus-pro`) and its program digest are toolchain
-parameters, so which compiler elaborates a design does not move that design's
-`BUILD_ID`, and a front-end change is advisory for an already sealed design
-rather than a rebuild. The record's `device_family` parameter is the deliberate exception (distinct
-from the `device_family` a toolchain lock entry carries, which rides in
-`toolchain_pins`): it names what the design is compiled *for* rather than what compiled
-it, so it is a design input and a Cyclone V build and an Agilex 5 build of one
-source set do not share a design identity. Exact artifacts are
-identified by package/payload hashes, and hardware acceptance follows those
-exact bytes even though timing and route evidence is interchangeable. Historical combined identities are unchanged. Among current core
-package producers, Apple II, Atari ST, C64, Coleco socket-v2, Menu, Pong,
-RAM Tester, RISC-V, SG-1000, SMS and Spectrum accept `--gpu-router {HIP,CUDA}`.
-The ZX81 family's registered producer is Quartus Lite and takes no GPU option;
-its advisory nextpnr producer still accepts `--gpu-router`. The pc386 Quartus
-sealer accepts it too, but only to select which toolchain slot it
-authenticates; it routes nothing on a GPU. On a CUDA host, select CUDA and its
-matching toolchain. `gpu-run` leases a device, not a backend;
-record the backend in the build record. Never require a separate HIP run or
-discount CUDA or Metal evidence. Never set `GPU_LEASE_IDS` per job (it is a box
-inventory override).
-
-`scripts/gpu-run` holds one flock per GPU in the wrapper and runs the command
-as a child. That child does not inherit the lock, so the lease ends when the
-command exits even if it backgrounded other processes, and the kernel drops
-it if the wrapper exits or crashes. `scripts/gpu-status` shows each GPU as
-free or held, the holder metadata and age, and the waiting queue. Leases live
-in `/var/tmp/gpu-leases` (directory mode `0700`, files mode `0600`) unless
-`GPU_LEASE_DIR` is set. The directory must be on a local filesystem. A waiter
-is admitted under the cap it started with, so a capped waiter already at its
-allowance does not block another job from taking a free GPU.
-
-On macOS `gpu-run` reads process identity from libproc instead of `/proc` and
-checks the lease directory with `statfs(2)`. The Metal GPU comes from ioreg:
-a Mac with one Metal device (every Apple silicon Mac) leases it as id 0, which
-is also nextpnr's Metal device index; a Mac with several needs `GPU_LEASE_IDS`
-and `GPU_LEASE_VENDOR=apple`. Metal has no visibility mask, so a grant exports
-no mask and `GPU_RUN_DEVICE` is the physical id. Metal has no device nodes
-either. A GPU route proves it used the leased GPU when ioreg shows a Metal user
-client that nextpnr opened on it, or when nextpnr logs
-`backend metal:<registry id>:... ready` with the leased GPU's registry id. CPU
-fallback output fails the route, as on Linux.
-
-Install on a host by symlinking the scripts into `~/bin` (the link target is
-the checkout, so the scripts keep finding each other):
-
-```sh
-mkdir -p "$HOME/bin"
-ln -sfn "$HOME/fes/scripts/gpu-run" "$HOME/bin/gpu-run"
-ln -sfn "$HOME/fes/scripts/gpu-status" "$HOME/bin/gpu-status"
-```
-
-A Mac installs the same links from its checkout. macOS does not put `~/bin`
-on `PATH`, so add it to the login shell too:
-
-```sh
-FES="$HOME/Projects/fes"   # the main checkout, not a task worktree
-mkdir -p "$HOME/bin"
-ln -sfn "$FES/scripts/gpu-run" "$HOME/bin/gpu-run"
-ln -sfn "$FES/scripts/gpu-status" "$HOME/bin/gpu-status"
-grep -qs 'HOME/bin' "$HOME/.zprofile" || echo 'export PATH="$HOME/bin:$PATH"' >> "$HOME/.zprofile"
-```
-
-`gpu-run --help` lists the flags. Waiting is the default; `--no-wait` exits 75
-when the GPUs are not free.
+All GPU fits/replays on Powerboat (HIP), `chip-30x0-ai-dev` (CUDA), and Apple Silicon Macs (Metal) go through `gpu-run` leases (`GPU_LEASE_MAX_PER_OWNER=2` for Lander); HIP/CUDA/Metal yield bit-identical route outcomes. Full lease, design-identity, and setup details: [docs/ops/shared-gpus.md](docs/ops/shared-gpus.md).
 
 ## Timing-failure playbook (P&R misses)
 
-This applies when a factory build, sweep, replay or nightly run misses timing on any core. Don't just reroll seeds.
+Never relax clocks, SDC/QSF constraints, timing gates, or seals (`--timing-allow-fail` forbidden). For timing misses or pin bumps, follow the bounded search matrix, 6h GPU budget, Wizball `runs.jsonl` archiving (`scripts/archive_validation.py`), and fresh production-build requirements in [docs/ops/timing-failure-playbook.md](docs/ops/timing-failure-playbook.md).
 
-A job must never patch a shared script or repro directory in place; each job works on its own private copy.
+## Hardware, media and releases
 
-1. **Confirm the miss is real.** Replay the core's production recipe (seed, weight, critexp, every flag, env, timeout) on the same frozen `synth.json` and the same binary, using whichever GPU is free via `gpu-run`. If the old binary is in question, run a paired old/new replay as well. Record the GPU backend/device and whether it was contended.
-2. **Never relax a constraint.** Don't edit the SDC/QSF clocks, add `--timing-allow-fail` to a signoff, loosen a seal, or lower a required clock. If closing would need any of these, stop and report.
-3. **Work through the core's option matrix in order, within the budget:**
-   1. the production seed list at the production weight (what the producer does already)
-   2. timing weight variants {production, 300, 1000, 2000} × critexp {production, 2, 5}
-   3. known-helpful fork flags, one at a time, on the best two weight/critexp pairs: `--arrival-pin-assignment`, `--isolated-lut-placement`, then both
-   4. any core-specific entries listed in that core's recipe `playbook` table
-   - **Seeds:** use the production seed + 2 per combination, unless the recipe says otherwise.
-4. **Budget:** at most 6 GPU-hours per core per incident (ST: 10). Route everything
-   through `gpu-run`, at most 2 GPUs per owner, FIFO, never preempting anyone else's
-   job. Heavy sweeps and confirmation can use whichever GPU is free; HIP, CUDA,
-   Metal and CPU have interchangeable route outcomes, subject to the live-GPU
-   production evidence requirement above.
-5. **Record every run**: core, fes SHA, synth hash, toolchain slot, full argv, env, seed, GPU, contended or not, per-clock fmax, route time. Archive `runs.jsonl` (and any bulk campaign logs) to Wizball (`wizball:/beast/archive/fes-validation/<date>-<core>-timing-playbook/` via `scripts/archive_validation.py`) and commit only the human-readable summary table plus Wizball pointer under `docs/validation/<date>-<core>-timing-playbook/`.
-6. **If a combination closes** on at least 2 of 3 seeds, treat it as a candidate, not promotion evidence. Before promotion, rerun the full production build with the proposed recipe and require fresh timing evidence from that build, with its embedded `BUILD_ID` reflecting the new recipe; a frozen-`synth.json` sweep alone is insufficient. Record this build in the campaign evidence. The recipe-change PR contains only that core's recipe change plus the summary table and Wizball pointer under `docs/validation/<date>-<core>-timing-playbook/` (referencing the Wizball-archived `runs.jsonl` and its manifest digest). Include the run table and before/after per-clock fmax in the PR body as well. A recipe change follows the normal merge bar, including HIL for cores that ship in the image. A flag that helps one core is never made a global default.
-7. **If nothing closes within budget**, the core stays on its current pin and recipe. File or update the core's timing issue with the run table and stop. Don't keep sweeping without Deano's OK.
+Pre-release PRs validate only the changed artifact's affected software/hardware path (`scripts/hil_plan.py`), and image/media changes go through `make media`, `make verify-media`, and `make rollback-media` under the media lease. Full release and media runbook: [docs/ops/pre-release-and-media.md](docs/ops/pre-release-and-media.md).
 
-Long term this matrix becomes an automatic, alphamister-style search over the same option space, with the same budget and recording rules.
+## Operational runbooks
+
+See [docs/ops/README.md](docs/ops/README.md) for the full extracted runbooks referenced above.
 
 ## Finish with a handoff
 

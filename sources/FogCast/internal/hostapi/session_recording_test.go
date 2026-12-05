@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"hash/crc32"
+	"io"
 	"net"
 	"os"
 	"os/exec"
@@ -61,13 +62,17 @@ func TestNativeRecordingPublication(t *testing.T) {
 		}
 	}
 	for _, tc := range []struct {
-		name, state     string
-		footer, success bool
-		stopReply       string
+		name, state                  string
+		footer, success              bool
+		stopReply, reason, wantError string
 	}{
-		{"complete", "complete", true, true, ""}, {"record-aligned truncation", "complete", false, false, ""},
-		{"failed producer", "failed", true, false, ""}, {"failed stop before EOF", "complete", true, false, "failed"},
-		{"lost stop reply before EOF", "complete", true, false, "lost"},
+		{name: "complete", state: "complete", footer: true, success: true},
+		{name: "record-aligned truncation", state: "complete", wantError: "recording integrity check or encoding failed"},
+		{name: "failed producer", state: "failed", footer: true, reason: "video_queue_overflow", wantError: "target video sender queue overflowed"},
+		{name: "unknown producer failure", state: "failed", footer: true, reason: "reader implementation details", wantError: "target did not confirm a lossless capture"},
+		{name: "failed stop before EOF", state: "complete", footer: true, stopReply: "failed", reason: "transport_timeout", wantError: "target recording sender timed out"},
+		{name: "lost stop reply before EOF", state: "complete", footer: true, stopReply: "lost", wantError: "target did not confirm recording stop"},
+		{name: "producer failure after lost Stop", state: "failed", footer: true, stopReply: "lost", reason: "video_queue_overflow", wantError: "target did not confirm recording stop"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -107,7 +112,7 @@ func TestNativeRecordingPublication(t *testing.T) {
 				}
 				if tc.state == "failed" || (tc.stopReply == "failed" && req.Action == "stop") {
 					v.CaptureState = "failed"
-					v.CaptureError = "reader exited 1"
+					v.CaptureError = tc.reason
 				}
 				return v, nil
 			}
@@ -123,7 +128,7 @@ func TestNativeRecordingPublication(t *testing.T) {
 						}
 						continue
 					}
-					if err != nil || result.State != "failed" || result.Error == "" || result.ID != id || result.File != "" {
+					if err != nil || result.State != "failed" || result.Error != tc.wantError || result.ID != id || result.File != "" {
 						t.Fatalf("immediate %s = %+v, %v", action, result, err)
 					}
 				}
@@ -166,8 +171,128 @@ func TestNativeRecordingPublication(t *testing.T) {
 				if len(entries) != 1 || r.result.State != "complete" || entries[0].Name() != r.result.File {
 					t.Fatalf("%+v, entries=%v", r.result, entries)
 				}
-			} else if len(entries) != 0 || r.result.State != "failed" || r.result.Error == "" {
+			} else if len(entries) != 0 || r.result.State != "failed" || r.result.Error != tc.wantError {
 				t.Fatalf("%+v, entries=%v", r.result, entries)
+			}
+		})
+	}
+}
+
+type recordingReadFunc func([]byte) (int, error)
+
+func (fn recordingReadFunc) Read(p []byte) (int, error) { return fn(p) }
+
+type recordingWriteFunc func([]byte) (int, error)
+
+func (fn recordingWriteFunc) Write(p []byte) (int, error) { return fn(p) }
+
+func TestRecordingSpoolTracksReadAndDiskPressure(t *testing.T) {
+	const blocks = 3
+	wire := bytes.Repeat([]byte{0xfd}, blocks*(256<<10))
+	reader := bytes.NewReader(wire)
+	readEOF := make(chan struct{})
+	releaseWriter := make(chan struct{})
+	var file bytes.Buffer
+	src := recordingReadFunc(func(p []byte) (int, error) {
+		n, err := reader.Read(p)
+		if err == io.EOF {
+			close(readEOF)
+		}
+		return n, err
+	})
+	dst := recordingWriteFunc(func(p []byte) (int, error) {
+		<-releaseWriter
+		return file.Write(p)
+	})
+	type result struct {
+		stats recordingSpoolStats
+		err   error
+	}
+	done := make(chan result, 1)
+	go func() {
+		stats, err := spoolRecording(src, dst, int64(len(wire)), func() error { return nil })
+		done <- result{stats, err}
+	}()
+	select {
+	case <-readEOF:
+		close(releaseWriter)
+	case <-time.After(5 * time.Second):
+		close(releaseWriter)
+		t.Fatal("receiver could not reach EOF while the writer was blocked")
+	}
+	select {
+	case result := <-done:
+		s := result.stats
+		if result.err != nil || !bytes.Equal(file.Bytes(), wire) {
+			t.Fatalf("spooled recording differs from source, err=%v", result.err)
+		}
+		if s.bytesReceived != int64(len(wire)) || s.bytesWritten != s.bytesReceived || s.queuePeakBlocks != blocks ||
+			s.peakAllocatedBlocks != blocks+1 || s.readCalls != blocks+1 || s.writeCalls != blocks || s.bufferWaits != 0 || s.failureStage != "" {
+			t.Fatalf("unexpected aggregate spool counters: %+v", s)
+		}
+		if s.maxReadGap <= 0 || s.maxReadTime <= 0 || s.maxWriteTime <= 0 || s.receiveTime <= 0 || s.spoolTime < s.receiveTime {
+			t.Fatalf("missing or inconsistent spool timings: %+v", s)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("receiver did not finish draining its writer")
+	}
+}
+
+func TestRecordingSpoolReportsWriteFailure(t *testing.T) {
+	src := strings.NewReader("pc386")
+	dst := recordingWriteFunc(func(p []byte) (int, error) { return len(p) - 1, nil })
+	s, err := spoolRecording(src, dst, 100, func() error { return nil })
+	if !errors.Is(err, io.ErrShortWrite) || s.failureStage != "write" || s.bytesReceived != 5 || s.bytesWritten != 4 {
+		t.Fatalf("short write: stats=%+v err=%v", s, err)
+	}
+}
+
+func TestRecordingKeepsMatchedReaderFailureWhenListenerCloses(t *testing.T) {
+	for _, matched := range []bool{true, false} {
+		name := "matched"
+		wantError := "target could not connect to the recording receiver"
+		if !matched {
+			name = "different capture"
+			wantError = "recording stream interrupted or spool failed"
+		}
+		t.Run(name, func(t *testing.T) {
+			work := t.TempDir()
+			raw, err := os.Create(filepath.Join(work, "raw"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			peer := net.ParseIP("127.0.0.1")
+			listener, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: peer})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := listener.Close(); err != nil {
+				t.Fatal(err)
+			}
+			id := strings.Repeat("a", 64)
+			r := &hostRecording{result: recordingResult{State: "recording", ID: id}, request: protocol.NativeCaptureRequest{CaptureID: id}}
+			var actions []string
+			r.control = func(ctx context.Context, req protocol.NativeCaptureRequest) (protocol.NativeCaptureResult, error) {
+				actions = append(actions, req.Action)
+				if req.Action == "status" {
+					deadline, ok := ctx.Deadline()
+					if !ok || time.Until(deadline) > 2*time.Second {
+						t.Error("terminal reader probe lacked its deadline")
+					}
+				}
+				responseID := id
+				if !matched {
+					responseID = strings.Repeat("b", 64)
+				}
+				return protocol.NativeCaptureResult{CaptureID: responseID, CaptureState: "failed", CaptureError: "transport_connect"}, nil
+			}
+			m := &recordingManager{current: r}
+			m.finish(r, work, listener, peer, "", raw)
+			if strings.Join(actions, " ") != "status abort" {
+				t.Fatalf("expected a terminal probe before abort, got %v", actions)
+			}
+			if r.result.State != "failed" || r.result.Error != wantError || r.result.File != "" {
+				t.Fatalf("got recording %+v, want failed with %q", r.result, wantError)
 			}
 		})
 	}

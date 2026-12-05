@@ -8,8 +8,8 @@ import (
 )
 
 // ataDiskRequest is load_library_core's optional ata_disk object: a staged
-// base image, the media-data root of its delta, and the geometry the core
-// reports in IDENTIFY DEVICE.
+// base image, the media-data root of its delta, and the geometry (and optional
+// BIOS CMOS 39h translation on DE25 paged ATA) the core reports.
 type ataDiskRequest struct {
 	Path            string `json:"path"`
 	Size            int64  `json:"size"`
@@ -18,11 +18,12 @@ type ataDiskRequest struct {
 	Cylinders       uint16 `json:"cylinders"`
 	Heads           uint16 `json:"heads"`
 	SectorsPerTrack uint16 `json:"sectors_per_track"`
+	Translation     uint8  `json:"translation,omitempty"`
 }
 
 func (d ataDiskRequest) valid() bool {
-	geometry := protocol.DiskGeometry{Cylinders: d.Cylinders, Heads: d.Heads, SectorsPerTrack: d.SectorsPerTrack}
-	return validRuntimePath(d.Path) && validRuntimePath(d.DataRoot) && protocol2Hex64.MatchString(d.BaseMediaID) && geometry.Valid(d.Size)
+	geometry := protocol.DiskGeometry{Cylinders: d.Cylinders, Heads: d.Heads, SectorsPerTrack: d.SectorsPerTrack, Translation: d.Translation}
+	return validRuntimePath(d.Path) && validRuntimePath(d.DataRoot) && protocol2Hex64.MatchString(d.BaseMediaID) && geometry.ValidFor(d.Size, protocol.AtaDiskPagedMaxBytes)
 }
 
 // floppyRequest is one of load_library_core's floppies: a staged disk for

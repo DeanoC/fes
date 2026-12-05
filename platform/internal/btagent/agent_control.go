@@ -191,6 +191,7 @@ func (a *agent) forgetDevice(ctx context.Context, address string) (Status, error
 		} else {
 			a.invalidateDevice(target.Path)
 			delete(a.devices, target.Path)
+			delete(a.pairDisconnected, target.Path)
 			a.attempts.AllowPairAfterBondRemoval(target.Path)
 			a.resetStaleBondRemoval(target.Path)
 		}

@@ -99,6 +99,13 @@ machine firmware over the fes.computer mailbox framing, for boards whose
 bitstream cannot take linked ROM lanes. It supplies Verilog constants; a
 package declares it as a required manifest interface.
 
+[`fes.fabric.de25-ata-paged`](packages/fabric/fes_fabric_de25_ata_paged.yaml)
+defines the demand-paged ATA hard-disk shared-window protocol for DE25 486
+cores (up to 2 GiB, 4,194,304 512-byte sectors, with BIOS CHS translation modes
+in `DiskCommit` word 7 bits 1:0). It supplies matching Verilog, C++ and Go
+constants; a DE25 486 package declares it as a required manifest interface
+alongside `fes.media.ata-disk` 1.0 and `fes.fabric.de25-hps-window` 1.0.
+
 The `emit-c` command supplies standalone numeric constant headers for fabric
 and ABI consumers such as the DE25 firmware diagnostics. ABI output contains
 only declared constants; it does not expand identity/interface metadata into

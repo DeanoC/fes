@@ -130,6 +130,39 @@ func recordingInternal(msg string) error {
 	return &protocol.APIError{Code: protocol.CodeInternal, Message: msg}
 }
 
+// Render only the fixed reasons from the capture reader. Replies from another
+// runtime may carry implementation details instead.
+func recordingTargetFailure(reason, fallback string) string {
+	switch reason {
+	case "video_no_publication":
+		return "no new native video frame arrived"
+	case "video_sequence_gap":
+		return "native video frames were missed"
+	case "video_token_changed":
+		return "native video changed while it was being copied"
+	case "video_crc_mismatch":
+		return "native video checksum did not match"
+	case "video_geometry":
+		return "native video geometry differs from the recording mode"
+	case "video_clock":
+		return "native video clock moved backwards"
+	case "audio_ring":
+		return "native PCM ring was interrupted"
+	case "video_queue_overflow":
+		return "target video sender queue overflowed"
+	case "audio_queue_overflow":
+		return "target audio sender queue overflowed"
+	case "transport_send":
+		return "target could not send the recording stream"
+	case "transport_timeout":
+		return "target recording sender timed out"
+	case "transport_connect":
+		return "target could not connect to the recording receiver"
+	default:
+		return fallback
+	}
+}
+
 func (m *recordingManager) start(ctx context.Context, session string, b protocol.DevelopmentMediaBinding, target string, control fogcast.RecordingControl) (recordingResult, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -174,14 +207,20 @@ func (m *recordingManager) start(ctx context.Context, session string, b protocol
 	start := r.request
 	start.Action, start.Port, start.Ticket = "start", uint16(listener.Addr().(*net.TCPAddr).Port), ticket
 	receipt, err := control(ctx, start)
-	if err == nil && (!receipt.Matches(id) || receipt.CaptureState != "running") {
-		err = errors.New("unexpected start receipt")
+	startFailure := "target did not confirm recording start"
+	if err == nil {
+		if !receipt.Matches(id) {
+			err = errors.New("mismatched start receipt")
+		} else if receipt.CaptureState != "running" {
+			startFailure = recordingTargetFailure(receipt.CaptureError, startFailure)
+			err = errors.New("unexpected start receipt")
+		}
 	}
 	if err != nil {
 		listener.Close()
 		raw.Close()
 		r.abort()
-		return recordingResult{}, recordingInternal("target did not confirm recording start")
+		return recordingResult{}, recordingInternal(startFailure)
 	}
 	m.current = r
 	go m.finish(r, folder, listener, peer, ticket, raw)
@@ -191,6 +230,10 @@ func (m *recordingManager) start(ctx context.Context, session string, b protocol
 func (r *hostRecording) command(ctx context.Context, action string) (protocol.NativeCaptureResult, error) {
 	r.rpcMu.Lock()
 	defer r.rpcMu.Unlock()
+	return r.commandLocked(ctx, action)
+}
+
+func (r *hostRecording) commandLocked(ctx context.Context, action string) (protocol.NativeCaptureResult, error) {
 	q := r.request
 	q.Action = action
 	v, err := r.control(ctx, q)
@@ -199,6 +242,23 @@ func (r *hostRecording) command(ctx context.Context, action string) (protocol.Na
 	}
 	return v, err
 }
+
+func (r *hostRecording) disconnectedReason(fallback string) string {
+	// Probe for an already-terminal reader before aborting it. An in-flight
+	// Stop owns the RPC lock and its result still takes precedence.
+	if !r.rpcMu.TryLock() {
+		return fallback
+	}
+	defer r.rpcMu.Unlock()
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	v, err := r.commandLocked(ctx, "status")
+	if err != nil || v.CaptureState != "failed" {
+		return fallback
+	}
+	return recordingTargetFailure(v.CaptureError, fallback)
+}
+
 func (r *hostRecording) abort() {
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 	defer cancel()
@@ -230,7 +290,7 @@ func (m *recordingManager) currentAction(ctx context.Context, session string, b 
 			return recordingResult{}, err
 		}
 		if v.CaptureState == "failed" {
-			r.result.Error = "target reported capture failure"
+			r.result.Error = recordingTargetFailure(v.CaptureError, "target reported capture failure")
 		}
 	}
 	return r.status(), nil
@@ -246,22 +306,33 @@ func (m *recordingManager) finish(r *hostRecording, folder string, listener *net
 			r.result.Error = msg
 		}
 	}
-	err := receiveRecording(listener, peer, ticket, raw)
-	if closeErr := raw.Close(); err == nil {
+	stats, err := receiveRecording(listener, peer, ticket, raw)
+	if closeErr := raw.Close(); err == nil && closeErr != nil {
 		err = closeErr
+		stats.failureStage = "close"
 	}
+	stats.log(r.request.CaptureID)
 	if err != nil {
+		message := "recording stream interrupted or spool failed"
+		if stats.failureStage == "accept" || stats.failureStage == "read" {
+			message = r.disconnectedReason(message)
+		}
 		r.abort()
-		failure("recording stream interrupted or spool failed")
+		failure(message)
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	for {
 		v, e := r.command(ctx, "status")
-		if e != nil || v.CaptureState == "failed" {
+		if e != nil {
 			r.abort()
 			failure("target did not confirm a lossless capture")
+			return
+		}
+		if v.CaptureState == "failed" {
+			r.abort()
+			failure(recordingTargetFailure(v.CaptureError, "target did not confirm a lossless capture"))
 			return
 		}
 		if v.CaptureState == "complete" {

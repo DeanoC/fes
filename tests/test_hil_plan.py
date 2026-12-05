@@ -102,6 +102,12 @@ class HilPlanTest(unittest.TestCase):
         mixed = planner.plan([path, 'image/buildroot/config'], texts={})
         self.assertEqual(mixed['decision'], 'FULL_IMAGE')
 
+    def test_pyproject_toml_has_no_deployed_consumer(self):
+        planner = hil_module()
+        result = planner.plan(['pyproject.toml'], texts={})
+        self.assertEqual(result['decision'], 'NO_DEPLOY_CHANGE')
+        self.assertEqual(result['rows'][0]['class'], 'none')
+
     def test_bare_metal_tamago_paths_do_not_require_linux_kit_hil(self):
         planner = hil_module()
         paths = [

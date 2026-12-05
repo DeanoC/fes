@@ -6,10 +6,33 @@ import (
 	"crypto/subtle"
 	"errors"
 	"io"
+	"log/slog"
 	"net"
 	"os"
+	"sync/atomic"
 	"time"
 )
+
+type recordingSpoolStats struct {
+	bytesReceived, bytesWritten           int64
+	readCalls, writeCalls                 int
+	queuePeakBlocks, peakAllocatedBlocks  int
+	bufferWaits                           int
+	receiveTime, spoolTime, maxBufferWait time.Duration
+	maxReadGap, maxReadTime, maxWriteTime time.Duration
+	failureStage                          string
+}
+
+func (s recordingSpoolStats) log(id string) {
+	ms := func(d time.Duration) float64 { return float64(d) / float64(time.Millisecond) }
+	slog.Info("native recording spool", "capture_id", id,
+		"bytes_received", s.bytesReceived, "bytes_written", s.bytesWritten,
+		"receive_ms", ms(s.receiveTime), "spool_ms", ms(s.spoolTime),
+		"read_calls", s.readCalls, "max_read_gap_ms", ms(s.maxReadGap), "max_read_ms", ms(s.maxReadTime),
+		"write_calls", s.writeCalls, "max_write_ms", ms(s.maxWriteTime),
+		"queue_peak_blocks", s.queuePeakBlocks, "peak_allocated_blocks", s.peakAllocatedBlocks,
+		"buffer_waits", s.bufferWaits, "max_buffer_wait_ms", ms(s.maxBufferWait), "failure_stage", s.failureStage)
+}
 
 // DE10 sends the stream back over the same private IPv4 LAN as its agent RPC.
 func recordingListener(ctx context.Context, target string) (*net.TCPListener, net.IP, error) {
@@ -36,16 +59,16 @@ func recordingListener(ctx context.Context, target string) (*net.TCPListener, ne
 	return nil, nil, errors.New("target has no private IPv4 route")
 }
 
-func receiveRecording(listener *net.TCPListener, peer net.IP, ticket string, raw *os.File) error {
+func receiveRecording(listener *net.TCPListener, peer net.IP, ticket string, raw *os.File) (recordingSpoolStats, error) {
 	defer listener.Close()
 	deadline := time.Now().Add(15 * time.Second)
 	if err := listener.SetDeadline(deadline); err != nil {
-		return err
+		return recordingSpoolStats{failureStage: "accept"}, err
 	}
 	for {
 		conn, err := listener.AcceptTCP()
 		if err != nil {
-			return err
+			return recordingSpoolStats{failureStage: "accept"}, err
 		}
 		if !peer.Equal(conn.RemoteAddr().(*net.TCPAddr).IP) {
 			conn.Close()
@@ -77,17 +100,26 @@ func minTime(a, b time.Time) time.Time {
 
 // While the disk writer flushes, continue receiving into at most 256 MiB.
 // Reuse buffers; small reads from TCP must not reserve a MiB for each packet.
-func spoolRecording(src io.Reader, dst io.Writer, limit int64, deadline func() error) error {
+func spoolRecording(src io.Reader, dst io.Writer, limit int64, deadline func() error) (recordingSpoolStats, error) {
 	const chunkSize = 256 << 10
 	const chunks = 1024
 	pending := make(chan []byte, chunks)
 	free := make(chan []byte, chunks)
 	writerDone := make(chan struct{})
+	var queued atomic.Int32
 	var writeErr error
+	var bytesWritten int64
+	var writeCalls int
+	var maxWriteTime time.Duration
 	go func() {
 		defer close(writerDone)
 		for block := range pending {
+			started := time.Now()
 			n, e := dst.Write(block)
+			maxWriteTime = max(maxWriteTime, time.Since(started))
+			bytesWritten += int64(n)
+			writeCalls++
+			queued.Add(-1)
 			if e == nil && n != len(block) {
 				e = io.ErrShortWrite
 			}
@@ -98,8 +130,10 @@ func spoolRecording(src io.Reader, dst io.Writer, limit int64, deadline func() e
 			free <- block[:cap(block)]
 		}
 	}()
+	var stats recordingSpoolStats
+	started := time.Now()
+	lastRead := started
 	created := 0
-	var total int64
 	var readErr error
 	for readErr == nil {
 		var block []byte
@@ -112,11 +146,14 @@ func spoolRecording(src io.Reader, dst io.Writer, limit int64, deadline func() e
 				block = make([]byte, chunkSize)
 				created++
 			} else {
+				waitStarted := time.Now()
+				stats.bufferWaits++
 				select {
 				case block = <-free:
 				case <-writerDone:
 					readErr = writeErr
 				}
+				stats.maxBufferWait = max(stats.maxBufferWait, time.Since(waitStarted))
 			}
 		}
 		if readErr != nil {
@@ -125,28 +162,50 @@ func spoolRecording(src io.Reader, dst io.Writer, limit int64, deadline func() e
 		if readErr = deadline(); readErr != nil {
 			break
 		}
-		var n int
-		n, readErr = io.ReadFull(src, block)
-		total += int64(n)
-		if total > limit {
+		readStarted := time.Now()
+		n, err := io.ReadFull(src, block)
+		finished := time.Now()
+		stats.readCalls++
+		stats.maxReadTime = max(stats.maxReadTime, finished.Sub(readStarted))
+		stats.bytesReceived += int64(n)
+		readErr = err
+		if stats.bytesReceived > limit {
+			stats.failureStage = "byte_limit"
 			readErr = errors.New("recording exceeds byte limit")
 			break
 		}
 		if n > 0 {
+			stats.maxReadGap = max(stats.maxReadGap, finished.Sub(lastRead))
+			lastRead = finished
+			// Include the writer's in-progress block along with queued blocks.
+			depth := int(queued.Add(1))
 			select {
 			case pending <- block[:n]:
+				stats.queuePeakBlocks = max(stats.queuePeakBlocks, depth)
 			case <-writerDone:
+				queued.Add(-1)
 				readErr = writeErr
 			}
 		}
 	}
+	stats.receiveTime = time.Since(started)
 	close(pending)
 	<-writerDone
+	// The closed writerDone channel publishes the writer's counters.
+	stats.spoolTime = time.Since(started)
+	stats.peakAllocatedBlocks = created
+	stats.bytesWritten = bytesWritten
+	stats.writeCalls = writeCalls
+	stats.maxWriteTime = maxWriteTime
 	if writeErr != nil {
-		return writeErr
+		stats.failureStage = "write"
+		return stats, writeErr
 	}
-	if total > 0 && (readErr == io.EOF || readErr == io.ErrUnexpectedEOF) {
-		return nil
+	if stats.bytesReceived > 0 && (readErr == io.EOF || readErr == io.ErrUnexpectedEOF) {
+		return stats, nil
 	}
-	return readErr
+	if readErr != nil && stats.failureStage == "" {
+		stats.failureStage = "read"
+	}
+	return stats, readErr
 }
