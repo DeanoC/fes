@@ -2,8 +2,19 @@
 // Flat 32-bit execution engine. Supply a coherent, contiguous instruction
 // window starting at pc. mem_* is a single ordered byte-addressed data port;
 // writes take effect only at a successful handshake. This unit has no MMU.
+package pcp5_fp_geometry_pkg;
+    typedef struct packed {
+        logic present, x87_opcode, cw_prefix, complete, is_wait;
+        logic has_operand, has_sib, no_base;
+        logic [3:0] length;
+        logic [4:0] required;
+        logic [2:0] displacement_bytes;
+    } geometry_t;
+endpackage
+
 module pcp5_exec #(
-    parameter bit REGISTERED_U_LENGTH = 0, REGISTERED_DECODE = 0, LATE_FP_ADMISSION = 0
+    parameter bit REGISTERED_U_LENGTH = 0, REGISTERED_DECODE = 0, LATE_FP_ADMISSION = 0,
+    parameter bit REGISTERED_FP_GEOMETRY = 0
 ) (
     input logic clk, reset, pair_enable,
     input logic cancel_packet,
@@ -21,6 +32,7 @@ module pcp5_exec #(
     input logic [4:0] insn_count,
     input logic [4:0] fp_decode_count,
     input logic packet_admit,
+    input pcp5_fp_geometry_pkg::geometry_t registered_fp_geometry,
     input logic [3:0] registered_u_length,
     output logic packet_start, packet_finish,
     output logic [4:0] fetch_required,
@@ -57,17 +69,16 @@ module pcp5_exec #(
     span_t fp_latched_span;
     logic [6:0] fp_operand_span;
     assign wide_operand_active = fp_prepared || fp_word != 0;
-    // FLDCW and FNSTCW always access a word, including in a 32-bit
-    // segment with 66h. Wait for the ModR/M before classifying D9 /4 or
-    // /6: those environment forms have a different layout when prefixed.
     // The high-clock adapter presents the saved packet count before its
     // translation/IRQ permit. That permit does not select the prefix or EA.
     wire [4:0] fcount = LATE_FP_ADMISSION ? fp_decode_count : insn_count;
-    wire [7:0] prefix_modrm = insn_bytes[23:16];
-    wire cw_prefix = fcount >= 2 && insn_bytes[15:0] == 16'hd966 &&
-                     (fcount == 2 || (prefix_modrm[7:6] != 3 &&
-                                          (prefix_modrm[5:3] inside {3'd5,3'd7})));
-    wire [55:0] fp_bytes = cw_prefix ? insn_bytes[63:8] : insn_bytes[55:0];
+    pcp5_fp_geometry_pkg::geometry_t fp_geometry;
+    if (REGISTERED_FP_GEOMETRY) begin : saved_fp_geometry
+        assign fp_geometry = registered_fp_geometry;
+    end else begin : live_fp_geometry
+        pcp5_fp_geometry decode (.bytes(insn_bytes[31:0]), .count(fcount), .room(5'd31), .geometry(fp_geometry));
+    end
+    wire [55:0] fp_bytes = fp_geometry.cw_prefix ? insn_bytes[63:8] : insn_bytes[55:0];
     wire [7:0] opcode = wide_operand_active ? fp_latched_opcode : fp_bytes[7:0];
     wire [7:0] modrm = wide_operand_active ? fp_latched_modrm : fp_bytes[15:8];
     // 66 D9 control-word forms use the default format with or without the
@@ -75,22 +86,22 @@ module pcp5_exec #(
     wire [7:0] format_opcode = wide_operand_active ? fp_latched_opcode : insn_bytes[7:0];
     wire [7:0] format_modrm = wide_operand_active ? fp_latched_modrm : insn_bytes[15:8];
     wire [7:0] sib = fp_bytes[23:16];
-    wire is_wait = opcode == 8'h9b;
+    // Only a memory operand can reach the latched continuation state.
+    wire is_wait = !wide_operand_active && fp_geometry.is_wait;
     wire fp_candidate = !scalar_active && (wide_operand_active ||
-                        (fcount != 0 && (opcode[7:3] == 5'b11011 || is_wait)));
+                        (fp_geometry.present && fp_geometry.x87_opcode));
     // An already prepared or partially transferred operand still owns its
     // snapshot. An unclaimed packet may decode but may not prepare or issue.
     wire fp_admitted = !LATE_FP_ADMISSION || wide_operand_active || packet_admit;
     wire fp_head = fp_candidate && fp_admitted;
-    wire has_operand = !is_wait && modrm[7:6] != 3;
-    wire has_sib = has_operand && modrm[2:0] == 4;
+    wire has_operand = wide_operand_active || fp_geometry.has_operand;
+    // On a continuation the address and segment are already latched. These
+    // geometry fields only feed live effective-address generation.
+    wire has_sib = fp_geometry.has_sib;
     wire [2:0] base = has_sib ? sib[2:0] : modrm[2:0];
-    wire no_base = modrm[7:6] == 0 && base == 5;
-    wire [2:0] disp_len = !has_operand ? 3'd0 :
-                           no_base || modrm[7:6] == 2 ? 3'd4 : modrm[7:6] == 1 ? 3'd1 : 3'd0;
-    wire [3:0] header_length = cw_prefix ? 4'd3 : 4'd2;
-    wire [3:0] length = wide_operand_active ? fp_latched_length : is_wait ? 4'd1 :
-                        header_length + 4'(has_sib) + 4'(disp_len);
+    wire no_base = fp_geometry.no_base;
+    wire [2:0] disp_len = fp_geometry.displacement_bytes;
+    wire [3:0] length = wide_operand_active ? fp_latched_length : fp_geometry.length;
     wire [31:0] disp_bytes = has_sib ? fp_bytes[55:24] : fp_bytes[47:16];
     wire [31:0] displacement = disp_len == 1 ? {{24{disp_bytes[7]}},disp_bytes[7:0]} :
                                disp_len == 4 ? disp_bytes : 32'd0;
@@ -131,15 +142,12 @@ module pcp5_exec #(
     assign fp_mem_ss = wide_operand_active ? fp_latched_ss : fp_uses_ss;
     logic [1:0] uv_count, uv_reason;
     logic [4:0] uv_fetch_required;
-    wire [4:0] fp_required = !wide_operand_active && !is_wait && fcount < {1'b0,header_length} ?
-                             {1'b0,header_length} :
-                             !wide_operand_active && has_sib && fcount == {1'b0,header_length} ?
-                             {1'b0,header_length} + 5'd1 : {1'b0,length};
+    wire [4:0] fp_required = wide_operand_active ? {1'b0,fp_latched_length} : fp_geometry.required;
     assign fetch_required = fp_head ? fp_required : uv_fetch_required;
     logic [31:0] uv_pc0;
     logic fp_fault, fp_retired;
     logic [31:0] fp_retired_pc;
-    wire complete_fp = fp_candidate && (wide_operand_active || fcount >= {1'b0,length});
+    wire complete_fp = fp_candidate && (wide_operand_active || fp_geometry.complete);
     wire fp_boundary = complete_fp && fp_admitted && !reset && !redirect_valid && !uv_stopped && !fp_fault;
     // WAIT tests MP and TS. ESC instructions test EM or TS.
     assign fp_unavailable = fp_boundary && !wide_operand_active &&
@@ -242,4 +250,44 @@ module pcp5_exec #(
         .mem_wdata(fp_data), .mem_upper_wdata(fp_upper_data), .status(fp_status), .control_word(fp_control),
         .st0(fp_st0), .st0_valid(fp_st0_valid)
     );
+endmodule
+
+// First four bytes of an x87 head, plus independently limited fetch and code
+// windows. The board saves this geometry with each candidate fetch tap.
+module pcp5_fp_geometry (
+    input wire [31:0] bytes,
+    input wire [4:0] count, room,
+    output pcp5_fp_geometry_pkg::geometry_t geometry
+);
+    // FLDCW and FNSTCW always access a word, including with 66h. At
+    // exactly two bytes the prefix may still need a ModR/M. The full
+    // ModR/M distinguishes these control words from the environment forms.
+    wire [7:0] prefix_modrm = bytes[23:16];
+    wire control_word_modrm = prefix_modrm[7:6] != 3 &&
+                              (prefix_modrm[5:3] == 3'd5 || prefix_modrm[5:3] == 3'd7);
+    wire cw_prefix = count >= 2 && room >= 2 && bytes[15:0] == 16'hd966 &&
+                     (count == 2 || room == 2 || control_word_modrm);
+    wire [7:0] modrm = cw_prefix ? bytes[23:16] : bytes[15:8];
+    wire [7:0] sib = cw_prefix ? bytes[31:24] : bytes[23:16];
+    wire is_wait = bytes[7:0] == 8'h9b;
+    wire has_operand = !is_wait && modrm[7:6] != 3;
+    wire has_sib = has_operand && modrm[2:0] == 4;
+    wire [2:0] base = has_sib ? sib[2:0] : modrm[2:0];
+    wire no_base = modrm[7:6] == 0 && base == 5;
+    wire [2:0] displacement_bytes = !has_operand ? 3'd0 : no_base || modrm[7:6] == 2 ? 3'd4 :
+                                    modrm[7:6] == 1 ? 3'd1 : 3'd0;
+    wire [4:0] header = cw_prefix ? 5'd3 : 5'd2;
+    wire [3:0] length = is_wait ? 4'd1 : header[3:0] + 4'(has_sib) + 4'(displacement_bytes);
+    assign geometry.present = count != 0 && room != 0;
+    assign geometry.x87_opcode = bytes[7:3] == 5'b11011 || is_wait || cw_prefix;
+    assign geometry.cw_prefix = cw_prefix;
+    assign geometry.complete = count >= {1'b0,length} && room >= {1'b0,length};
+    assign geometry.is_wait = is_wait;
+    assign geometry.has_operand = has_operand;
+    assign geometry.has_sib = has_sib;
+    assign geometry.no_base = no_base;
+    assign geometry.length = length;
+    assign geometry.required = !is_wait && (count < header || room < header) ? header :
+                               has_sib && (count == header || room == header) ? header + 5'd1 : {1'b0,length};
+    assign geometry.displacement_bytes = displacement_bytes;
 endmodule

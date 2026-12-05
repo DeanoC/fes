@@ -1188,7 +1188,8 @@ void protected_memory_alu() {
           "fast-path side exit lost protected register-sourced memory arithmetic");
 }
 
-enum class PagedAccess { Data, SplitStore, SplitEnvironment, SplitInteger, Fetch, SplitFetch, SplitScalarBts, SplitScalarBtsSib };
+enum class PagedAccess { Data, SplitStore, SplitEnvironment, SplitInteger, Fetch, SplitFetch,
+                         SplitScalarBts, SplitScalarBtsSib, SplitFpPrefix, SplitFpSib };
 
 void protected_ea_range_before_page_walk(bool stack) {
     Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
@@ -1356,8 +1357,10 @@ void protected_page_fault(PagedAccess access, bool bounded=false) {
                  0x83,0xc4,0x04,0xcf}); // discard #PF error and IRETD
     const bool bts_sib=access==PagedAccess::SplitScalarBtsSib;
     const bool split_bts=access==PagedAccess::SplitScalarBts || bts_sib;
+    const bool fp_sib=access==PagedAccess::SplitFpSib;
+    const bool split_fp=access==PagedAccess::SplitFpPrefix || fp_sib;
     const unsigned fault_ip=access==PagedAccess::Fetch ? 0x4000 :
-                            access==PagedAccess::SplitFetch ? 0x3ffe :
+                            fp_sib ? 0x3ffd : (access==PagedAccess::SplitFetch || split_fp) ? 0x3ffe :
                             split_bts ? 0x3ffc :
                             access==PagedAccess::SplitInteger ? 0x137 : 0x12c;
     switch (access) {
@@ -1403,6 +1406,20 @@ void protected_page_fault(PagedAccess access, bool bounded=false) {
         else m.put(0x8000,{0,0x35,0,0,0xf4}); // [3500h], EDI; HLT
         m.put_dword(0x3500,0x11223340);
         break;
+    case PagedAccess::SplitFpPrefix:
+    case PagedAccess::SplitFpSib:
+        // The saved fast tap first sees only 66 D9, or 66 D9 /7 without SIB.
+        // It must demand the missing fetch page before FNSTCW can issue.
+        m.put(0x12c,{0xe9,uint8_t(fp_sib ? 0xcc : 0xcd),0x3e,0,0});
+        if (fp_sib) {
+            m.put(0x3ffd,{0x66,0xd9,0x3c});
+            m.put(0x8000,{0x25,0,0x35,0,0,0xf4}); // no base or index, disp32
+        } else {
+            m.put(0x3ffe,{0x66,0xd9});
+            m.put(0x8000,{0x3d,0,0x35,0,0,0xf4});
+        }
+        m.put_dword(0x3500,0x1122a55a);
+        break;
     }
     m.until([&]{return m.cpu.pc==0x400;});
     const unsigned error=access==PagedAccess::SplitStore || access==PagedAccess::SplitEnvironment ||
@@ -1420,6 +1437,8 @@ void protected_page_fault(PagedAccess access, bool bounded=false) {
               "split store changed either page before its full translation");
     if (split_bts)
         check(m.dword(0x3500)==0x11223340,"scalar locked BTS executed before SIB/displacement-page translation");
+    if (split_fp)
+        check(m.dword(0x3500)==0x1122a55a,"x87 store issued before the ModR/M or SIB fetch fault");
     if (access==PagedAccess::SplitEnvironment)
         check(m.word(0x3ff0)==0x037f && m.word(0x3ff4)==0 && m.word(0x3ff8)==0xffff &&
               m.dword(0x3ffc)!=0xdeadbeef && m.dword(0x8000)==0xfeedcafe,
@@ -1453,6 +1472,11 @@ void protected_page_fault(PagedAccess access, bool bounded=false) {
     case PagedAccess::SplitScalarBtsSib:
         check(m.dword(0x3500)==0x11223348 && m.cpu.pc==fault_ip+(bts_sib ? 9 : 8) && !(m.cpu.eflags&1),
               "retried scalar locked BTS did not preserve the bit index or retire once");
+        break;
+    case PagedAccess::SplitFpPrefix:
+    case PagedAccess::SplitFpSib:
+        check(m.dword(0x3500)==0x1122037f && m.cpu.pc==fault_ip+(fp_sib ? 8 : 7),
+              "retried prefixed FNSTCW did not resume with the complete saved geometry");
         break;
     }
 }
@@ -1622,7 +1646,8 @@ int main() {
             protected_lods_restart_and_wrap(form);
         for (auto access : {PagedAccess::Data, PagedAccess::SplitStore, PagedAccess::SplitEnvironment,
                             PagedAccess::SplitInteger, PagedAccess::Fetch, PagedAccess::SplitFetch,
-                            PagedAccess::SplitScalarBts, PagedAccess::SplitScalarBtsSib})
+                            PagedAccess::SplitScalarBts, PagedAccess::SplitScalarBtsSib,
+                            PagedAccess::SplitFpPrefix, PagedAccess::SplitFpSib})
             protected_page_fault(access);
         protected_page_fault(PagedAccess::SplitEnvironment,true);
         protected_page_fault(PagedAccess::SplitInteger,true);

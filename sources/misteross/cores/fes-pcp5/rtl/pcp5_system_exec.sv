@@ -40,9 +40,9 @@ module pcp5_system_exec (
     output logic tlb_flush
 );
 `ifdef PCP5_HIGH_CLOCK
-    localparam bit STAGE_INTEGER_DECODE = 1, LATE_FP_ADMISSION = 1;
+    localparam bit STAGE_INTEGER_DECODE = 1, LATE_FP_ADMISSION = 1, STAGE_FP_GEOMETRY = 1;
 `else
-    localparam bit STAGE_INTEGER_DECODE = 0, LATE_FP_ADMISSION = 0;
+    localparam bit STAGE_INTEGER_DECODE = 0, LATE_FP_ADMISSION = 0, STAGE_FP_GEOMETRY = 0;
 `endif
     logic [31:0] boot_fetch, boot_ip, handoff_pc, flat_fetch, cs_base, cs_limit, ds_base;
     logic [31:0] ds_limit, bounded_offset;
@@ -77,6 +77,7 @@ module pcp5_system_exec (
     wire [7:0][3:0] live_lengths;
     wire [7:0][4:0] live_counts, live_rooms;
     wire [7:0] live_forward;
+    pcp5_fp_geometry_pkg::geometry_t live_fp_geometry[8], front_fp_geometry[8];
     for (genvar n=0; n<8; n++) begin : predecode
         pcp5_u_length length (.bytes(live_window[n*8+:40]),.u_length(live_lengths[n]));
         assign live_counts[n] = n == 0 ? insn_count : insn_extent >= 6'(16+n) ? 5'd16 :
@@ -86,6 +87,12 @@ module pcp5_system_exec (
         // Avoid issuing through a very short saved suffix while the live
         // window may have grown enough to supply a V instruction as well.
         assign live_forward[n] = n != 0 && insn_extent >= 6'(10+n);
+        if (STAGE_FP_GEOMETRY) begin : x87
+            pcp5_fp_geometry decode (.bytes(live_window[n*8+:32]),
+                .count(live_counts[n]),.room(live_rooms[n]),.geometry(live_fp_geometry[n]));
+        end else begin : no_x87
+            assign live_fp_geometry[n] = '0;
+        end
     end
     // The architectural EIP selects a preshifted tap of the registered
     // window. Stage the low address of every tap so the full-width byte mux
@@ -104,16 +111,19 @@ module pcp5_system_exec (
     logic [127:0] front_bytes;
     logic [4:0] front_count, front_room;
     logic [3:0] front_u_length;
+    pcp5_fp_geometry_pkg::geometry_t selected_fp_geometry;
     always_comb begin
         front_bytes = 0;
         front_count = 0;
         front_room = 0;
         front_u_length = 0;
+        selected_fp_geometry = '0;
         for (int n=0; n<8; n++) begin
             front_bytes |= front_window[n*8+:128] & {128{select_head[n]}};
             front_count |= front_counts[n] & {5{select_head[n]}};
             front_room |= front_rooms[n] & {5{select_head[n]}};
             front_u_length |= front_lengths[n] & {4{select_head[n]}};
+            if (STAGE_FP_GEOMETRY && select_head[n]) selected_fp_geometry |= front_fp_geometry[n];
         end
     end
     wire front_visible = flat_active && front_matches &&
@@ -126,7 +136,8 @@ module pcp5_system_exec (
     wire [7:0] cw_modrm = front_bytes[23:16];
     wire cw_prefix = fp_decode_count >= 2 && front_bytes[15:0] == 16'hd966 &&
                      (fp_decode_count == 2 || (cw_modrm[7:6] != 3 && (cw_modrm[5:3] inside {3'd5,3'd7})));
-    wire x87_opcode = first_opcode[7:3]==5'b11011 || first_opcode==8'h9b || cw_prefix;
+    wire x87_opcode = STAGE_FP_GEOMETRY ? selected_fp_geometry.x87_opcode :
+                      first_opcode[7:3]==5'b11011 || first_opcode==8'h9b || cw_prefix;
     wire allow_fast_head = !bounded_x87 || x87_opcode || wide_operand_active;
     wire code_limit_fault = flat_active &&
                             (code_room == 0 || (allow_fast_head && fast_raw_count != 0 && flat_need > front_room));
@@ -244,6 +255,9 @@ module pcp5_system_exec (
                     front_counts <= live_counts;
                     front_rooms <= live_rooms;
                     front_lengths <= live_lengths;
+                    // The byte extent and x87 interpretation are one snapshot.
+                    // Refresh and revoke both on exactly the same edges.
+                    if (STAGE_FP_GEOMETRY) front_fp_geometry <= live_fp_geometry;
                     front_forward <= live_forward;
                     for (int n=0; n<8; n++) front_heads[n] <= flat_fetch[2:0] + 3'(n);
                 end
@@ -368,7 +382,7 @@ module pcp5_system_exec (
         .cs_base,.cs_limit,.ds_base,.ds_limit,.bounded_x87,.ss_base(),.ds_full(),.ss_full()
     );
     pcp5_exec #(.REGISTERED_U_LENGTH(1'b1), .REGISTERED_DECODE(STAGE_INTEGER_DECODE),
-                .LATE_FP_ADMISSION(LATE_FP_ADMISSION)) fast (
+                .LATE_FP_ADMISSION(LATE_FP_ADMISSION), .REGISTERED_FP_GEOMETRY(STAGE_FP_GEOMETRY)) fast (
         .bounded_x87(bounded_x87),.fp_cr0(cr0[3:1]),.fp_cs(cs),.fp_ds(ds_sel),.fp_ss(ss_sel),.fp_unavailable(flat_fp_unavailable),
         .fp_error_pending,.fp_error_wait(flat_fp_error_wait),
         .clk,.reset,.pair_enable(pair_enable && !flat_shadow),.cancel_packet(front_block || fetch_invalidate),
@@ -377,6 +391,7 @@ module pcp5_system_exec (
         .scalar_gpr_addr(write_reg),.scalar_gpr_data(write_data),.scalar_flags_data(write_flags),
         .redirect_valid(handoff && !flat_active),.redirect_pc(handoff_pc),.insn_bytes(front_bytes),
         .registered_u_length(front_u_length),.packet_start(flat_start),.packet_finish(flat_finish),
+        .registered_fp_geometry(selected_fp_geometry),
         .insn_count(allow_fast_head ? fast_count : 5'd0),.fp_decode_count,
         .packet_admit(front_visible && allow_fast_head),.fetch_required(flat_need),.pc(flat_fetch),
         .mem_valid(flat_mem),.mem_write(flat_store),.mem_addr(flat_addr),.mem_wdata(flat_wdata),.mem_be(flat_be),.mem_span(flat_span),
