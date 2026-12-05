@@ -13,6 +13,7 @@ module at_irq_probe (
     input wire [23:0] dma_addr,
     input wire [7:0] dma_wdata,
     output wire operand_lock, operand_rmw_read, operand_store, bounded_fp_prepared, flat_packet_visible,
+    output wire speculative_fp_candidate,
     output wire staged_integer_decode, integer_decode_pending,
     output wire dma_done,
     output wire [7:0] dma_rdata,
@@ -71,6 +72,7 @@ module at_irq_probe (
     );
     assign bounded_fp_prepared=cpu.engine.fast.fp_prepared;
     assign flat_packet_visible=cpu.engine.front_visible;
+    assign speculative_fp_candidate=cpu.engine.fast.fp_candidate;
 `ifdef PCP5_HIGH_CLOCK
     assign staged_integer_decode=1'b1;
     assign integer_decode_pending=cpu.engine.fast.integer_pipes.staged.valid;

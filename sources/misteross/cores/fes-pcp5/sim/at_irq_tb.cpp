@@ -980,7 +980,7 @@ void protected_x87_unavailable(bool wait_traps) {
           "CLTS and IRETD failed to restart the x87 instruction");
 }
 
-enum class BoundedX87 { Normal, DataLimit, StackLimit, DmaIrq, UnavailableBeforeLimit };
+enum class BoundedX87 { Normal, DataLimit, StackLimit, DmaIrq, UnavailableBeforeLimit, IrqBeforePrefix, IrqBeforeStatus };
 
 void bounded_x87(BoundedX87 scenario) {
     Guest m({0x0f,0x01,0x16,0,2,0x0f,0x01,0x1e,0x10,2,
@@ -995,6 +995,34 @@ void bounded_x87(BoundedX87 scenario) {
     m.put(0x10490,{0x0f,0x20,0xd2,0xf4}); // MOV EDX,CR2; HLT
     m.put(0x104a0,{0x0f,0x20,0xd2,0xf4});
     m.put(0x10100,{0xb8,16,0,0,0,0x8e,0xd8,0x8e,0xc0,0x8e,0xd0,0xbc,0,0x70,0,0});
+    if (scenario==BoundedX87::IrqBeforePrefix || scenario==BoundedX87::IrqBeforeStatus) {
+        const bool prefix=scenario==BoundedX87::IrqBeforePrefix;
+        m.put(0x640,{0xb0,4,8,0,0,0x8e,0,0});
+        m.put(0x104b0,{0xcf}); // IRETD
+        if (prefix) m.put(0x10110,{0xfb,0x90,0x66,0xd9,0x3d,0,0x20,1,0,0xf4}); // STI; NOP; 66 FNSTCW [12000h]
+        else m.put(0x10110,{0xfb,0x90,0xdf,0xe0,0xf4}); // STI; NOP; FNSTSW AX
+        m.put(0x22000,{0x5a,0xa5});
+        m.until([&]{return m.cpu.pc==0x10112 && m.cpu.flat_packet_visible;});
+        check(!m.cpu.bounded_fp_prepared && m.reg(0)==16 && (m.cpu.eflags&0x200),
+              "interrupt test missed the unclaimed x87 head");
+        m.cpu.manual_intr=1;
+        m.cpu.eval();
+        check(!m.cpu.flat_packet_visible && (!m.cpu.staged_integer_decode || m.cpu.speculative_fp_candidate),
+              "IRQ did not mask the permit independently of x87 decode");
+        m.tick();
+        check(m.cpu.inta_req && m.cpu.pc==0x10112 && !m.cpu.retire_count &&
+              !m.cpu.bounded_fp_prepared && !m.cpu.pending_exception && m.reg(0)==16 && m.word(0x22000)==0xa55a,
+              "blocked x87 head prepared, changed AX, faulted, or retired before IRQ");
+        m.irq(0x112,0x10000);
+        m.until([&]{return m.cpu.pc==0x104b0;});
+        check(m.dword(0x16ff4)==0x112 && m.word(0x22000)==0xa55a && m.reg(0)==16,
+              "IRQ frame or held x87 effects changed before IRET");
+        m.until([&]{return bool(m.cpu.stopped);});
+        check(m.cpu.pc==(prefix ? 0x10119u : 0x10114u) && m.cpu.stop_reason==1 &&
+              (prefix ? m.word(0x22000)==0x037f && m.reg(0)==16 : m.reg(0)==0 && m.word(0x22000)==0xa55a),
+              "IRETD did not execute the suspended x87 head");
+        return;
+    }
     if (scenario==BoundedX87::DmaIrq) {
         m.put(0x640,{0xb0,4,8,0,0,0x8e,0,0});
         m.put(0x104b0,{0xcf}); // IRETD
@@ -1562,7 +1590,8 @@ int main() {
         level_through_iret(); stack_flags();
         protected_x87_unavailable(false); protected_x87_unavailable(true);
         for (auto scenario : {BoundedX87::Normal, BoundedX87::DataLimit, BoundedX87::StackLimit,
-                              BoundedX87::DmaIrq, BoundedX87::UnavailableBeforeLimit}) bounded_x87(scenario);
+                              BoundedX87::DmaIrq, BoundedX87::UnavailableBeforeLimit,
+                              BoundedX87::IrqBeforePrefix, BoundedX87::IrqBeforeStatus}) bounded_x87(scenario);
         protected_x87_numeric_error(false); protected_x87_numeric_error(true);
         protected_task_jump(false); protected_task_jump(true); protected_task_jump(false,true);
         protected_segment_base(false);

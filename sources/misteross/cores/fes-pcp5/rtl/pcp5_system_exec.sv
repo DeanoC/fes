@@ -39,6 +39,11 @@ module pcp5_system_exec (
     output logic [31:0] cr0, cr3, cr4,
     output logic tlb_flush
 );
+`ifdef PCP5_HIGH_CLOCK
+    localparam bit STAGE_INTEGER_DECODE = 1, LATE_FP_ADMISSION = 1;
+`else
+    localparam bit STAGE_INTEGER_DECODE = 0, LATE_FP_ADMISSION = 0;
+`endif
     logic [31:0] boot_fetch, boot_ip, handoff_pc, flat_fetch, cs_base, cs_limit, ds_base;
     logic [31:0] ds_limit, bounded_offset;
     logic [6:0] bounded_size;
@@ -114,11 +119,13 @@ module pcp5_system_exec (
     wire front_visible = flat_active && front_matches &&
                          (front_claimed || !(front_block || fetch_invalidate));
     wire [4:0] fast_raw_count = front_visible ? front_count : 5'd0;
-    wire [4:0] fast_count = front_visible ? (front_count < front_room ? front_count : front_room) : 5'd0;
+    wire [4:0] presented_count = front_count < front_room ? front_count : front_room;
+    wire [4:0] fast_count = front_visible ? presented_count : 5'd0;
+    wire [4:0] fp_decode_count = LATE_FP_ADMISSION ? presented_count : fast_count;
     wire [7:0] first_opcode = front_bytes[7:0];
     wire [7:0] cw_modrm = front_bytes[23:16];
-    wire cw_prefix = fast_count >= 2 && front_bytes[15:0] == 16'hd966 &&
-                     (fast_count == 2 || (cw_modrm[7:6] != 3 && (cw_modrm[5:3] inside {3'd5,3'd7})));
+    wire cw_prefix = fp_decode_count >= 2 && front_bytes[15:0] == 16'hd966 &&
+                     (fp_decode_count == 2 || (cw_modrm[7:6] != 3 && (cw_modrm[5:3] inside {3'd5,3'd7})));
     wire x87_opcode = first_opcode[7:3]==5'b11011 || first_opcode==8'h9b || cw_prefix;
     wire allow_fast_head = !bounded_x87 || x87_opcode || wide_operand_active;
     wire code_limit_fault = flat_active &&
@@ -344,12 +351,8 @@ module pcp5_system_exec (
         .cs,.ds_sel,.ss_sel,.ip(boot_ip),.cr0,.cr2(),.cr3,.cr4,.tlb_flush,
         .cs_base,.cs_limit,.ds_base,.ds_limit,.bounded_x87,.ss_base(),.ds_full(),.ss_full()
     );
-`ifdef PCP5_HIGH_CLOCK
-    localparam bit STAGE_INTEGER_DECODE = 1;
-`else
-    localparam bit STAGE_INTEGER_DECODE = 0;
-`endif
-    pcp5_exec #(.REGISTERED_U_LENGTH(1'b1), .REGISTERED_DECODE(STAGE_INTEGER_DECODE)) fast (
+    pcp5_exec #(.REGISTERED_U_LENGTH(1'b1), .REGISTERED_DECODE(STAGE_INTEGER_DECODE),
+                .LATE_FP_ADMISSION(LATE_FP_ADMISSION)) fast (
         .bounded_x87(bounded_x87),.fp_cr0(cr0[3:1]),.fp_cs(cs),.fp_ds(ds_sel),.fp_ss(ss_sel),.fp_unavailable(flat_fp_unavailable),
         .fp_error_pending,.fp_error_wait(flat_fp_error_wait),
         .clk,.reset,.pair_enable(pair_enable && !flat_shadow),.cancel_packet(front_block || fetch_invalidate),
@@ -358,7 +361,8 @@ module pcp5_system_exec (
         .scalar_gpr_addr(write_reg),.scalar_gpr_data(write_data),.scalar_flags_data(write_flags),
         .redirect_valid(handoff && !flat_active),.redirect_pc(handoff_pc),.insn_bytes(front_bytes),
         .registered_u_length(front_u_length),.packet_start(flat_start),.packet_finish(flat_finish),
-        .insn_count(allow_fast_head ? fast_count : 5'd0),.fetch_required(flat_need),.pc(flat_fetch),
+        .insn_count(allow_fast_head ? fast_count : 5'd0),.fp_decode_count,
+        .packet_admit(front_visible && allow_fast_head),.fetch_required(flat_need),.pc(flat_fetch),
         .mem_valid(flat_mem),.mem_write(flat_store),.mem_addr(flat_addr),.mem_wdata(flat_wdata),.mem_be(flat_be),.mem_span(flat_span),
         .mem_ready(mem_ready || bounded_operand_fault),.mem_fault(mem_fault || bounded_operand_fault),
         .mem_rdata,.stopped(flat_stop),.stop_reason(flat_reason),.retire_count(flat_retire),

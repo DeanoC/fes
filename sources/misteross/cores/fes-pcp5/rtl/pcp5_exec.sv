@@ -2,7 +2,9 @@
 // Flat 32-bit execution engine. Supply a coherent, contiguous instruction
 // window starting at pc. mem_* is a single ordered byte-addressed data port;
 // writes take effect only at a successful handshake. This unit has no MMU.
-module pcp5_exec #(parameter bit REGISTERED_U_LENGTH = 0, REGISTERED_DECODE = 0) (
+module pcp5_exec #(
+    parameter bit REGISTERED_U_LENGTH = 0, REGISTERED_DECODE = 0, LATE_FP_ADMISSION = 0
+) (
     input logic clk, reset, pair_enable,
     input logic cancel_packet,
     input logic [3:1] fp_cr0,
@@ -17,6 +19,8 @@ module pcp5_exec #(parameter bit REGISTERED_U_LENGTH = 0, REGISTERED_DECODE = 0)
     input logic [31:0] scalar_gpr_data, scalar_flags_data,
     input logic [127:0] insn_bytes,
     input logic [4:0] insn_count,
+    input logic [4:0] fp_decode_count,
+    input logic packet_admit,
     input logic [3:0] registered_u_length,
     output logic packet_start, packet_finish,
     output logic [4:0] fetch_required,
@@ -56,9 +60,12 @@ module pcp5_exec #(parameter bit REGISTERED_U_LENGTH = 0, REGISTERED_DECODE = 0)
     // FLDCW and FNSTCW always access a word, including in a 32-bit
     // segment with 66h. Wait for the ModR/M before classifying D9 /4 or
     // /6: those environment forms have a different layout when prefixed.
+    // The high-clock adapter presents the saved packet count before its
+    // translation/IRQ permit. That permit does not select the prefix or EA.
+    wire [4:0] fcount = LATE_FP_ADMISSION ? fp_decode_count : insn_count;
     wire [7:0] prefix_modrm = insn_bytes[23:16];
-    wire cw_prefix = insn_count >= 2 && insn_bytes[15:0] == 16'hd966 &&
-                     (insn_count == 2 || (prefix_modrm[7:6] != 3 &&
+    wire cw_prefix = fcount >= 2 && insn_bytes[15:0] == 16'hd966 &&
+                     (fcount == 2 || (prefix_modrm[7:6] != 3 &&
                                           (prefix_modrm[5:3] inside {3'd5,3'd7})));
     wire [55:0] fp_bytes = cw_prefix ? insn_bytes[63:8] : insn_bytes[55:0];
     wire [7:0] opcode = wide_operand_active ? fp_latched_opcode : fp_bytes[7:0];
@@ -69,8 +76,12 @@ module pcp5_exec #(parameter bit REGISTERED_U_LENGTH = 0, REGISTERED_DECODE = 0)
     wire [7:0] format_modrm = wide_operand_active ? fp_latched_modrm : insn_bytes[15:8];
     wire [7:0] sib = fp_bytes[23:16];
     wire is_wait = opcode == 8'h9b;
-    wire fp_head = !scalar_active && (wide_operand_active ||
-                   (insn_count != 0 && (opcode[7:3] == 5'b11011 || is_wait)));
+    wire fp_candidate = !scalar_active && (wide_operand_active ||
+                        (fcount != 0 && (opcode[7:3] == 5'b11011 || is_wait)));
+    // An already prepared or partially transferred operand still owns its
+    // snapshot. An unclaimed packet may decode but may not prepare or issue.
+    wire fp_admitted = !LATE_FP_ADMISSION || wide_operand_active || packet_admit;
+    wire fp_head = fp_candidate && fp_admitted;
     wire has_operand = !is_wait && modrm[7:6] != 3;
     wire has_sib = has_operand && modrm[2:0] == 4;
     wire [2:0] base = has_sib ? sib[2:0] : modrm[2:0];
@@ -120,16 +131,16 @@ module pcp5_exec #(parameter bit REGISTERED_U_LENGTH = 0, REGISTERED_DECODE = 0)
     assign fp_mem_ss = wide_operand_active ? fp_latched_ss : fp_uses_ss;
     logic [1:0] uv_count, uv_reason;
     logic [4:0] uv_fetch_required;
-    wire [4:0] fp_required = !wide_operand_active && !is_wait && insn_count < {1'b0,header_length} ?
+    wire [4:0] fp_required = !wide_operand_active && !is_wait && fcount < {1'b0,header_length} ?
                              {1'b0,header_length} :
-                             !wide_operand_active && has_sib && insn_count == {1'b0,header_length} ?
+                             !wide_operand_active && has_sib && fcount == {1'b0,header_length} ?
                              {1'b0,header_length} + 5'd1 : {1'b0,length};
     assign fetch_required = fp_head ? fp_required : uv_fetch_required;
     logic [31:0] uv_pc0;
     logic fp_fault, fp_retired;
     logic [31:0] fp_retired_pc;
-    wire complete_fp = fp_head && (wide_operand_active || insn_count >= {1'b0,length});
-    wire fp_boundary = complete_fp && !reset && !redirect_valid && !uv_stopped && !fp_fault;
+    wire complete_fp = fp_candidate && (wide_operand_active || fcount >= {1'b0,length});
+    wire fp_boundary = complete_fp && fp_admitted && !reset && !redirect_valid && !uv_stopped && !fp_fault;
     // WAIT tests MP and TS. ESC instructions test EM or TS.
     assign fp_unavailable = fp_boundary && !wide_operand_active &&
                             (is_wait ? fp_cr0[3] && fp_cr0[1] : fp_cr0[3] || fp_cr0[2]);
