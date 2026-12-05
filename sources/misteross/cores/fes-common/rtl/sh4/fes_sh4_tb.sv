@@ -1028,6 +1028,39 @@ module fes_sh4_tb #(parameter bit ONE_HOT_STAGE = 0);
                 dut.gpr[9] == 'h5a && dut.gpr[15] == 'h300 && ext_mem['h2fc >> 2] == 8)
             else $fatal(1, "Relative branch, call linkage or indexed and GBR-relative memory was incorrect");
 
+        // LDS.L can take its value directly from an MMU register. Exercise
+        // each integer system destination with a different TTB value, then
+        // exercise the register form after the last memory transfer.
+        image = '{default:32'hfffd_fffd};
+        literal('h00, 1, 'h80);
+        literal('h02, 2, 'h84);
+        emit('h04, 'h2122); // MOV.L R2,@R1 (TTB)
+        emit('h06, 'h4126); // LDS.L @R1+,PR
+        emit('h08, 'h082a); // STS PR,R8
+        literal('h0a, 3, 'h80);
+        literal('h0c, 2, 'h88);
+        emit('h0e, 'h2322); // MOV.L R2,@R3 (TTB)
+        emit('h10, 'h4316); // LDS.L @R3+,MACL
+        emit('h12, 'h091a); // STS MACL,R9
+        literal('h14, 4, 'h80);
+        literal('h16, 2, 'h8c);
+        emit('h18, 'h2422); // MOV.L R2,@R4 (TTB)
+        emit('h1a, 'h4406); // LDS.L @R4+,MACH
+        emit('h1c, 'h0a0a); // STS MACH,R10
+        emit('h1e, 'h482a); // LDS R8,PR
+        emit('h20, 'h0b2a); // STS PR,R11
+        image['h80 >> 2] = 32'hff00_0008;
+        image['h84 >> 2] = 32'h1234_5678;
+        image['h88 >> 2] = 32'h89ab_cdef;
+        image['h8c >> 2] = 32'hfedc_ba98;
+        start_bus();
+        expect_stop(1, 'h22);
+        assert (dut.gpr[8] == 32'h1234_5678 && dut.gpr[9] == 32'h89ab_cdef &&
+                dut.gpr[10] == 32'hfedc_ba98 && dut.gpr[11] == 32'h1234_5678 &&
+                dut.gpr[1] == 32'hff00_000c && dut.gpr[3] == 32'hff00_000c &&
+                dut.gpr[4] == 32'hff00_000c)
+            else $fatal(1, "TTB system-register writeback or its postincrement was incorrect");
+
         // TAS.B bypasses a warm operand cache and locks only its addressed
         // byte. The immediate GBR forms use the same byte lane and preserve
         // the other bytes in the word.
