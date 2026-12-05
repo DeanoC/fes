@@ -5,6 +5,9 @@
 module pcp5_line_cache #(parameter int INDEX_BITS = 9, parameter bit UPDATE_STORES = 0) (
     input logic clk, reset,
     input logic [27:0] prefetch, lookup,
+`ifdef PCP5_HIGH_CLOCK
+    input logic [27:0] early_compare_line,
+`endif
     output logic lookup_done, hit, prefetch_hit,
     output logic [127:0] data,
     input logic fill,
@@ -57,7 +60,12 @@ module pcp5_line_cache #(parameter int INDEX_BITS = 9, parameter bit UPDATE_STOR
                     !(invalidate && invalid_line == request_q);
     assign lookup_done = !reset && request_q == lookup && !collision;
     assign hit = lookup_done && resident;
+`ifdef PCP5_HIGH_CLOCK
+    // The early check still uses the line read by the normal prefetch port.
+    assign prefetch_hit = !reset && !collision && request_q == early_compare_line && resident;
+`else
     assign prefetch_hit = !reset && !collision && request_q == prefetch && resident;
+`endif
 endmodule
 
 // Physical RAM transport. Both pages of a split data write must already be
@@ -75,6 +83,9 @@ module pcp5_ram #(
     input logic d_valid, d_write,
     input logic [31:0] d_addr, d_wdata,
     input logic [27:0] d_prefetch_line,
+`ifdef PCP5_HIGH_CLOCK
+    input logic [27:0] d_early_line,
+`endif
     input logic d_early_read,               // an admitted aligned dword at d_prefetch_line
     input logic [1:0] d_early_word,
     input logic [3:0] d_be,
@@ -127,11 +138,17 @@ module pcp5_ram #(
 
     pcp5_line_cache #(.INDEX_BITS(I_INDEX_BITS)) icache (
         .clk,.reset,.prefetch(if_line),.lookup(if_line),.lookup_done(i_lookup_done),.hit(if_ready),.prefetch_hit(),.data(if_data),
+`ifdef PCP5_HIGH_CLOCK
+        .early_compare_line(if_line),
+`endif
         .fill(fill && !read_data_port),.fill_line(bus_line),.fill_data(av_rdata),
         .invalidate(snoop),.invalid_line(snoop_line),.cpu_store(store_pulse),.store_line,.store_be(16'd0),.store_data(128'd0)
     );
     pcp5_line_cache #(.INDEX_BITS(D_INDEX_BITS),.UPDATE_STORES(1)) dcache (
         .clk,.reset,.prefetch(d_prefetch_line + 28'(second)),.lookup(d_line),.lookup_done(d_lookup_done),
+`ifdef PCP5_HIGH_CLOCK
+        .early_compare_line(d_early_line),
+`endif
         .hit(d_hit),.prefetch_hit(d_prefetch_hit),.data(d_line_data),
         .fill(fill && read_data_port),.fill_line(bus_line),.fill_data(av_rdata),
         .invalidate(snoop),.invalid_line(snoop_line),.cpu_store(store_pulse),.store_line,.store_be(bus_be),.store_data(bus_wdata)

@@ -53,6 +53,9 @@ module pcp5_cached_exec (
     pcp5_ram ram (
         .clk,.reset,.idle(),.if_valid,.if_line(requested_line),.if_ready,.if_data,
         .d_valid(data_valid),.d_write(data_write),.d_addr(data_addr),.d_prefetch_line(data_addr[31:4]),.d_wdata(data_wdata),
+`ifdef PCP5_HIGH_CLOCK
+        .d_early_line(data_addr[31:4]),
+`endif
         .d_be(data_be),.d_ready(data_ready),.d_rdata(data_rdata),
         .d_early_read(1'b0),.d_early_word(2'd0),
         .snoop,.snoop_line,.store_pulse,.store_line,

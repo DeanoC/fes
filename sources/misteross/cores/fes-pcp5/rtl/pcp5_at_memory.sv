@@ -431,6 +431,11 @@ module pcp5_at_memory #(
         .if_valid(fetch_request && if_cached && !hold),.if_line(fetch_line),
         .if_ready(cache_if_ready),.if_data(cache_if_data),
         .d_valid(phase == TRANSFER && cacheable),.d_write(store),.d_addr(pa),.d_prefetch_line(lookup_addr[31:4]),
+`ifdef PCP5_HIGH_CLOCK
+        // The early CPU grant excludes DMA, walkers, and a second line beat.
+        // Check the held CPU translation without the shared prefetch mux.
+        .d_early_line(paged_lookup_addr[31:4]),
+`endif
         .d_early_read(early_cpu_read),.d_early_word(request_addr[3:2]),
         .d_wdata(split ? {24'd0,byte_wdata} : wdata),.d_be(split ? 4'd1 : enables),
         .d_ready(ram_ready),.d_rdata(ram_rdata),
