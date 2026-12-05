@@ -107,7 +107,7 @@ module fes_sh4 #(
     logic fp_opcode, fp_instruction, fp_system, fp_format_error, fp_write_register, fp_write_fpul, fp_write_fpscr;
     logic [3:0] fp_decode_register, fp_lhs_register, fp_read_number, fp_write_number;
     logic [63:0] fp_read_value, fp_source, fp_result;
-    logic [31:0] fp_control_load_value, fp_system_value, fp_addend;
+    logic [31:0] fp_control_load_value, fp_system_value, fp_addend, fp_addend_value;
     logic [63:0] fp_lhs, fp_arith_value, fp_trig_value;
     logic fp_arith_done, fp_normal_operands, fp_trig_done;
     logic [4:0] fp_scalar_command;
@@ -954,7 +954,6 @@ module fes_sh4 #(
             in_stage(stage, FP_VECTOR_RHS): fp_read_number = fp_vector_matrix ? {fp_vector_lane, fp_vector_row} :
                                            {ir[9:8], fp_vector_lane};
             in_stage(stage, FP_LHS): fp_read_number = fp_lhs_register;
-            in_stage(stage, FP_ADDEND): fp_read_number = n;
             in_stage(stage, DECODE): fp_read_number = fp_decode_register;
             default: fp_read_number = 4'b0;
         endcase
@@ -983,8 +982,10 @@ module fes_sh4 #(
             fp_lhs <= (fp_transfer inside {3'd3, 3'd5}) ? {32'b0, fpul} : fp_read_value;
         else if (in_stage(stage, FP_VECTOR_LHS))
             fp_lhs <= fp_read_value;
+        // Legal FMAC uses the active bank and a single word. The dedicated
+        // port does not wait on the common decode, pair or vector selects.
         if (in_stage(stage, FP_ADDEND))
-            fp_addend <= fp_read_value[31:0];
+            fp_addend <= fp_addend_value;
     end
     // The sequencer still checks exceptions and authorizes retirement.
     // The result latch only needs to know which producer has supplied a value.
@@ -1101,6 +1102,7 @@ module fes_sh4 #(
     fes_sh4_fpu_regs fpu_regs (
         .clk, .reset(core_reset), .read_number(fp_read_number), .read_pair(in_stage(stage, DECODE) ? dec_fp_pair : fp_pair), .read_value(fp_read_value),
         .read_other_bank(in_stage(stage, FP_VECTOR_RHS) && fp_vector_matrix),
+        .read_addend_number(n), .read_addend_value(fp_addend_value),
         .write_register(fp_write_register), .write_number(fp_write_number), .write_pair(fp_pair), .write_value(fp_write_value),
         .write_fpul(fp_write_fpul), .write_fpscr(fp_write_fpscr),
         .change_bank(in_stage(stage, COMMIT) && op == FLOAT_OP && ir == 16'hfbfd),
