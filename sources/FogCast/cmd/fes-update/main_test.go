@@ -24,6 +24,10 @@ func TestChooseDeadline(t *testing.T) {
 		{action: "update", explicit: true, supplied: 2 * time.Minute, size: 128 << 20, want: 2 * time.Minute},
 		{action: "rollback", want: 10 * time.Minute},
 		{action: "status", want: time.Minute},
+		{action: "images", want: time.Minute},
+		{action: "keep", want: time.Minute},
+		{action: "unkeep", want: time.Minute},
+		{action: "delete", want: time.Minute},
 		{action: "confirm", want: 15 * time.Minute},
 	}
 	for _, tc := range cases {
@@ -34,23 +38,46 @@ func TestChooseDeadline(t *testing.T) {
 	}
 }
 
-func TestValidateConfirmFlags(t *testing.T) {
+func TestValidateActionFlags(t *testing.T) {
 	hash := strings.Repeat("a", 64)
 	cases := []struct {
-		release, hash string
-		ok            bool
+		action, release, hash, keep string
+		ok                          bool
 	}{
-		{ok: false},
-		{release: "dir", ok: true},
-		{hash: hash, ok: true},
-		{release: "dir", hash: hash, ok: false},
-		{hash: strings.Repeat("A", 64), ok: false},
-		{hash: strings.Repeat("a", 63), ok: false},
+		{action: "status", ok: true},
+		{action: "status", hash: hash, ok: false},
+		{action: "status", keep: hash, ok: false},
+		{action: "images", ok: true},
+		{action: "images", hash: hash, ok: false},
+		{action: "images", keep: hash, ok: false},
+		{action: "update", release: "dir", ok: true},
+		{action: "update", release: "dir", keep: hash, ok: true},
+		{action: "update", release: "dir", keep: "bad", ok: false},
+		{action: "update", ok: false},
+		{action: "rollback", ok: true},
+		{action: "rollback", keep: hash, ok: false},
+		{action: "confirm", ok: false},
+		{action: "confirm", release: "dir", ok: true},
+		{action: "confirm", hash: hash, ok: true},
+		{action: "confirm", release: "dir", hash: hash, ok: false},
+		{action: "confirm", hash: strings.Repeat("A", 64), ok: false},
+		{action: "confirm", hash: strings.Repeat("a", 63), ok: false},
+		{action: "keep", hash: hash, ok: true},
+		{action: "keep", release: "dir", ok: true},
+		{action: "keep", ok: false},
+		{action: "keep", release: "dir", hash: hash, ok: false},
+		{action: "unkeep", hash: hash, ok: true},
+		{action: "unkeep", release: "dir", ok: true},
+		{action: "unkeep", ok: false},
+		{action: "delete", hash: hash, ok: true},
+		{action: "delete", release: "dir", ok: true},
+		{action: "delete", ok: false},
+		{action: "delete", hash: hash, keep: hash, ok: false},
 	}
 	for _, tc := range cases {
-		err := validateActionFlags("confirm", tc.release, tc.hash)
+		err := validateActionFlags(tc.action, tc.release, tc.hash, tc.keep)
 		if (err == nil) != tc.ok {
-			t.Errorf("release=%q hash=%q: err=%v", tc.release, tc.hash, err)
+			t.Errorf("%+v: err=%v", tc, err)
 		}
 	}
 }

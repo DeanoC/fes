@@ -3,6 +3,7 @@ package httpapi
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"syscall"
@@ -42,5 +43,24 @@ func TestUpdateErrorDistinguishesInsufficientStorage(t *testing.T) {
 	}
 	if envelope.Error.Code != "UPDATE_INVALID" {
 		t.Fatalf("code %s", envelope.Error.Code)
+	}
+	for _, tc := range []struct {
+		err        error
+		wantStatus int
+		wantCode   protocol.ErrorCode
+	}{
+		{appliance.ErrImageNotFound, http.StatusNotFound, "UPDATE_NOT_FOUND"},
+		{fmt.Errorf("%w (good)", appliance.ErrImageProtected), http.StatusConflict, "UPDATE_IMAGE_PROTECTED"},
+		{appliance.ErrCorruptKeptImages, http.StatusUnprocessableEntity, "UPDATE_INVALID"},
+	} {
+		recorder := httptest.NewRecorder()
+		updateError(recorder, tc.err)
+		if recorder.Code != tc.wantStatus {
+			t.Fatalf("%v: status %d want %d", tc.err, recorder.Code, tc.wantStatus)
+		}
+		var env protocol.ErrorEnvelope
+		if e := json.Unmarshal(recorder.Body.Bytes(), &env); e != nil || env.Error.Code != tc.wantCode {
+			t.Fatalf("%v: %s %v", tc.err, recorder.Body.String(), e)
+		}
 	}
 }

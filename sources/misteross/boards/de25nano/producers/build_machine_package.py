@@ -63,7 +63,7 @@ class Machine:
 
     def __init__(self, *, recipe, directory, core_id, rom_id, name, version, descriptions, interfaces,
                  model_core_ids=None, model_rom_ids=None, model_profiles=None, model_interfaces=None,
-                 guest_memory='board-sdram', shell=SHELL, abi_minor=0):
+                 guest_memory='board-sdram', shell=SHELL, abi_minor=0, gpu_router='HIP'):
         self.recipe, self.directory, self.core_id, self.rom_id = recipe, directory, core_id, rom_id
         # Where the guest's RAM and media live: the board SDRAM, or the
         # machine's own block RAM as on the DE10 (the C64).
@@ -74,6 +74,9 @@ class Machine:
         self.name, self.version, self.descriptions = name, version, descriptions
         # The fes.computer minor its endpoint answers: 1 for a 1.1 interface.
         self.interfaces, self.shell, self.abi_minor = interfaces, shell, abi_minor
+        # Quartus machine producers that only use Yosys may select the shared
+        # GPU-off toolchain slot. Keep HIP as the default for existing machines.
+        self.gpu_router = gpu_router
         # Interfaces a model adds to the machine's own, such as a disk unit.
         self.model_interfaces = dict(model_interfaces or {})
         self.label = 'DE25 ' + name
@@ -102,7 +105,8 @@ class Machine:
     def require_clean_source(self, root):
         return require_clean_source(Path(root), identity_version=2, pinned_inputs=(self.recipe, ABI))
 
-    def authenticate(self, root, *, cache_root=None, gpu_router='HIP'):
+    def authenticate(self, root, *, cache_root=None, gpu_router=None):
+        gpu_router = gpu_router or self.gpu_router
         spec = self.spec(root)
         paths, identities = common.authenticate_tools(spec, os.environ.get('QUARTUS_ROOTDIR', ''))
         tools = {name: AuthenticatedTool(path, identities[name]) for name, path in paths.items()}
@@ -211,7 +215,7 @@ class Machine:
                           separators=(',', ':')).encode()
 
     def build(self, root=ROOT, *, quartus_root, vendor_archive, model=None, output=None, package_output=None,
-              compile_only=False, license_file=None, cache_root=None, gpu_router='HIP', seed=1):
+              compile_only=False, license_file=None, cache_root=None, gpu_router=None, seed=1):
         root = Path(root).resolve()
         if vendor_archive is None:
             raise BuildError(self.label + ' requires --vendor-archive or FES_DE25_VENDOR_ARCHIVE')
@@ -221,6 +225,7 @@ class Machine:
             raise BuildError('package build output must remain inside its declared source module')
         repository, revision = self.require_clean_source(root)
         spec = self.spec(root)
+        gpu_router = gpu_router or self.gpu_router
         board = spec.board
         model = self.model(spec, model)
         profile = self.model_profiles.get(model)
@@ -329,7 +334,7 @@ class Machine:
         parser.add_argument('--vendor-archive', type=Path, default=os.environ.get('FES_DE25_VENDOR_ARCHIVE') or None)
         parser.add_argument('--cache-root', type=Path,
                             help='toolchain cache for a netlist front end (pc386: the pc386 lock\'s Yosys)')
-        parser.add_argument('--gpu-router', choices=('HIP', 'CUDA'), default='HIP',
+        parser.add_argument('--gpu-router', choices=('OFF', 'HIP', 'CUDA'), default=self.gpu_router,
                             help='which lock slot authenticates that Yosys; nothing routes on a GPU')
         parser.add_argument('--identity-version', type=int, choices=(2,), default=2)
         parser.add_argument('--model', choices=tuple(self.descriptions), default=next(iter(self.descriptions)))

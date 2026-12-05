@@ -228,7 +228,7 @@ def authenticate_front_end(*, cache_root=None, gpu_router=None):
     cache = cache_root or os.environ.get("FES_TOOLCHAIN_CACHE_ROOT")
     if not cache:
         raise ValueError("the pc386 lock's toolchain cache is required (--cache-root or FES_TOOLCHAIN_CACHE_ROOT)")
-    router = gpu_router or os.environ.get("FES_GPU_ROUTER", "HIP")
+    router = gpu_router or os.environ.get("FES_GPU_ROUTER", "OFF")
     tool = yosys_netlist.authenticate(board.ROOT / MISTEROSS, cache_root=Path(cache), gpu_router=router,
                                       lock=sealer.LOCK)
     if FRONT_END is not None and FRONT_END.identity != tool.identity:

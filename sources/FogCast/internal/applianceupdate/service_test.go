@@ -1244,3 +1244,52 @@ func shaOf(t *testing.T, path string) string {
 	sum := sha256.Sum256(b)
 	return hex.EncodeToString(sum[:])
 }
+
+func TestServiceImagesKeepUnkeepDeleteAndBlocks(t *testing.T) {
+	s, factory, next, c := fixture(t)
+	svc := applianceupdate.New(s, c, applianceupdate.BootIdentity{BootID: "boot-a", ImageSHA256: factory.ImageSHA256}, nil, nil)
+	ctx := context.Background()
+
+	images, err := svc.Images(ctx)
+	if err != nil || len(images) != 2 {
+		t.Fatalf("Images=%+v err=%v", images, err)
+	}
+	if err := svc.KeepImage(ctx, next.ImageSHA256); err != nil {
+		t.Fatal(err)
+	}
+	st, err := svc.Status(ctx)
+	if err != nil || len(st.KeptImages) != 1 || st.KeptImages[0] != next.ImageSHA256 {
+		t.Fatalf("Status after keep=%+v err=%v", st, err)
+	}
+	if err := svc.DeleteImage(ctx, next.ImageSHA256); !errors.Is(err, appliance.ErrImageProtected) {
+		t.Fatalf("Delete kept=%v, want ErrImageProtected", err)
+	}
+	if err := svc.UnkeepImage(ctx, next.ImageSHA256); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.DeleteImage(ctx, next.ImageSHA256); err != nil {
+		t.Fatal(err)
+	}
+	images, err = svc.Images(ctx)
+	if err != nil || len(images) != 1 || images[0].ImageSHA256 != factory.ImageSHA256 {
+		t.Fatalf("Images after delete=%+v err=%v", images, err)
+	}
+
+	// During trial boot, KeepImage/UnkeepImage/DeleteImage return ErrBlocked while Images remains readable.
+	if err := s.Activate(factory.ImageSHA256); err == nil {
+		t.Fatal("activated already good")
+	}
+	trialSvc := applianceupdate.New(s, c, applianceupdate.BootIdentity{BootID: "boot-trial", ImageSHA256: factory.ImageSHA256, Trial: true}, nil, nil)
+	if _, err := trialSvc.Images(ctx); err != nil {
+		t.Fatalf("trial Images read failed: %v", err)
+	}
+	for name, op := range map[string]func() error{
+		"keep":   func() error { return trialSvc.KeepImage(ctx, factory.ImageSHA256) },
+		"unkeep": func() error { return trialSvc.UnkeepImage(ctx, factory.ImageSHA256) },
+		"delete": func() error { return trialSvc.DeleteImage(ctx, factory.ImageSHA256) },
+	} {
+		if err := op(); !errors.Is(err, applianceupdate.ErrBlocked) {
+			t.Fatalf("trial %s = %v, want ErrBlocked", name, err)
+		}
+	}
+}
