@@ -281,7 +281,6 @@ module pcp5_system_exec (
     assign boundary = flat_active ?
                       !flat_stopped && !stopped_system_head && !flat_fault_pending &&
                       !wide_operand_active && !fast_fp_busy : boot_boundary;
-    assign fetch_required = flat_active ? (front_visible && flat_need <= front_room ? flat_need : 5'd0) : boot_need;
     assign fetch_addr = flat_active ? cs_base + flat_fetch : boot_fetch;
     assign eip = flat_active ? flat_fetch : boot_ip;
     assign fetch_base = cs_base;
@@ -315,9 +314,20 @@ module pcp5_system_exec (
     logic [2:0] packet_read_a, packet_read_b;
     wire [1:0] boot_mode = {cr0[0], boot_code32};
     wire pcp5_scalar_decode::header_t capture_header = pcp5_scalar_decode::decode_run(insn_bytes, cr0[0], boot_code32);
+`ifdef PCP5_HIGH_CLOCK
+    // Keep decode attached to the same PC, mode, and byte extent as the scalar packet.
+    pcp5_scalar_decode::addr_shape_t packet_addr_shape;
+`endif
     wire [4:0] boot_live_count = front_block ? 5'd0 : insn_count;
     // A gate may select a different code width at the same linear address.
     wire matching_packet = packet_valid && packet_pc == boot_fetch && packet_mode == boot_mode;
+`ifdef PCP5_HIGH_CLOCK
+    // A previous PC or mode's decoded length cannot request an ahead page.
+    wire [4:0] scalar_need = matching_packet ? boot_need : 5'd0;
+`else
+    wire [4:0] scalar_need = boot_need;
+`endif
+    assign fetch_required = flat_active ? (front_visible && flat_need <= front_room ? flat_need : 5'd0) : scalar_need;
     always_ff @(posedge clk) begin
         if (reset || flat_active) begin
             packet_valid <= 0;
@@ -332,6 +342,9 @@ module pcp5_system_exec (
                 packet_mode <= boot_mode;
                 packet_read_a <= capture_header.read_a;
                 packet_read_b <= capture_header.read_b;
+`ifdef PCP5_HIGH_CLOCK
+                packet_addr_shape <= pcp5_scalar_decode::decode_addr_shape(capture_header);
+`endif
             end
         end
     end
@@ -339,6 +352,9 @@ module pcp5_system_exec (
     pcp5_boot16 scalar (
         .clk,.reset,.irq_enter,.irq_vector,.protected_irq_enable,.reclaim,.reclaim_ip(flat_fetch),.reclaim_shadow(flat_shadow),.irq_shadow(boot_shadow),.last_vector,.fetch_addr(boot_fetch),.insn_bytes(boot_bytes),.insn_count(scalar_count),.fetch_required(boot_need),.reg_a(read_a),.reg_b(read_b),
         .packet_read_a,.packet_read_b,.code32(boot_code32),
+`ifdef PCP5_HIGH_CLOCK
+        .packet_addr_shape,
+`endif
         .reclaim_exception,.reclaim_vector,.reclaim_fp_unavailable,.reclaim_fp_error,.fetch_exception,
         .fault_linear(flat_fault_pending ? flat_fault_linear : fault_linear),
         .fault_code(flat_fault_pending ? flat_fault_code : bounded_code_fault ? 4'd0 : fault_code),

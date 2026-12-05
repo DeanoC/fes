@@ -16,6 +16,12 @@ package pcp5_scalar_decode;
         logic [2:0] read_a, read_b;
     } header_t;
 
+    typedef struct packed {
+        logic machine_status, simple_ea, staged_mov, direct16, sib32;
+        logic [7:0] modrm;
+        logic [2:0] disp16_len, extra32;
+    } addr_shape_t;
+
     function automatic logic seg_prefix(input logic [7:0] b);
         return b==8'h26 || b==8'h2e || b==8'h36 || b==8'h3e || b==8'h64 || b==8'h65;
     endfunction
@@ -181,6 +187,28 @@ package pcp5_scalar_decode;
 
         return h;
     endfunction
+
+    function automatic addr_shape_t decode_addr_shape(input header_t h);
+        addr_shape_t shape;
+        logic [1:0] mod_bits;
+        logic [2:0] base32, disp32_len;
+        logic no_base32;
+        shape.machine_status = h.machine_status;
+        shape.simple_ea = h.simple_ea;
+        shape.staged_mov = h.staged_mov;
+        shape.modrm = h.addr_mr;
+        mod_bits = h.addr_mr[7:6];
+        shape.direct16 = mod_bits==0 && h.addr_rm==6;
+        shape.disp16_len = shape.direct16 || mod_bits==2 ? 3'd2 : mod_bits==1 ? 3'd1 : 3'd0;
+        // Compute both encodings before execution selects the legal address size.
+        shape.sib32 = !h.mov_moffs && h.addr_rm==4 && mod_bits!=3;
+        base32 = !shape.sib32 ? h.addr_rm :
+                 (h.memory_bts || h.imul_two || h.ext_move) ? h.bytes[26:24] : h.bytes[18:16];
+        no_base32 = h.mov_moffs || (mod_bits==0 && base32==5);
+        disp32_len = no_base32 || mod_bits==2 ? 3'd4 : mod_bits==1 ? 3'd1 : 3'd0;
+        shape.extra32 = disp32_len + 3'(shape.sib32);
+        return shape;
+    endfunction
 endpackage
 
 // Scalar reset and mode-entry sequencer. The integer state ports access the
@@ -204,6 +232,9 @@ module pcp5_boot16 (
     output wire [4:0] fetch_required,
     output logic [2:0] reg_a, reg_b,
     input wire [2:0] packet_read_a, packet_read_b,
+`ifdef PCP5_HIGH_CLOCK
+    input wire pcp5_scalar_decode::addr_shape_t packet_addr_shape,
+`endif
     output logic code32,
     input wire [31:0] raw_data_a, raw_data_b, eflags,
     output logic scalar_gpr_we, scalar_flags_we,
@@ -489,18 +520,25 @@ module pcp5_boot16 (
         double_shift = run_header.double_shift, imul_two = run_header.imul_two, setcc = run_header.setcc,
         ext_ptr = run_header.ext_ptr, ext_move = run_header.ext_move,
         multiply_one = run_header.multiply_one, multiply_imm = run_header.multiply_imm,
-        multiply = run_header.multiply, machine_status = run_header.machine_status,
-        simple_ea = run_header.simple_ea, store_selector = run_header.store_selector,
+        multiply = run_header.multiply, store_selector = run_header.store_selector,
         load_selector_mem = run_header.load_selector_mem, selector_memory = run_header.selector_memory,
-        mov_imm = run_header.mov_imm, mov_moffs = run_header.mov_moffs, pm_mov = run_header.pm_mov,
-        staged_mov = run_header.staged_mov;
+        mov_imm = run_header.mov_imm, mov_moffs = run_header.mov_moffs, pm_mov = run_header.pm_mov;
     wire [2:0] seg_id = run_header.seg_id, prefix_count = run_header.prefix_count, rm = run_header.rm,
-        field = run_header.field, addr_rm = run_header.addr_rm;
+        field = run_header.field;
     wire [127:0] bytes = run_header.bytes;
     wire [7:0] op = run_header.op, mr = run_header.mr, after_mr = run_header.after_mr,
-        string_op = run_header.string_op, post_segment = run_header.post_segment,
-        addr_mr = run_header.addr_mr;
+        string_op = run_header.string_op, post_segment = run_header.post_segment;
     wire [1:0] post_count = run_header.post_count;
+`ifdef PCP5_HIGH_CLOCK
+    wire machine_status = packet_addr_shape.machine_status, simple_ea = packet_addr_shape.simple_ea,
+        staged_mov = packet_addr_shape.staged_mov;
+    wire [7:0] addr_mr = packet_addr_shape.modrm;
+`else
+    wire machine_status = run_header.machine_status, simple_ea = run_header.simple_ea,
+        staged_mov = run_header.staged_mov;
+    wire [7:0] addr_mr = run_header.addr_mr;
+`endif
+    wire [2:0] addr_rm = addr_mr[2:0];
 
     wire lods=op==8'hac || op==8'had;
     wire prefixed_d9 = prefix_count == 1 && prefix && op == 8'hd9;
@@ -615,7 +653,11 @@ module pcp5_boot16 (
     wire multiply_memory=protected_multiply || (multiply && addr_mr[7:6]!=3 && !code32 && !cr0[0]);
     logic read_multiply;
     wire [15:0] displacement=(memory_bts || imul_two || ext_move || ext_ptr || setcc || machine_status) ? bytes[39:24] : bytes[31:16];
+`ifdef PCP5_HIGH_CLOCK
+    wire direct16=packet_addr_shape.direct16;
+`else
     wire direct16=addr_mr[7:6]==0 && addr_rm==6;
+`endif
     function automatic logic [15:0] selector_value(input logic [2:0] index);
         case (index)
             0: return es_sel; 1: return cs; 2: return ss_sel;
@@ -634,14 +676,23 @@ module pcp5_boot16 (
     wire pm_operand=protected_far_operand || protected_extend || pm_mov || pm_alu || protected_shift ||
                     memory_bts || protected_push_mem32 || protected_near || protected_multiply || protected_divisor;
     wire ea32=(pm_operand || lea) && (code32 ^ address_prefix);
-    wire [2:0] disp_len=direct16 || addr_mr[7:6]==2 ? 2 : addr_mr[7:6]==1 ? 1 : 0;
     // Two-byte opcodes place ModR/M and any SIB/displacement one byte later.
     wire [63:0] operand_encoding=memory_bts || imul_two || ext_move ? bytes[71:8] : bytes[63:0];
+`ifdef PCP5_HIGH_CLOCK
+    wire [2:0] disp_len=packet_addr_shape.disp16_len;
+    wire sib=ea32 && packet_addr_shape.sib32;
+`else
+    wire [2:0] disp_len=direct16 || addr_mr[7:6]==2 ? 2 : addr_mr[7:6]==1 ? 1 : 0;
     wire sib=ea32 && !mov_moffs && addr_rm==4 && addr_mr[7:6]!=3;
+`endif
     wire [2:0] ea_base_reg=sib ? operand_encoding[18:16] : addr_rm;
     wire no_base32=mov_moffs || (addr_mr[7:6]==0 && ea_base_reg==5);
     wire [2:0] disp32_len=no_base32 || addr_mr[7:6]==2 ? 4 : addr_mr[7:6]==1 ? 1 : 0;
+`ifdef PCP5_HIGH_CLOCK
+    wire [2:0] modrm_extra=ea32 ? packet_addr_shape.extra32 : disp_len;
+`else
     wire [2:0] modrm_extra=ea32 ? disp32_len+3'(sib) : disp_len;
+`endif
     wire [31:0] ea32_displacement=sib ? operand_encoding[55:24] : operand_encoding[47:16];
     wire [15:0] ea_off=(direct16 ? 16'd0 : data_b[15:0]) +
                       (disp_len==2 ? displacement : disp_len==1 ? {{8{displacement[7]}},displacement[7:0]} : 16'd0);
