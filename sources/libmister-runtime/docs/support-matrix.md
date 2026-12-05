@@ -271,5 +271,10 @@ The experimental DE10-Nano `mister-gba-v1` profile pins `GBA_20260530.rbf`.
 It stages an unbound 32 KiB diagnostic, a bound 8 MiB SRAM cartridge, or a
 bound 8 or 16 MiB cartridge with 128 KiB Flash or EEPROM inside the reserved
 HPS DDR window. The EEPROM record covers the stock core's 8 KiB backup
-window. RTC cartridges are excluded. The save layout and size are checked
-against the cartridge and bound to the library game and ROM digest.
+window. The 16 MiB Pokémon Ruby, Sapphire and Emerald cartridge families
+with 128 KiB Flash and an RTC use a distinct Flash-plus-RTC record with the
+stock core's extra 512-byte sector. The runtime samples the kit wall clock
+before cart release and the core advances its saved calendar by elapsed
+seconds after a reload. Other RTC cartridge types remain outside this
+profile. The layout and size are checked against the cartridge and bound to
+the library game and ROM digest.
