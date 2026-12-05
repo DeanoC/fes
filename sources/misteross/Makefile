@@ -103,6 +103,7 @@ help:
 		"  sim-fes-z80  Test original NMOS and documented fast Z80 RTL" \
 		"  sim-fes-de25-x87  Check the standalone DE25 x87 arithmetic pipeline against host x87" \
 		"  sim-fes-sh4  Test the Dreamcast SH-4 and Holly simulations" \
+		"  sim-fes-aica-sdram  Test the Dreamcast wave RAM through the shared SDRAM controller" \
 		"  sim-fes-riscv  Test the original RV32I CPU, the fes.riscv system and its board shell" \
 		"  build-fes-riscv  Seal FES RISC-V (CACHE_ROOT= for shared cache, GPU_ROUTER=HIP|CUDA, default HIP)" \
 		"  sim-fes-tms9918-timing  Check the shared ~60 Hz NTSC raster enable across Coleco clock rates" \
@@ -2251,10 +2252,16 @@ sim-fes-z80: sim-fes-z80-pin-trace
 	$(PYTHON) scripts/sim_fes_z80.py --verilator "$(VERILATOR)"
 
 .PHONY: sim-fes-sh4
-sim-fes-sh4:
+sim-fes-sh4: sim-fes-aica-sdram
 	$(require_local_sim)
 	$(MAKE) -C cores/fes-common/rtl/sh4 test VERILATOR="$(VERILATOR)"
 	$(MAKE) -C cores/fes-common/rtl/holly test VERILATOR="$(VERILATOR)"
+
+.PHONY: sim-fes-aica-sdram
+sim-fes-aica-sdram:
+	$(require_local_sim)
+	$(MAKE) -C boards/de25nano/dreamcast test-aica-sdram VERILATOR="$(VERILATOR)" \
+		BUILD_DIR="$(CURDIR)/build/sim/fes-aica-sdram"
 
 # Original RV32I CPU lane and the fes.riscv package built on it.
 .PHONY: sim-fes-riscv build-fes-riscv

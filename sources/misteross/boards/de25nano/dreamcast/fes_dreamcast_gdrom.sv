@@ -33,6 +33,8 @@ module fes_dreamcast_gdrom (
     input  logic [31:0] g2_wdata,
     output logic g2_ready,
     output logic [31:0] g2_rdata,
+    input  logic aica_native, aica_running, aica_fault, aica_release,
+    input  logic [31:0] aica_pc, aica_mailbox, aica_fault_op,
     output logic [1:0] irq,
     output logic dma_valid,
     input  logic dma_ready,
@@ -60,8 +62,8 @@ module fes_dreamcast_gdrom (
     logic [15:0] menu_buttons, last_menu_buttons;
     wire select_trace = host_full_write && host_address == 'h2c;
     wire [31:0] trace_data, trace_status, trace_identity;
-    wire trace_trigger = g2_ready && g2_valid && request_info[5:0] == 6'h3f &&
-                         request_address == 29'h00702c00 && request_data == 32'h00000300;
+    wire trace_trigger = aica_release || (g2_ready && g2_valid && request_info[5:0] == 6'h3f &&
+                         request_address == 29'h00702c00 && request_data == 32'h00000300);
 
     fes_dreamcast_aica_trace aica_trace (
         .clk, .cpu_clk, .reset, .trigger(trace_trigger), .token(request_token),
@@ -229,6 +231,10 @@ module fes_dreamcast_gdrom (
                 selected_trace = boot_snapshot[trace_index[2:0] - 3'd1];
             8'ha6: selected_trace = {27'b0, scanout_239_enable, saw_239_latch, saw_239_request, scanout_239_mode};
             8'ha7: selected_trace = {first_239_request_vblank, first_239_latch_vblank};
+            8'hac: selected_trace = aica_pc;
+            8'had: selected_trace = aica_mailbox;
+            8'hae: selected_trace = {30'b0, aica_fault, aica_running};
+            8'haf: selected_trace = aica_fault_op;
             8'b11??????: selected_trace = {1'b0, trace_index[5:2]} < boot_committed_length
                 ? boot_history[trace_index[5:2]][{trace_index[1:0],5'b0} +: 32] : '0;
             default: selected_trace = trace_data;
@@ -274,7 +280,7 @@ module fes_dreamcast_gdrom (
             if (host_read) begin
                 case (host_address)
                     'h00: host_readdata <= 32'h44434731; // DCG1
-                    'h04: host_readdata <= {epoch, 13'b0, dma_pending, state == REQUEST, running};
+                    'h04: host_readdata <= {epoch, 12'b0, aica_native, dma_pending, state == REQUEST, running};
                     'h08: host_readdata <= {request_token, 9'b0, request_info};
                     'h0c: host_readdata <= request_data;
                     'h1c: host_readdata <= consumed;

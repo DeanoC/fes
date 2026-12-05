@@ -264,6 +264,7 @@ public:
     }
 
     bool enabled() const { return enabled_; }
+    uint32_t pc() const { return r_[15]; }
     bool fault() const { return fault_; }
     uint32_t fault_pc() const { return fault_pc_; }
     uint32_t fault_op() const { return fault_op_; }

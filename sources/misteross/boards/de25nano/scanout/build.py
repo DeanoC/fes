@@ -194,7 +194,7 @@ def verify_generated_reset_timing(directory, *, extra_reset_sdcs=()):
     if ((project / "fes_mailbox/clocks.sdc").read_bytes() != expected_sdc or
             inputs["scanout"]["source_sha256"]["clocks.sdc"] != sha(expected_sdc)):
         raise ValueError("canonical MENU same-clock reset SDC differs from captured source")
-    verify_reset_synchronizers(project)
+    verify_reset_synchronizers(project, split_first_lock=inputs['scanout'].get('split_first_lock', False))
     return verify_vendor_reset_timing(directory, extra_reset_sdcs=extra_reset_sdcs)
 
 
@@ -461,12 +461,20 @@ def verify_reset_bridge(project, module, hps, synchronous_edges="NONE"):
     return {"parameters": checked, "logical_view": source}
 
 
-def verify_reset_synchronizers(project):
+def verify_reset_synchronizers(project, *, split_first_lock=False):
     """Bind retained fault/visibility state to exact first-D CDC constraints."""
     def compact(text):
         return re.sub(r"\s+", "", re.sub(r"//[^\n]*|#[^\n]*", "", text))
 
-    board = compact((project / "fes_mailbox/fes_de25_scanout_board.v").read_text())
+    board_path = project / "fes_mailbox/fes_de25_scanout_board.v"
+    source = board_path.read_text()
+    if split_first_lock:
+        from boards.de25nano.scanout.output_reset import separate_scanout_reset
+        reference = (HERE / board_path.name).read_text()
+        if source != separate_scanout_reset(reference):
+            raise ValueError("scanout split first-lock register differs from the checked projection")
+        source = reference
+    board = compact(source)
     protocol = (
         "fes_de25_top_resetconfig_reset(.clk(CLOCK0_50),.ninit_done(ninit_done||!top_reset_n),"
         ".pll_locked(pixel_locked),.reset_n(config_reset_n));",
@@ -607,8 +615,8 @@ def endpoint_build_identity(project, endpoint, hps, expected):
     return {"build_id": expected, "parameter": actual, "logical_view": logical}
 
 
-def verify_handoff(project, hps):
-    reset_synchronizers = verify_reset_synchronizers(project)
+def verify_handoff(project, hps, *, split_first_lock=False):
+    reset_synchronizers = verify_reset_synchronizers(project, split_first_lock=split_first_lock)
     tree = ET.parse(project / "qsys_top/qsys_top.sopcinfo")
     modules = {m.get("path"): m for m in tree.findall("module")}
     endpoint = modules.get("subsys_periph.fes_scanout")
@@ -722,8 +730,9 @@ def verify_generated(output, hps, verifier_revision=None, *, extra_reset_sdcs=()
     path = directory / "generation.json"
     generation = json.loads(path.read_text())
     generation["combined_display"]["ddr_scanout"] = True
-    generation["scanout"] = verify_handoff(directory / "project", hps)
     inputs = json.loads((directory / "inputs.json").read_text())
+    generation["scanout"] = verify_handoff(directory / "project", hps,
+                                           split_first_lock=inputs['scanout'].get('split_first_lock', False))
     if timed_reset_release(inputs):
         generation["scanout"]["reset_timing"] = verify_generated_reset_timing(directory, extra_reset_sdcs=extra_reset_sdcs)
         generation["scanout"]["shared_fifo_resets"] = shared_reset_helper(directory).verify(directory)

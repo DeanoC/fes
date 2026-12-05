@@ -6,7 +6,6 @@ import unittest
 from unittest.mock import patch
 
 from boards.de25nano.scanout import async_inputs, output_reset as reset, video_outputs
-from boards.de25nano.spectrum import native_hps
 from scripts.fes_build_common import BuildError
 
 
@@ -34,7 +33,7 @@ class OutputResetTests(unittest.TestCase):
 
     def test_native_source_projection_is_bound_to_the_selected_profile(self):
         original = (reset.HERE / 'fes_de25_scanout_board.v').read_text()
-        projected = native_hps.separate_scanout_reset(original)
+        projected = reset.separate_scanout_reset(original)
         parameters = {
             'core_id': 'fes.spectrum', 'model': 'native48',
             'programming_profile': 'de25-native-spectrum48-v1', 'firmware_bytes': 16384,
@@ -62,6 +61,22 @@ class OutputResetTests(unittest.TestCase):
             with self.assertRaises(BuildError):
                 reset.bindings(candidate)
 
+            parameters.update(core_id='fes.menu', diagnostic='dreamcast-lpddr4-readback',
+                              dreamcast_aica='fabric-arm-boot-board-sdram-v1',
+                              dreamcast_scanout_reset=reset.SPLIT_RELEASE)
+            record.write_text(json.dumps({'parameters': parameters}))
+            self.assertEqual(reset.bindings(candidate)['compiled_board_sha256'], async_inputs.sha(board))
+            parameters.pop('diagnostic')
+            parameters.update(core_id='fes.dreamcast', programming_profile='de25-linux-dreamcast-v1',
+                              firmware_transport='de25-hps-boot-v1', gdrom_transport='de25-hps-readonly-v1',
+                              dreamcast_video='bank-b-rgb565-xrgb8888-720p-v2')
+            record.write_text(json.dumps({'parameters': parameters}))
+            self.assertEqual(reset.bindings(candidate)['compiled_board_sha256'], async_inputs.sha(board))
+            parameters['dreamcast_aica'] = 'fabric-arm-boot-bank-b-v1'
+            record.write_text(json.dumps({'parameters': parameters}))
+            with self.assertRaises(BuildError):
+                reset.bindings(candidate)
+
     def test_only_the_approved_single_rdc_domain_and_two_heads_are_reviewed(self):
         raw = ('Status: FAIL\n; RDC-50003 - Multiple Asynchronous Reset Synchronizers in the Same Clock Domain ;\n'
                '; Reset Clock Domain ; Number of Reset Chains ; Reset Chain Register Heads ; Reset Sources ; Waived ;\n'
@@ -69,11 +84,11 @@ class OutputResetTests(unittest.TestCase):
                '   '.join(sorted(reset.SOURCES)) + ' ; ;\n')
         self.assertEqual(reset.findings(raw)['violations'], 1)
         native = raw.replace('fes_video_inst|first_lock_seen', 'fes_video_inst|scanout_release')
-        self.assertEqual(reset.findings(native, native_spectrum=True)['violations'], 1)
+        self.assertEqual(reset.findings(native, split_first_lock=True)['violations'], 1)
         with self.assertRaises(BuildError):
             reset.findings(native)
         with self.assertRaises(BuildError):
-            reset.findings(raw, native_spectrum=True)
+            reset.findings(raw, split_first_lock=True)
         for before, after in [(' ; 2 ; ', ' ; 3 ; '), (reset.STAGES[0], 'other_reset[0]'),
                               ('fes_video_inst|visible_allow', 'other_source'), (' ; ;\n', ' ; Yes ;\n')]:
             with self.assertRaises(BuildError): reset.findings(raw.replace(before, after, 1))
