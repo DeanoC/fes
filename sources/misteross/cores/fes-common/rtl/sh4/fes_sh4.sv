@@ -212,6 +212,7 @@ module fes_sh4 #(
     logic ic_array_ready, ic_array_complete, data_wait_ic_array, data_wait_ubc;
     logic [31:0] ic_array_rdata;
     logic [31:0] data_wdata;
+    logic [18:0] ic_assoc_tag;
     logic [3:0] data_wstrb, operand_read_mask;
     logic byte_access, byte_writes, ordinary_store, cache_maintenance;
     logic data_store, longword_store, translated_area7;
@@ -1488,13 +1489,22 @@ module fes_sh4 #(
         .active_asid(ubc_asid), .reg_rdata(mmu_reg_rdata), .array_rdata(mmu_array_rdata), .ldtlb(mmu_ldtlb)
     );
 
+    // The request edge already captures the existing cache tag in the RAM.
+    // Capture the associative comparison operand in parallel, before the
+    // I-cache can consume it on ARRAY_ACCESS. A stalled request resamples
+    // the same operand, including any earlier MMU tag translation.
+    always_ff @(posedge clk)
+        if (in_stage(stage, DATA_REQ))
+            ic_assoc_tag <= data_wdata[28:10];
+
     fes_sh4_icache icache (
         .clk, .reset(core_reset), .flush(fetch_flush), .invalidate_all(ccr_write && data_wdata[11]),
         .invalidate(store_accepted), .invalidate_index(bus_ic_index),
         .lookup(fetch_lookup), .lookup_pc(fetch_mapped ? physical_fetch_pc : fetch_pc), .lookup_index({ic_index_mode ? fetch_pc[25] : fetch_pc[12], fetch_pc[11:5]}),
         .array_request(in_stage(stage, DATA_REQ) && ic_array), .array_data(cache_data_array),
         .array_assoc(cache_assoc), .array_write(is_store), .array_address(data_index[12:2]),
-        .array_wdata(data_wdata), .array_ready(ic_array_ready), .array_complete(ic_array_complete),
+        .array_wdata(data_wdata), .array_assoc_tag(ic_assoc_tag),
+        .array_ready(ic_array_ready), .array_complete(ic_array_complete),
         .array_rdata(ic_array_rdata), .cacheable(fetch_cacheable),
         .instruction_valid(fetch_valid), .instruction(fetch_instruction),
         .a_register(fetched_a_register), .a_from_gbr(fetched_a_from_gbr), .consume(fetch_consume),

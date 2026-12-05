@@ -16,6 +16,7 @@ module fes_sh4_icache (
     input  logic        array_write,
     input  logic [12:2] array_address,
     input  logic [31:0] array_wdata,
+    input  logic [18:0] array_assoc_tag,
     output logic        array_ready,
     output logic        array_complete,
     output logic [31:0] array_rdata,
@@ -208,7 +209,7 @@ module fes_sh4_icache (
                     end
                     ARRAY_ACCESS: begin
                         if (array_update && !array_data &&
-                            (!array_assoc || (line_valid_q && tag_q == array_wdata[28:10])))
+                            (!array_assoc || (line_valid_q && tag_q == array_assoc_tag)))
                             valid_write <= 1'b1;
                         state <= ARRAY_DONE;
                     end

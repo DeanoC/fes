@@ -10,12 +10,15 @@ module fes_sh4_icache_tb(input logic clk, output logic done);
     logic [3:0] a_register;
     logic a_from_gbr;
 
-    logic unused_array_ready, unused_array_complete;
+    logic array_request = 0, array_ready, array_complete;
+    logic [10:0] array_address = 0;
+    logic [31:0] array_wdata = 0;
+    logic [18:0] array_assoc_tag = 0;
     logic [31:0] unused_array_rdata;
     fes_sh4_icache dut (
-        .lookup_index(lookup_pc[12:5]), .array_request(1'b0), .array_data(1'b0), .array_assoc(1'b0),
-        .array_write(1'b0), .array_address(11'b0), .array_wdata(32'b0),
-        .array_ready(unused_array_ready), .array_complete(unused_array_complete), .array_rdata(unused_array_rdata),
+        .lookup_index(lookup_pc[12:5]), .array_request, .array_data(1'b0), .array_assoc(1'b1),
+        .array_write(1'b1), .array_address, .array_wdata, .array_assoc_tag,
+        .array_ready, .array_complete, .array_rdata(unused_array_rdata),
         .invalidate_all(1'b0),
         .clk, .reset, .flush, .invalidate, .invalidate_index(8'hf0),
         .lookup, .lookup_pc, .cacheable, .instruction_valid, .instruction, .a_register, .a_from_gbr, .consume,
@@ -29,6 +32,20 @@ module fes_sh4_icache_tb(input logic clk, output logic done);
         read_ready = 1;
         @(negedge clk);
         read_ready = 0;
+    endtask
+
+    task automatic assoc_clear(input logic [18:0] compare_tag, write_tag);
+        assert (array_ready) else $fatal(1, "Associative array was not ready");
+        array_address = 11'h020;
+        array_wdata = {3'b0, write_tag, 10'b0};
+        array_assoc_tag = compare_tag;
+        array_request = 1;
+        @(negedge clk);
+        array_request = 0;
+        assert (!array_complete) else $fatal(1, "Associative write completed before its array access");
+        @(negedge clk);
+        assert (array_complete) else $fatal(1, "Associative write did not complete on time");
+        @(negedge clk);
     endtask
 
     task automatic return_beat(input logic [31:0] data);
@@ -169,6 +186,18 @@ module fes_sh4_icache_tb(input logic clk, output logic done);
         return_beat(32'hcafe_0123);
         assert (instruction_valid && instruction == 16'hcafe && !a_from_gbr && a_register == 4'd0)
             else $fatal(1, "Uncached upper opcode lane did not select R0");
+
+        // The valid cached line at 0x80 has tag zero. Neither compare
+        // result may be inferred from the separately supplied write word.
+        lookup = 0;
+        consume = 1;
+        @(negedge clk);
+        consume = 0;
+        assert (dut.valid_lines[4]) else $fatal(1, "Associative test needs a live cached line");
+        assoc_clear(19'd1, 19'd0);
+        assert (dut.valid_lines[4]) else $fatal(1, "Associative tag mismatch cleared a valid line");
+        assoc_clear(19'd0, 19'd1);
+        assert (!dut.valid_lines[4]) else $fatal(1, "Associative tag match did not clear the line");
         done = 1;
     end
 endmodule
