@@ -2578,6 +2578,7 @@ class JobsTests(unittest.TestCase):
     def test_hash_sealed_vendor_entrypoints_are_registered_for_both_command_forms(self):
         expected = {
             "boards/de25nano/display/build.py": "de25",
+            "boards/de25nano/dreamcast/build.py": "de25",
             "boards/de25nano/hps/build.py": "de25",
             "boards/de25nano/link-proof/build.py": "de25",
             "boards/de25nano/scanout/build.py": "de25",
