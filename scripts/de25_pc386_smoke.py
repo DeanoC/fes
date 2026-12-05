@@ -545,7 +545,8 @@ class Smoke:
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--preflight", action="store_true")
-    parser.add_argument("--quake-pair", action="store_true", help="measure DOS Quake with and without game audio")
+    parser.add_argument("--quake-pair", action="store_true",
+                        help="measure DOS Quake with and without game audio (diagnostic only, exit 3 on completion)")
     parser.add_argument("--console-timing", action="store_true",
                         help="cross-check fresh Quake console Enter to captured score on a DX control")
     parser.add_argument("--package", type=Path, required=True)
@@ -584,7 +585,10 @@ def main():
     smoke = Smoke(args, receipt)
     try:
         smoke.run(model, native)
-        receipt["pass"] = True
+        if args.quake_pair:
+            receipt["measurement_completed"] = True
+        else:
+            receipt["pass"] = True
     except Exception as exc:
         receipt["error"] = str(exc)
         print(f"pc386 HIL failed: {exc}", flush=True)
@@ -602,9 +606,13 @@ def main():
             try:
                 smoke.stop("cleanup_stop")
             except Exception as exc:
+                receipt["pass"] = False
+                receipt.pop("measurement_completed", None)
                 receipt["cleanup_error"] = str(exc)
                 print(f"pc386 HIL cleanup failed: {exc}", flush=True)
         (args.out / "result.json").write_text(json.dumps(receipt, indent=2) + "\n")
+    if receipt.get("measurement_completed"):
+        return 3
     return 0 if receipt["pass"] else 1
 
 

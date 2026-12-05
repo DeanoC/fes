@@ -1,5 +1,7 @@
 import io
+import json
 from pathlib import Path
+import sys
 import tarfile
 import tempfile
 from types import SimpleNamespace
@@ -101,6 +103,39 @@ class Pc386SmokeTests(unittest.TestCase):
 
 
 class QuakeBenchmarkTests(unittest.TestCase):
+    def test_completed_measurement_does_not_pass_hil(self):
+        for model in ("486dx", "pcp5"):
+            with self.subTest(model=model), tempfile.TemporaryDirectory() as temporary:
+                out = Path(temporary)
+                package = out / ("a" * 64 + ".fcore")
+                package.write_bytes(b"mock package")
+                run = smoke.Smoke.__new__(smoke.Smoke)
+                run.package = package.stem
+                run.launched = False
+                run.cli = Mock(return_value={"package_id": package.stem})
+                run.quake = Mock()
+
+                def make_run(args, receipt):
+                    run.args, run.receipt = args, receipt
+                    return run
+
+                argv = ["smoke", "--quake-pair", "--package", str(package), "--head", "head",
+                        "--slug", f"fes.{model}", "--drives", str(out), "--api", "mock",
+                        "--fogcast", "mock", "--target-id", "mock", "--out", str(out)]
+                with patch.object(sys, "argv", argv), \
+                     patch.object(smoke, "package_contract", return_value=(model, False)), \
+                     patch.object(smoke, "Smoke", side_effect=make_run), \
+                     patch.object(smoke.benchmark, "fixture_inputs", return_value={}), \
+                     patch("builtins.print"):
+                    self.assertEqual(smoke.main(), 3)
+
+                receipt = json.loads((out / "result.json").read_text())
+                self.assertEqual(run.quake.call_args_list, [call("sound_off"), call("sound_on")])
+                self.assertEqual(receipt["benchmark_mode"], "measurement")
+                self.assertTrue(receipt["measurement_completed"])
+                self.assertFalse(receipt["pass"])
+                self.assertNotIn("quake_20fps", receipt["checks"])
+
     def test_pcp5_quake_uses_dos_escape_only_before_the_console(self):
         run = smoke.Smoke.__new__(smoke.Smoke)
         run.args = SimpleNamespace(console_timing=False)
