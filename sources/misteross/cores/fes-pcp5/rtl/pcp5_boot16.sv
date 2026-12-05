@@ -384,6 +384,21 @@ module pcp5_boot16 (
     function automatic logic [31:0] stack_pointer(input logic [31:0] old, next);
         return stack_addr32 ? next : {old[31:16],next[15:0]};
     endfunction
+`ifdef PCP5_HIGH_CLOCK
+    function automatic logic stack_end_fault(input logic [31:0] offset, limit,
+                                              input logic expand_down, addr32, wide_access);
+        // Move the span adjustment off the late phase-selected offset.
+        // A short expand-up segment must not wrap the adjusted limit.
+        if (expand_down) begin
+            stack_end_fault=offset<=limit || (wide_access ?
+                offset>(addr32 ? 32'hfffffffc : 32'h0000fffc) :
+                offset>(addr32 ? 32'hfffffffe : 32'h0000fffe));
+        end else begin
+            stack_end_fault=wide_access ? limit<32'd3 || offset>limit-32'd3 :
+                                           limit<32'd1 || offset>limit-32'd1;
+        end
+    endfunction
+`endif
     logic [7:0] int_vector;
     logic hardware_interrupt, processor_exception, page_exception, interrupt_during_rep, sti_shadow, ss_shadow;
     logic [15:0] exception_code;
@@ -1544,8 +1559,12 @@ module pcp5_boot16 (
             // while every GPR (including SP/ESP) and the old IP remain unchanged.
             if (!ss_valid) supported=0;
             if (!(ss_base==0 && ss_full)) begin
+`ifdef PCP5_HIGH_CLOCK
+                stack_limit_fault=stack_end_fault(all_offset,ss_limit,ss_ar[2],stack_addr32,all_wide);
+`else
                 stack_limit_fault=ss_ar[2] ? all_offset<=ss_limit ||
                     all_last>(stack_addr32 ? 33'hffffffff : 33'hffff) : all_last>{1'b0,ss_limit};
+`endif
             end
             if (stack_limit_fault) range_error=1;
         end else if (cr0[0] && mem_valid && (direct_stack_access || staged_stack_access)) begin
@@ -1554,10 +1573,14 @@ module pcp5_boot16 (
             if (!(ss_base==0 && ss_full)) begin
                 // Check the offset beside linearization, not by subtracting
                 // the SS base from the already selected linear bus address.
+`ifdef PCP5_HIGH_CLOCK
+                stack_limit_fault=stack_end_fault(stack_bus_offset,ss_limit,ss_ar[2],stack_addr32,mem_be==15);
+`else
                 logic [32:0] stack_last;
                 stack_last={1'b0,stack_bus_offset}+(mem_be==15 ? 33'd3 : 33'd1);
                 stack_limit_fault=ss_ar[2] ? stack_bus_offset<=ss_limit ||
                     stack_last>(stack_addr32 ? 33'hffffffff : 33'hffff) : stack_last>{1'b0,ss_limit};
+`endif
             end
             if (stack_limit_fault) range_error=1;
         end
