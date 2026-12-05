@@ -47,8 +47,9 @@ public:
         a(wave_ram_, master_control_, arm_video_control_, timers_, dividers_, irq_enable_, irq_pending_,
           irq_level_, arm_irq_latch_, arm_irq_pending_, arm_, voices_, effect_output_, coefficients_, addresses_, program_, dsp_work_);
     }
-    void tick() {
-        arm_.tick(*this);
+    void tick(bool clock_arm = true) {
+        if (clock_arm)
+            arm_.tick(*this);
         uint32_t events = 1u << 10; // A sample period elapsed.
         for (unsigned i = 0; i < timers_.size(); ++i) {
             if (++dividers_[i] == (1u << (timers_[i] >> 8))) {

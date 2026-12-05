@@ -46,6 +46,47 @@ private:
     mister::native::LinuxMmio mmio_;
 };
 
+// Trace control traffic and sound-driver progress without recording wave RAM
+// uploads or GD-ROM data words, which can fill a trace before the BIOS handoff.
+class BootTrace {
+public:
+    void observe(DreamcastGdromHost& drive, const DreamcastGdromHost::Transaction& transaction, uint64_t cycle) {
+        const auto time = static_cast<unsigned long long>(cycle);
+        if (const auto& [request, address, data, reply, valid] = transaction; valid && (request & 0x10)) {
+            const bool g2 = request & 0x40;
+            if ((g2 && (address == 0x00702c00 || address == 0x008000f8)) ||
+                (!g2 && (address == 0x005f7018 || address == 0x005f7084 || address == 0x005f709c)))
+                std::printf("BOOT_BUS cycle=%llu device=%s address=%08x mask=%x data=%08x reply=%08x\n",
+                            time, g2 ? "aica" : "gdrom", unsigned(address), unsigned(request & 0xf),
+                            unsigned(data), unsigned(reply));
+        }
+        const auto status = drive.boot_status(cycle);
+        if (status.arm_mailbox != mailbox_) {
+            mailbox_ = status.arm_mailbox;
+            std::printf("BOOT_AICA_MAILBOX cycle=%llu pc=%08x value=%08x\n",
+                        time, unsigned(status.arm_pc), unsigned(mailbox_));
+        }
+        if (status.gd_dma != dma_active_) {
+            dma_active_ = status.gd_dma;
+            std::printf("BOOT_GD_DMA cycle=%llu active=%u words=%u\n",
+                        time, unsigned(dma_active_), unsigned(status.dma_words));
+        }
+        if (cycle >= next_snapshot_) {
+            next_snapshot_ = cycle + 200'000'000;
+            std::printf("BOOT_PROGRESS cycle=%llu arm=%u pc=%08x fault=%u mailbox=%08x debt=%llu "
+                        "gd_dma=%u words=%u irq=%x\n",
+                        time, unsigned(status.arm_running), unsigned(status.arm_pc), unsigned(status.arm_fault),
+                        unsigned(status.arm_mailbox), static_cast<unsigned long long>(status.sample_debt),
+                        unsigned(status.gd_dma), unsigned(status.dma_words), unsigned(status.irq));
+        }
+    }
+
+private:
+    uint64_t next_snapshot_ = 0;
+    uint32_t mailbox_ = 0;
+    bool dma_active_ = false;
+};
+
 void video_boot_control(MediaRegisters& regs, std::string_view command) {
     if (regs.trace(0xa0) != 0x56425431)
         throw std::runtime_error("boot video trace is missing from the active bitstream");
@@ -105,14 +146,17 @@ void frame_profile(MediaRegisters& regs) {
 }
 
 int main(int argc, char* argv[]) {
-    const std::string_view image = argc == 2 ? argv[1] : "";
+    const bool trace_boot = argc == 3 && std::string_view(argv[1]) == "--boot-trace";
+    const char* input = argc == 2 ? argv[1] : trace_boot ? argv[2] : "";
+    const std::string_view image = input;
     const bool empty_drive = image == "--no-disc";
     const bool video_boot = image == "--video-boot-report" ||
                             image == "--disable-scanout-239" || image == "--enable-scanout-239" ||
                             image == "--demand-scanout-239";
-    if (image != "--frame-profile" && !video_boot && !empty_drive &&
+    if ((trace_boot || (image != "--frame-profile" && !video_boot)) && !empty_drive &&
         (image.size() < 4 || image.substr(image.size() - 4) != ".gdi")) {
-        std::fprintf(stderr, "usage: gdrom-hps <read-only .gdi | --no-disc | --frame-profile | --video-boot-report | "
+        std::fprintf(stderr, "usage: gdrom-hps [--boot-trace] <read-only .gdi | --no-disc>\n"
+                            "       gdrom-hps <--frame-profile | --video-boot-report | "
                             "--disable-scanout-239 | --enable-scanout-239 | --demand-scanout-239>\n");
         return 2;
     }
@@ -129,7 +173,7 @@ int main(int argc, char* argv[]) {
             return 0;
         }
         DreamcastGdromHost drive;
-        if (!empty_drive && !drive.mount(argv[1], true))
+        if (!empty_drive && !drive.mount(input, true))
             throw std::runtime_error("could not mount GDI");
         if (registers.read(DreamcastGdromHost::Id) != DreamcastGdromHost::id)
             throw std::runtime_error("the active FPGA does not expose the Dreamcast GD-ROM endpoint");
@@ -140,15 +184,20 @@ int main(int argc, char* argv[]) {
         using Clock = std::chrono::steady_clock;
         using namespace std::chrono_literals;
         const auto start = Clock::now();
+        BootTrace boot;
+        DreamcastGdromHost::Transaction transaction{};
         while (!stop) {
             const auto elapsed = Clock::now() - start;
             if (elapsed >= 10min)
                 throw std::runtime_error("diagnostic exceeded its 10 minute cap");
             const uint64_t cycle = std::chrono::duration_cast<std::chrono::nanoseconds>(elapsed).count() / 5;
-            if (!drive.poll(registers, cycle))
+            if (!drive.poll(registers, cycle, trace_boot ? &transaction : nullptr))
                 throw std::runtime_error("unexpected Dreamcast GD-ROM transaction");
-            if (!(registers.read(DreamcastGdromHost::Status) & 1))
+            if (!(registers.read(DreamcastGdromHost::Status) & 1)) {
                 std::this_thread::sleep_for(1ms);
+            } else if (trace_boot) {
+                boot.observe(drive, transaction, cycle);
+            }
         }
     } catch (const std::exception& error) {
         std::fprintf(stderr, "%s\n", error.what());

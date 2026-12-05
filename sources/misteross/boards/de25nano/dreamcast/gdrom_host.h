@@ -18,6 +18,25 @@ public:
         TraceIndex = 0x2c, TraceData = 0x30,
     };
 
+    struct Transaction {
+        uint32_t request, address, data, reply;
+        bool valid;
+    };
+
+    struct BootStatus {
+        uint64_t sample_debt;
+        uint32_t arm_pc, arm_mailbox, dma_words, irq;
+        bool arm_running, arm_fault, gd_dma;
+    };
+
+    // Sample after poll at the same cycle so the debt matches the sampled state.
+    BootStatus boot_status(uint64_t cycle) {
+        const auto& arm = aica_.arm();
+        return {sample_at(cycle) - sample_, arm.fault() ? arm.fault_pc() : arm.pc(),
+                aica_.arm_read(0xf8, 4), consumed_, irq_,
+                arm.enabled(), arm.fault(), drive_.dma_valid()};
+    }
+
     bool mount(const char* path, bool trace = false) {
         drive_.trace(trace);
         return drive_.mount(path);
@@ -30,16 +49,18 @@ public:
     // Called between complete host polls. Pending hardware DMA words have
     // a corresponding issued/consumed position in the host drive state.
     template<class Archive> void checkpoint(Archive& archive) {
-        archive(sample_, epoch_, consumed_, irq_, issued_);
+        archive(sample_, arm_release_sample_, epoch_, consumed_, irq_, issued_);
         drive_.checkpoint(archive);
         aica_.checkpoint(archive);
         modem_.checkpoint(archive);
     }
 
-    template<class Io> bool poll(Io& io, uint64_t cycle) {
+    template<class Io> bool poll(Io& io, uint64_t cycle, Transaction* observation = nullptr) {
+        if (observation)
+            observation->valid = false;
         const uint32_t status = io.read(Status);
         const uint32_t epoch = status & 0xffff0000;
-        const uint64_t sample = cycle * 44100 / 200000000;
+        const uint64_t sample = sample_at(cycle);
         if (epoch != epoch_) {
             epoch_ = epoch;
             issued_ = false;
@@ -48,7 +69,7 @@ public:
             drive_.reset();
             aica_ = AicaStartup{};
             modem_ = OfflineModem{};
-            sample_ = sample;
+            sample_ = arm_release_sample_ = sample;
         }
         if (!(status & 1))
             return true;
@@ -56,10 +77,11 @@ public:
         drive_.tick(cycle);
         // A poll can submit only one GD-ROM DMA word. Service the mailbox
         // between individual AICA ticks during a read; retain the larger
-        // catch-up slice otherwise. Only executed ticks advance sample_.
+        // catch-up slice otherwise. Timer ticks still cover all elapsed time,
+        // but time accrued before reset release cannot run the new ARM program.
         const unsigned samples_per_poll = drive_.dma_valid() ? 1 : 8;
         for (unsigned budget = samples_per_poll; budget && sample_ < sample; --budget) {
-            aica_.tick();
+            aica_.tick(sample_ >= arm_release_sample_);
             ++sample_;
         }
         const uint32_t consumed = io.read(Consumed);
@@ -81,6 +103,7 @@ public:
             const bool g2 = (request & 0x40) != 0;
             const uint8_t mask = request & 0xf;
             const uint32_t data = write ? io.read(WriteData) : 0;
+            const bool arm_was_running = aica_.arm().enabled();
             const bool accepted = g2 ? (aica_.access(address, pio, write, mask, data, reply) ||
                                         (pio && modem_.access(cycle, address, write, mask, data, reply)) ||
                                         empty_g2_expansion_access(address, pio, reply)) :
@@ -90,6 +113,10 @@ public:
                              g2 ? "G2" : "GD-ROM", write ? "write" : "read", unsigned(address), unsigned(mask));
                 return false;
             }
+            if (!arm_was_running && aica_.arm().enabled())
+                arm_release_sample_ = sample;
+            if (observation)
+                *observation = {request, address, data, reply, true};
             const bool discard = had_dma && !drive_.dma_valid();
             if (discard)
                 issued_ = false;
@@ -113,12 +140,13 @@ public:
     }
 
 private:
+    static uint64_t sample_at(uint64_t cycle) { return cycle * 44100 / 200000000; }
     uint32_t interrupts() const { return (aica_.interrupt() ? 2u : 0u) | drive_.interrupt(); }
 
     BiosGdrom drive_;
     AicaStartup aica_;
     OfflineModem modem_;
-    uint64_t sample_ = 0;
+    uint64_t sample_ = 0, arm_release_sample_ = 0;
     uint32_t epoch_ = ~0u, consumed_ = 0, irq_ = 0;
     bool issued_ = false;
 };

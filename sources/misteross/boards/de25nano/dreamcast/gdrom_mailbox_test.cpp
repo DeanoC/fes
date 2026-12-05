@@ -167,18 +167,28 @@ public:
         assert(read(DreamcastGdromHost::Consumed) == consumed + 1);
     }
 
-    void reset_drive(bool dma) {
+    void reset_drive(bool dma, bool device_command = false) {
+        const auto consumed = read(DreamcastGdromHost::Consumed);
         if (dma) {
             poll();
             assert(dut_.dma_valid); // Abort with a staged but unaccepted word.
         }
-        access(0x18, 1, true, 4);
+        if (device_command)
+            access(0x9c, 1, true, 0x08);
+        else
+            access(0x18, 1, true, 4);
+        assert(transaction_.valid && transaction_.data == (device_command ? 0x08u : 4u));
+        assert(transaction_.address == (device_command ? 0x005f709cu : 0x005f7018u));
         assert(access(0x18, 1) == 0x80);
         assert(!dut_.dma_valid && !dut_.irq);
-        access(0x18, 1, true, 0);
+        assert(!(read(DreamcastGdromHost::Status) & 4));
+        assert(read(DreamcastGdromHost::Consumed) == consumed);
+        if (!device_command)
+            access(0x18, 1, true, 0);
         cycle_ += 128;
         poll();
         assert(access(0x18, 1) == 0);
+        assert(access(0x84, 1) == 1);
         assert(access(0x8c, 1) == 0x81);
     }
 
@@ -225,6 +235,28 @@ public:
             poll();
         const auto final = g2(0x008000f8, false);
         assert(final > 37'000 && final < 38'000);
+    }
+
+    void check_arm_release_with_debt() {
+        const std::array<uint32_t, 4> driver{0xe3a000f8, 0xe3a010a7, 0xe5801000, 0xeafffffe};
+        constexpr unsigned timer_a = 0x00702890;
+        g2(0x00702c00, true, 1);
+        for (unsigned i = 0; i < driver.size(); ++i)
+            g2(0x00800000 + 4 * i, true, driver[i]);
+
+        cycle_ += 2'000'000; // 441 samples accrued while the ARM was held in reset.
+        g2(0x00702c00, true, 0);
+        const auto released = drive_.boot_status(cycle_);
+        assert(released.arm_running && released.arm_pc == 0 && released.sample_debt == 433);
+        assert(g2(0x008000f8, false) == 0);
+        for (unsigned i = 0; i < 80; ++i)
+            poll();
+        assert((g2(timer_a, false) & 0xff) == (441 & 0xff));
+        assert(g2(0x008000f8, false) == 0); // Old timer samples cannot run the new program.
+        cycle_ += 4'536;
+        assert(g2(0x008000f8, false) == 0xa7);
+        const auto running = drive_.boot_status(cycle_);
+        assert(running.arm_running && !running.arm_fault && running.arm_mailbox == 0xa7 && !running.sample_debt);
     }
 
     void check_dma_aica_slice() {
@@ -496,6 +528,7 @@ private:
 
     Vfes_dreamcast_gdrom dut_;
     DreamcastGdromHost drive_;
+    DreamcastGdromHost::Transaction transaction_{};
     uint64_t cycle_ = 0;
 
     uint32_t trace(unsigned slot, unsigned word) {
@@ -520,7 +553,7 @@ private:
         ++cycle_;
     }
 
-    void poll() { assert(drive_.poll(*this, cycle_)); }
+    void poll() { assert(drive_.poll(*this, cycle_, &transaction_)); }
 };
 
 int main(int argc, char** argv) {
@@ -566,6 +599,10 @@ int main(int argc, char** argv) {
         arm.check_arm_catchup();
     }
     {
+        Test arm;
+        arm.check_arm_release_with_debt();
+    }
+    {
         Test arm_dma;
         arm_dma.mount(argv[1]);
         arm_dma.check_dma_aica_slice();
@@ -586,6 +623,9 @@ int main(int argc, char** argv) {
         for (unsigned offset = 0; offset < 64; offset += width)
             test.check_word(dma, 0x65, offset);
         test.reset_drive(dma);
+        test.send(dma, read_sectors);
+        test.check_word(dma, 0x65, 0);
+        test.reset_drive(dma, true);
         test.send(dma, read_sectors);
         for (unsigned pattern : {0x65u, 0x3cu}) {
             if (!dma)

@@ -189,13 +189,15 @@ code from shared wave RAM. The always-available wave RAM asserts the AICA DMA
 request while the mailbox acknowledges each G2 word separately. The host
 advances at most one overdue ARM/timer tick per mailbox poll during a
 GD-ROM DMA read, or up to eight between reads. It retains any remaining
-sample debt instead of skipping ticks. This path does not synthesize sound. The
-board supplies the headless PVR and RTC ticks.
+sample debt instead of skipping timer ticks. On ARM reset release, only new
+sample periods execute the newly released program. This path does not synthesize
+sound. The board supplies the headless PVR and RTC ticks.
 
 `make test-gdrom-mailbox` drives the Verilated endpoint from the same
 GDI reader used in the diagnostic service and checks PIO and DMA sector
-reads after an interrupted transfer and ARM reset and restart through the
-mailbox. Use `make gdrom-hps HPS_CXX=/path/to/aarch64-g++`
+reads after interrupting a transfer by either device reset path. It also checks
+ARM reset release with timer debt through the mailbox. Use
+`make gdrom-hps HPS_CXX=/path/to/aarch64-g++`
 with the DE25 SDK to build the static Linux service. Pass `--no-disc` to
 serve the BIOS menu with an empty drive while still servicing AICA and G2.
 
@@ -224,6 +226,12 @@ The board model keeps its external Maple interface by default. Set
 `bios-lpddr4-model` target to select the same endpoint as the managed kit.
 
 ### AICA startup trace
+
+Run the HPS service as `gdrom-hps --boot-trace image.gdi` to timestamp GD-ROM
+commands and DMA transitions alongside AICA reset, sound mailbox changes, ARM
+PC and sample debt. The trace omits bulk wave RAM and GD-ROM payload writes so
+the boot handoff stays visible even during a large upload. This works with the
+same diagnostic bitstream and does not use either HDMI or the FPGA trace selector.
 
 The mailbox records the latest completed G2 PIO word write of `0x300` to
 `0x00702c00`. Read offset `0x38` for the `0xa1ca` identifier and request token.
