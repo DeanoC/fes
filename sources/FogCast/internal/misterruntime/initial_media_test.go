@@ -83,12 +83,13 @@ func TestInitialPcxtLocalRequestAndBinding(t *testing.T) {
 	if initialRequestMatches(pcxt, media) {
 		t.Fatal("PC/XT response accepted for ST launch")
 	}
-	badDescriptor := response()
-	badDescriptor.ActivePackage.Descriptor.Core.ID = "fes.atari-st"
-	if initialPcxtRequestMatches(badDescriptor, media) {
-		t.Fatal("wrong descriptor core accepted")
+	// The declared interfaces decide, not the core id.
+	renamed := response()
+	renamed.ActivePackage.Descriptor.Core.ID = "fes.other"
+	if !initialPcxtRequestMatches(renamed, media) {
+		t.Fatal("renamed core with the PC/XT floppy pair rejected")
 	}
-	badDescriptor = response()
+	badDescriptor := response()
 	badDescriptor.ActivePackage.Descriptor.Interfaces = []corepackage.Interface{{ID: protocol.PcxtFloppyInterface().ID, Major: 1, Required: true}}
 	if initialPcxtRequestMatches(badDescriptor, media) {
 		t.Fatal("descriptor without write extension accepted")

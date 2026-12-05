@@ -13,11 +13,11 @@ namespace mister {
 class NativeCaptureWorker {
 public:
 	~NativeCaptureWorker();
-	Error Command(const NativeCaptureRequest&, NativeCaptureStatus*, const std::string& test_reader);
+	Error Command(const NativeCaptureRequest&, NativeCaptureStatus*, const std::string& test_reader, Hardware* de25);
 	void Retire();
 
 private:
-	void Run(std::string reader, NativeCaptureRequest request);
+	void Run(std::string reader, NativeCaptureRequest request, int window_fd);
 	void Cancel(std::unique_lock<std::mutex>& lock);
 	std::mutex mutex_;
 #if defined(__linux__)

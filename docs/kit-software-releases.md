@@ -65,7 +65,8 @@ checks.
 The bundle ABI validator accepts the existing DE10 `armv7` ELF32/EABI target
 and DE25 `aarch64` ELF64 target. Update validation selects the board from the
 already verified base contract and checks every executable and base library
-against that board's ELF architecture. A DE25 base must contain the exact
+against that board's ELF architecture. That includes the optional pc386 native
+capture helper in updates for either board. A DE25 base must contain the exact
 regular `/etc/fes-board` identity file. Its architecture participates in the
 ABI digest, so equal symbol inventories on the two architectures produce
 different contracts. Both targets include the local-host supervisor invocation

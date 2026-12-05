@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 """Integrate a bounded SDRAM test with the managed DE25 machine shell."""
+
+QUARTUS_NEEDS_VENDOR = "de25"
 from pathlib import Path
 import importlib.util
 import sys

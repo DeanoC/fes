@@ -1665,20 +1665,35 @@ window at physical address `0x300c0000`. After MENU is retired, the runtime
 stages the exact ROM with a short window grant and revokes it to write back
 the CPU caches. Only then does the driver end the file transfer and release
 reset. One pad supplies the ten GBA inputs. The built-in BIOS is used.
-For bound cartridges the runtime checks the ROM digest and restores the
-save through stock virtual SD commands while reset is held. The core
-requests its entire 257-sector range, so the runtime pads shorter
-records with erased bytes. Stop publishes the cartridge's selected save
-size under the same game and ROM identity before replacing the core with
-MENU.
+A bound SRAM cartridge checks the ROM digest and restores its 32 KiB save
+through the stock virtual SD commands while reset is held. The core asks
+for its entire 257-sector restore range, so the runtime pads the transfer
+with erased bytes beyond SRAM. Stop publishes the 64 SRAM sectors under
+the same game and ROM identity before replacing the core with MENU.
 
-For admitted 16 MiB Pokémon Ruby, Sapphire and Emerald cartridges with
-128 KiB Flash and the RTC signature, the Flash record includes the stock
-core's final 512-byte RTC sector. The runtime samples the kit wall clock
-before release and seeds the BCD calendar on a new save. It rejects a clock
-before the shared 2026-01-01 synchronization floor, including positive epoch
-timestamps from an unsynchronized kit. On relaunch it supplies a new UTC
-timestamp while restoring the previous sector, so the core advances the saved
-calendar by elapsed seconds. The RTC layout is
-not interchangeable with a Flash-only record. Other RTC cartridge
-combinations and external BIOS are outside this profile.
+This SRAM path does not admit external BIOS, Flash, EEPROM or RTC cartridges.
+Separately, for admitted 16 MiB Pokémon Ruby, Sapphire and Emerald cartridges
+with 128 KiB Flash and the RTC signature, the Flash record includes the stock
+core's final 512-byte RTC sector. The runtime samples the kit wall clock before
+release and seeds the BCD calendar on a new save. It rejects a clock before the
+shared 2026-01-01 synchronization floor, including positive epoch timestamps
+from an unsynchronized kit. On relaunch it supplies a new UTC timestamp while
+restoring the previous sector, so the core advances the saved calendar by
+elapsed seconds. The RTC layout is not interchangeable with a Flash-only
+record. Other RTC cartridge combinations and external BIOS are outside this
+profile.
+
+## Native pc386 recording
+
+The active package can negotiate the optional `fes.capture.pc386-native` 1.0
+interface. On DE25 this is the standard Linux 486SX only. Start binds to the
+current runtime instance, package and core generation. The DE25 worker gets
+one temporary duplicate of the kernel owner's checked window descriptor. It
+maps only the three VGA slots and PCM ring as shared, read-only views. It
+closes the descriptor and seals the mapping permissions before opening the
+network stream. It does not open physical memory or drive HDMI.
+
+Recording Stop reaps the reader and releases its views without stopping the
+core. Core Stop, fault or replacement retires the reader before releasing the
+owner's grant under the existing held/drained window rule. The kernel revokes
+the released window and the next launch allocates a different grant.

@@ -1,3 +1,4 @@
+from fractions import Fraction
 import json
 from pathlib import Path
 import shutil
@@ -92,6 +93,29 @@ class Pc386NativeCaptureTests(unittest.TestCase):
                           profile["cfr_dropped"], profile["cfr_repeated"],
                           profile["audio_source_samples_used"]), (32, 32, 0, 0, 21916))
         self.assertEqual(self.decoded_pixels(output), b"".join(bytes(rgb) * 144 for rgb in colours))
+
+    def test_de25_exact_clock_accepts_fractional_48khz_pcm_and_rejects_drift(self):
+        clock = Fraction(4_700_000_000, 39)
+        rate = Fraction(125875, 1796)
+
+        def pts(period, index, shift):
+            ticks = 1_000_000 + int(index * period + shift)
+            return ticks * 390 // 47
+
+        picture = b"".join(frame(i + 1, pts(clock / rate, i, Fraction(1, 3)), (i, 0, 0)) for i in range(32))
+        sound = [audio(i + 1, pts(clock * 256 / 48_000, i, Fraction(3, 5)), 321) for i in range(87)]
+        out = self.directory / "de25-exact.mkv"
+        flags = ("--native-rate", "125875/1796", "--source-clock", "de25-486sx", "--audio")
+        result = self.run_tool("record", out, *flags, data=picture + b"".join(sound))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        summary = json.loads(result.stdout)
+        self.assertEqual((summary["source_clock_hz"], summary["output_frames"], summary["audio_blocks"]),
+                         ("4700000000/39", 32, len(sound)))
+        sound[-1] = audio(len(sound), pts(clock * 256 / 48_000, len(sound) - 1, Fraction(11, 5)), 321)
+        failure = self.run_tool("record", self.directory / "de25-drift.mkv", *flags,
+                                data=picture + b"".join(sound))
+        self.assertNotEqual(failure.returncode, 0)
+        self.assertIn(b"48 kHz sample timeline", failure.stderr)
 
     def test_native_rate_rejects_missing_sequences_and_skipped_source_periods(self):
         output = self.directory / "failed-native.mkv"

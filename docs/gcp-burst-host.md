@@ -4,9 +4,11 @@
 16 AMD Genoa vCPUs, 64 GB / ~62 GiB usable RAM, 400 GB balanced SSD) in **Frankfurt
 (`europe-west3-a`)** for when `powerboat` and `chip-30x0-ai-dev` are both busy.
 
-- **Local hosts always win:** [`quartus_jobs.py`](../sources/misteross/scripts/quartus_jobs.py)
+- **Local hosts usually win:** [`quartus_jobs.py`](../sources/misteross/scripts/quartus_jobs.py)
   and [`sim_jobs.py`](../scripts/sim_jobs.py) probe `powerboat` and `chip-30x0-ai-dev`
-  first. `fes-gcp-burst` is never probed or woken while a local slot is free.
+  first. Quartus DE25 jobs that declare the vendor archive also check that each
+  candidate host has the lock-matched archive installed. They use a ready local
+  slot with that archive; if none is ready, an eligible burst host may be probed.
 - **Auto-wake on overflow:** When all local hosts are full and
   `~/.config/fes/gcp-burst.toml` exists on the caller, the dispatcher wakes
   `fes-gcp-burst` through the Compute Engine REST API using a wake-only service
@@ -124,11 +126,36 @@ What this script ([`provision-cloud-shell.sh`](../scripts/gcp-burst/provision-cl
    If your Linux username on `fes-gcp-burst` differs from `powerboat`, add a
    `Host fes-gcp-burst` / `User <vm-user>` block in `~/.ssh/config`.
 3. From a FES checkout on `powerboat`, mirror the exact Quartus Pro 26.3 +
-   Lite 17.0.2 trees (preserving every `quartus.lock` and DE25 whole-tree
-   digest) and prebuild pinned Verilator 5.054 once:
+   Lite 17.0.2 trees and prebuild pinned Verilator 5.054 once. The misteross
+   toolchain copy is only the `tools/<tool>/<key>` installs whose pins are in
+   this checkout's `toolchain.lock` files, each with its `ready.json`. Legacy
+   `slots/` is never copied. The script also installs the DE25 Terasic
+   resource zip named by `vendor.lock.toml` at `/data/fes-vendor/de25/` and
+   checks its sha256 on the VM. A job declares that it unpacks that zip with
+   `quartus_jobs.py remote --needs-vendor de25` (or `FES_QUARTUS_NEEDS_VENDOR=de25`);
+   unsealed producers that unpack it set `QUARTUS_NEEDS_VENDOR = "de25"`, and
+   hash-sealed entrypoints are listed in the central registry in
+   `scripts/quartus_jobs.py`.
+   A DE25 vendor job can run on a local or burst host only when the file on that
+   host matches the lock. The selected host exports its locked archive path as
+   `FES_DE25_VENDOR_ARCHIVE`; hosts without a matching archive are skipped, and
+   the job fails clearly if no configured host is eligible. Install the same
+   locked file at `/data/fes-vendor/de25/` on local build hosts that should run
+   these jobs. A fit that does not declare the zip is not held back.
    ```sh
    bash scripts/gcp-burst/sync-from-powerboat.sh
+   bash scripts/gcp-burst/sync-from-powerboat.sh --dry-run
+   bash scripts/gcp-burst/sync-from-powerboat.sh --prune
    ```
+   `--prune` removes unpinned `tools/<tool>/<key>` directories on the VM. It
+   never deletes a pinned key or `slots/`, and it deletes nothing if the
+   remote snapshot fails or is incomplete. `--dry-run` only prints remote
+   writes (`rm`, `mkdir`, `rsync`, `chmod`); it does not change the VM.
+   `FES_DE25_VENDOR_ARCHIVE` or `--vendor-archive`
+   overrides the source zip; the default is
+   `/home/deano/hil-assets/de25-kit-software-base/build-20261121/cache/` plus
+   the filename from the lock. The digest is read from the lock, not typed
+   into the script.
 
 ---
 
@@ -142,7 +169,7 @@ python3 sources/misteross/scripts/gcp_burst.py wake
 # Quartus compiles: uses local slots first, auto-wakes fes-gcp-burst on overflow
 cd sources/misteross
 python3 scripts/quartus_jobs.py pick --edition pro
-python3 scripts/quartus_jobs.py remote --edition pro -- ...
+python3 scripts/quartus_jobs.py remote --edition pro --needs-vendor de25 -- ...
 python3 scripts/quartus_jobs.py remote --edition pro --no-burst -- ...   # local only
 
 # Parallel Verilator simulations: prefers idle local hosts, spills to fes-gcp-burst

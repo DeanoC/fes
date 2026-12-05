@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"log/slog"
 	"net"
 	"net/http"
 	"os"
@@ -18,7 +19,7 @@ import (
 )
 
 type recordingService interface {
-	NativeRecordingTarget(context.Context, protocol.DevelopmentMediaBinding) (string, fogcast.RecordingControl, error)
+	NativeRecordingTarget(context.Context, protocol.DevelopmentMediaBinding) (fogcast.RecordingSource, fogcast.RecordingControl, error)
 }
 type recordingResult struct {
 	State string `json:"state"`
@@ -27,12 +28,13 @@ type recordingResult struct {
 	Error string `json:"error,omitempty"`
 }
 type hostRecording struct {
-	session string
-	binding protocol.DevelopmentMediaBinding
-	result  recordingResult
-	request protocol.NativeCaptureRequest
-	control fogcast.RecordingControl
-	rpcMu   sync.Mutex
+	session     string
+	binding     protocol.DevelopmentMediaBinding
+	result      recordingResult
+	request     protocol.NativeCaptureRequest
+	control     fogcast.RecordingControl
+	sourceClock string
+	rpcMu       sync.Mutex
 }
 type recordingManager struct {
 	dir, encoder string
@@ -127,6 +129,9 @@ func recordingBusy() error {
 	return &protocol.APIError{Code: protocol.CodeBusy, Message: "another capture is active or the capture identity changed"}
 }
 func recordingInternal(msg string) error {
+	// These are local, fixed diagnostics. Do not copy a remote error body to
+	// the log (or expose the callback ticket).
+	slog.Warn("native recording setup failed", "reason", msg)
 	return &protocol.APIError{Code: protocol.CodeInternal, Message: msg}
 }
 
@@ -148,6 +153,8 @@ func recordingTargetFailure(reason, fallback string) string {
 		return "native video clock moved backwards"
 	case "audio_ring":
 		return "native PCM ring was interrupted"
+	case "capture_window":
+		return "kit could not map or seal the native DDR views"
 	case "video_queue_overflow":
 		return "target video sender queue overflowed"
 	case "audio_queue_overflow":
@@ -163,7 +170,7 @@ func recordingTargetFailure(reason, fallback string) string {
 	}
 }
 
-func (m *recordingManager) start(ctx context.Context, session string, b protocol.DevelopmentMediaBinding, target string, control fogcast.RecordingControl) (recordingResult, error) {
+func (m *recordingManager) start(ctx context.Context, session string, b protocol.DevelopmentMediaBinding, source fogcast.RecordingSource, control fogcast.RecordingControl) (recordingResult, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if old := m.current; old != nil && old.result.State != "complete" && old.result.State != "failed" {
@@ -197,12 +204,12 @@ func (m *recordingManager) start(ctx context.Context, session string, b protocol
 	if err != nil {
 		return recordingResult{}, recordingInternal("cannot create recording spool")
 	}
-	listener, peer, err := recordingListener(ctx, target)
+	listener, peer, err := recordingListener(ctx, source.Address)
 	if err != nil {
 		raw.Close()
 		return recordingResult{}, recordingInternal("no private LAN recording endpoint")
 	}
-	r := &hostRecording{session: session, binding: b, result: recordingResult{State: "recording", ID: id}, control: control,
+	r := &hostRecording{session: session, binding: b, result: recordingResult{State: "recording", ID: id}, control: control, sourceClock: source.SourceClock,
 		request: protocol.NativeCaptureRequest{PackageID: b.PackageID, CoreGeneration: b.Generation, CaptureID: id}}
 	start := r.request
 	start.Action, start.Port, start.Ticket = "start", uint16(listener.Addr().(*net.TCPAddr).Port), ticket
@@ -217,6 +224,10 @@ func (m *recordingManager) start(ctx context.Context, session string, b protocol
 		}
 	}
 	if err != nil {
+		var apiErr *protocol.APIError
+		if errors.As(err, &apiErr) {
+			slog.Warn("kit rejected native recording start", "code", apiErr.Code)
+		}
 		listener.Close()
 		raw.Close()
 		r.abort()
@@ -362,8 +373,12 @@ func (m *recordingManager) finish(r *hostRecording, folder string, listener *net
 	output := filepath.Join(folder, "capture.mkv")
 	encode, stop := context.WithTimeout(context.Background(), time.Hour)
 	defer stop()
-	cmd := exec.CommandContext(encode, "python3", m.encoder, "record", output, "--audio", "--native-rate", "125875/1796", "--max-seconds", "1820",
-		"--require-fvc2", "--expect-size", "320", "400", "--require-completion", "--input", raw.Name())
+	args := []string{m.encoder, "record", output, "--audio", "--native-rate", "125875/1796", "--max-seconds", "1820",
+		"--require-fvc2", "--expect-size", "320", "400", "--require-completion", "--input", raw.Name()}
+	if r.sourceClock == "de25-486sx" {
+		args = append(args, "--source-clock", r.sourceClock)
+	}
+	cmd := exec.CommandContext(encode, "python3", args...)
 	if err := cmd.Run(); err != nil {
 		failure("recording integrity check or encoding failed")
 		return

@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DeanoC/FogCast/fogcast"
 	"github.com/DeanoC/FogCast/protocol"
 )
 
@@ -133,7 +134,7 @@ func TestNativeRecordingPublication(t *testing.T) {
 					}
 				}
 				// The same Start is idempotent during the old spool cleanup.
-				result, err := m.start(context.Background(), r.session, r.binding, "", nil)
+				result, err := m.start(context.Background(), r.session, r.binding, fogcast.RecordingSource{}, nil)
 				if err != nil || result.State != "failed" || result.ID != id {
 					t.Fatalf("repeated start = %+v, %v", result, err)
 				}

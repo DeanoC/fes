@@ -142,6 +142,20 @@ Error De25HpsWindow::Check()
  return error;
 }
 
+Error De25HpsWindow::DuplicateForCapture(int* fd)
+{
+ if (!fd) return {ErrorCode::invalid_request, "DE25 capture window needs an output", "capture"};
+ *fd = -1;
+ std::lock_guard<std::mutex> lock(mutex_);
+ if (window_ < 0 || poisoned_) return Refused("no usable window is open");
+ De25WindowGrant grant;
+ const Error info = operations_.Info(window_, &grant);
+ if (!info.ok()) return info;
+ const Error valid = Validate(grant, false);
+ if (!valid.ok()) return valid;
+ return operations_.DuplicateForCapture(window_, fd);
+}
+
 Error De25HpsWindow::Release()
 {
  std::lock_guard<std::mutex> lock(mutex_);
@@ -297,6 +311,11 @@ Error De25KernelWindowOwner::Info(int window, De25WindowGrant* out)
  out->fault = raw.fault;
  out->build_id = raw.build_id;
  return {};
+}
+
+Error De25KernelWindowOwner::DuplicateForCapture(int window, int* fd)
+{
+ return kernel_.Duplicate(window, fd);
 }
 
 Error De25KernelWindowOwner::Grant(int window, std::uint64_t offset, std::uint64_t bytes, int* range)
