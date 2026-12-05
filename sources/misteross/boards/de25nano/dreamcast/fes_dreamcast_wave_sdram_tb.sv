@@ -29,10 +29,14 @@ module fes_dreamcast_wave_sdram_tb;
         .activates(), .columns(), .pin_cs_n(), .pin_ras_n(), .pin_cas_n(),
         .pin_we_n(), .pin_dq_oe(), .pin_dqm()
     );
-    always @(posedge sdram_clk) if (req_valid && req_ready) begin
-        assert (req_addr < 23'h20000);
-        if (req_write) writes <= writes + 1;
-        else reads <= reads + 1;
+    always @(posedge sdram_clk) if (!sdram_reset) begin
+        // The Dreamcast board wiring holds these unused row pins low.
+        assert (board.p_a[12:11] == 0);
+        if (req_valid && req_ready) begin
+            assert (req_addr < 23'h20000);
+            if (req_write) writes <= writes + 1;
+            else reads <= reads + 1;
+        end
     end
 
     task automatic access(input bit wr, input logic [20:2] addr,

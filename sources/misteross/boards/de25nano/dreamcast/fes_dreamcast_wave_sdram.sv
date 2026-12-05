@@ -49,6 +49,16 @@ module fes_dreamcast_wave_sdram (
     assign started = !reset && idle && initialized && valid;
     assign done = !reset && host_state == RETURN;
 
+    // The local state machines own reset, not the input of the sampling
+    // flops. The controller's initialization keeps both sides idle while
+    // the two-stage samplers settle after power-up or reset.
+    always_ff @(posedge clk) begin
+        reply_sync <= {reply_sync[0], reply_level};
+        initialized_sync <= {initialized_sync[0], phy_initialized};
+    end
+    always_ff @(posedge sdram_clk)
+        request_sync <= {request_sync[0], request_level};
+
     always_ff @(posedge clk) begin
         if (started) begin
             line_q <= lines[word_address[8:5]];
@@ -62,12 +72,8 @@ module fes_dreamcast_wave_sdram (
         if (reset) begin
             host_state <= IDLE;
             request_level <= 0;
-            reply_sync <= 0;
-            initialized_sync <= 0;
             valid_lines <= 0;
         end else begin
-            reply_sync <= {reply_sync[0], reply_level};
-            initialized_sync <= {initialized_sync[0], phy_initialized};
             case (host_state)
                 IDLE: if (started) begin
                     saved_word <= word_address;
@@ -111,10 +117,8 @@ module fes_dreamcast_wave_sdram (
     always_ff @(posedge sdram_clk) begin
         if (sdram_reset) begin
             sd_state <= SD_IDLE;
-            request_sync <= 0;
             reply_level <= 0;
         end else begin
-            request_sync <= {request_sync[0], request_level};
             case (sd_state)
                 SD_IDLE: if (request_sync[1] && phy_initialized) begin
                     active_line <= saved_word[20:5];

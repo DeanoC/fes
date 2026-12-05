@@ -267,9 +267,11 @@ def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, boa
                 memory_done="loader_ready || (sdram_done && sdram_loader_owner)",
                 memory_idle="idle && sdram_idle",
             )
+            # The loader registers SDRAM readiness into running and drops it
+            # if either memory stops. Do not send the raw wave PHY status to
+            # the entire console's reset tree.
             loader_ready = "boot_memory_ready"
             loader_data = "sdram_loader_owner && sdram_done ? sdram_rdata : vram_rdata"
-            machine_ports["reset"] = "reset || memory_reset || !boot_memory_ready || !running"
         text += instance(LOADER, "boot_loader", {
             "clk": "clk", "reset": "reset", "memory_reset": "memory_reset",
             "memory_ready": loader_ready, "memory_fault": "vram_fault",
@@ -461,6 +463,9 @@ def board_top(directory, core, extras, vendor, *, managed=False, live_video=Fals
         text += """
     wire wave_reset_n, dram_dq_oe;
     wire [15:0] dram_dq_o;
+    wire [12:0] wave_dram_address;
+    // The 2 MiB aperture and the initialization commands never use A11/12.
+    assign DRAM_ADDR = {2'b0, wave_dram_address[10:0]};
     assign DRAM_DQ = dram_dq_oe ? dram_dq_o : 16'bz;
     fes_de25_top_reset wave_reset (
         .clk(CLOCK0_50), .ninit_done(ninit_done), .pll_locked(pll_locked), .reset_n(wave_reset_n)
@@ -473,9 +478,10 @@ def board_top(directory, core, extras, vendor, *, managed=False, live_video=Fals
             **{name: "sdram_" + name for name in SDRAM_PHY if name not in ("phy_initialized", "phy_busy")},
             "stop": "1'b0", "busy": "sdram_phy_busy",
             **{role: "DRAM_" + pin for role, pin in (
-                ("dram_clk", "CLK"), ("dram_cke", "CKE"), ("dram_addr", "ADDR"), ("dram_ba", "BA"),
+                ("dram_clk", "CLK"), ("dram_cke", "CKE"), ("dram_ba", "BA"),
                 ("dram_cs_n", "CS_n"), ("dram_ras_n", "RAS_n"), ("dram_cas_n", "CAS_n"), ("dram_we_n", "WE_n"))},
-            "dram_dqm": "{DRAM_UDQM, DRAM_LDQM}", "dq_i": "DRAM_DQ", "dq_o": "dram_dq_o", "dq_oe": "dram_dq_oe",
+            "dram_addr": "wave_dram_address", "dram_dqm": "{DRAM_UDQM, DRAM_LDQM}",
+            "dq_i": "DRAM_DQ", "dq_o": "dram_dq_o", "dq_oe": "dram_dq_oe",
         }, " #(.CLK_PS(20000), .BURST(8))")
     for name, spec in extras.items():
         if name.startswith(("axi_", "host_")):

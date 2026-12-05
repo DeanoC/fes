@@ -416,22 +416,23 @@ class AffectedTests(unittest.TestCase):
                                  {'parent', 'fpga'})
 
     def test_shared_sdram_controller_selects_its_bench_and_consumers(self):
-        # Since #2451 S2 the DE10 RAM tester compiles fes_sdram through its
-        # DE10 PHY, and since S3 the managed DE25 tester through its DE25
-        # PHY, so a change runs the bench and each tester that compiles it,
-        # and only the files the DE10 producer reads are in its source closure.
+        # The DE10 and managed DE25 testers use their respective PHYs.
+        # Dreamcast uses the DE25 PHY directly and tests it with the shared
+        # chip model. Only the DE10 sources belong to the DE10 producer.
         import json
         closures = json.loads((Path(__file__).resolve().parents[1] /
                                'sources/misteross/scripts/source_closures.json').read_text())
         self.assertEqual(plan(['sources/misteross/cores/fes-common/rtl/sdram/fes_sdram.v'])['cores'],
-                         ['de25-ramtest', 'ramtest', 'sdram'])
-        for path in ('cores/fes-common/rtl/sdram/fes_sdram_de25.v',
-                     'cores/fes-common/rtl/sdram/fes_sdram_de25_avalon.v'):
-            with self.subTest(path=path):
-                self.assertEqual(plan(['sources/misteross/' + path])['cores'], ['de25-ramtest', 'sdram'])
+                         ['de25-ramtest', 'ramtest', 'sdram', 'sh4'])
+        for name, cores in (
+                ('rtl/sdram/fes_sdram_de25.v', ['de25-ramtest', 'sdram', 'sh4']),
+                ('rtl/sdram/fes_sdram_de25_avalon.v', ['de25-ramtest', 'sdram']),
+                ('sim/sdram/fes_sdram_chip.v', ['ramtest', 'sdram', 'sh4']),
+                ('sim/sdram/fes_sdram_bench.v', ['ramtest', 'sdram', 'sh4'])):
+            with self.subTest(name=name):
+                self.assertEqual(plan(['sources/misteross/cores/fes-common/' + name])['cores'], cores)
         for path in ('cores/fes-common/rtl/sdram/fes_sdram_de10.v',
                      'cores/fes-common/rtl/sdram/parts.toml',
-                     'cores/fes-common/sim/sdram/fes_sdram_chip.v',
                      'cores/fes-common/sim/sdram/fes_sdram_tb.cpp'):
             with self.subTest(path=path):
                 self.assertEqual(plan(['sources/misteross/' + path])['cores'], ['ramtest', 'sdram'])
@@ -451,7 +452,10 @@ class AffectedTests(unittest.TestCase):
                      'scripts/sim_fes_ramtest.py', 'scripts/sim_fes_sdram.py',
                      'boards/de25nano/ramtest/managed/fes_de25_ramtest_standard.v',
                      'boards/de25nano/ramtest/sim.py', 'boards/de25nano/ramtest_managed/build.py',
-                     'boards/de25nano/ramtest_managed/test_build.py'}
+                     'boards/de25nano/ramtest_managed/test_build.py',
+                     'boards/de25nano/dreamcast/managed.py', 'boards/de25nano/dreamcast/signoff.py',
+                     'boards/de25nano/dreamcast/fes_dreamcast_wave_sdram.sv',
+                     'boards/de25nano/dreamcast/fes_dreamcast_wave_sdram_tb.sv'}
         for path in subprocess.check_output(['git', 'ls-files', '-z', '--', '.'], cwd=misteross).split(b'\0'):
             relative = path.decode()
             if (not relative or relative in consumers or relative.startswith(('cores/fes-common/rtl/sdram/',
@@ -463,7 +467,7 @@ class AffectedTests(unittest.TestCase):
             text = (misteross / relative).read_text(errors='replace')
             with self.subTest(consumer=relative):
                 self.assertNotIn('fes-common/rtl/sdram', text)
-                self.assertNotRegex(text, r'\bfes_sdram(_de10)?\s*(#|\()')
+                self.assertNotRegex(text, r'\bfes_sdram(_de10|_de25|_de25_avalon)?\s*(#|\()')
 
     def test_de25_x87_sources_and_regressions_select_only_their_simulation(self):
         for path in ('boards/de25nano/x87/build.py',

@@ -72,8 +72,8 @@ NATIVE_AICA_WRAPPERS = {
 }
 NATIVE_AICA_SOURCES = ('fes_aica_boot.sv', 'fes_aica_boot_io.sv', 'fes_aica_arm_boot.sv')
 SDRAM_WRAPPERS = {
-    'dreamcast/de25nano_dreamcast.sv': '0d877eafc78157a90c8ddeef39f5f453375b4b01a9ac42dfd527db049dc9f469',
-    'dreamcast/fes_de25_dreamcast_system.sv': '04bfa8ffd9f538df730d07def08e4486131468875a8f4788f3ae38133c7a94cf',
+    'dreamcast/de25nano_dreamcast.sv': '6d814b4b5ed1e424eb9d0a2784bc540127f2885c79c56bafdbc535d9ef079ec6',
+    'dreamcast/fes_de25_dreamcast_system.sv': '2a549c6dc7369ecb50a3b00cddd36934df0cefda9f25856e3647140082f9ff2a',
 }
 SDRAM_RESET = GUEST + 'wave_reset|sync_regs[0]'
 SDRAM_BRIDGE = GUEST + 'console|wave_memory|'
@@ -334,7 +334,9 @@ def bindings(directory):
 
 def sdram_timing(reports):
     dq = {f'DRAM_DQ[{i}]' for i in range(16)}
-    outputs = dq | {f'DRAM_{bus}[{i}]' for bus, width in [('ADDR', 13), ('BA', 2), ('CS_n', 2)]
+    # A11/A12 are wired to zero in the hash-bound board wrapper. The SDC
+    # still covers the entire pinout. All driven outputs must show paths.
+    outputs = dq | {f'DRAM_{bus}[{i}]' for bus, width in [('ADDR', 11), ('BA', 2), ('CS_n', 2)]
                     for i in range(width)}
     outputs |= {'DRAM_CKE', 'DRAM_RAS_n', 'DRAM_CAS_n', 'DRAM_WE_n', 'DRAM_LDQM', 'DRAM_UDQM'}
     phases = ('sdram_input', 'sdram_output', 'sdram_request', 'sdram_reply')
@@ -353,8 +355,8 @@ def sdram_timing(reports):
                     'unexpected AICA SDRAM output path')
             seen.add(target)
         else:
-            require(source.startswith(SDRAM_BRIDGE) and target.startswith(SDRAM_BRIDGE) and launch != latch and
-                    (launch == BUS if phase == 'sdram_request' else latch == BUS),
+            require(source.startswith(SDRAM_BRIDGE) and target.startswith(SDRAM_BRIDGE) and
+                    (launch, latch) == ((BUS, REF) if phase == 'sdram_request' else (REF, BUS)),
                     'unexpected AICA SDRAM bridge path')
             seen.add(target)
         value = a.number(slack, phase + ' ' + kind)
