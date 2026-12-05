@@ -93,28 +93,32 @@ bool RequiresFesGamepad(const CoreDescriptor& descriptor)
 	return false;
 }
 
-bool Zx81CaptureDirectory(const std::string& path, std::string* directory)
+std::string Zx81CaptureDirectoryError(const std::string& path, std::string* directory)
 {
 	if (path.empty() || path.size() > 4095 || path.find('\0') != std::string::npos)
-		return false;
+		return "invalid path length or embedded NUL";
 	const std::size_t slash = path.rfind('/');
 	if (slash == std::string::npos || path.substr(slash + 1) != "program.p")
-		return false;
+		return "invalid filename";
 	const std::string parent = path.substr(0, slash);
 	const std::size_t parent_slash = parent.rfind('/');
 	const std::string name = parent.substr(parent_slash == std::string::npos ? 0 : parent_slash + 1);
 	const std::string prefix = "fogcast-zx81-tape-";
 	if (name.compare(0, prefix.size(), prefix) != 0)
-		return false;
+		return "invalid directory prefix";
 	char resolved[PATH_MAX];
-	if (realpath(parent.c_str(), resolved) == nullptr || parent != resolved)
-		return false;
+	if (realpath(parent.c_str(), resolved) == nullptr)
+		return "realpath failed (errno " + std::to_string(errno) + ")";
+	if (parent != resolved)
+		return "directory path is not canonical";
 	struct stat info;
-	if (stat(parent.c_str(), &info) != 0 || !S_ISDIR(info.st_mode) ||
-		info.st_uid != geteuid() || (info.st_mode & 0777) != 0700)
-		return false;
+	if (stat(parent.c_str(), &info) != 0)
+		return "stat failed (errno " + std::to_string(errno) + ")";
+	if (!S_ISDIR(info.st_mode)) return "not a directory";
+	if (info.st_uid != geteuid()) return "directory owner mismatch";
+	if ((info.st_mode & 0777) != 0700) return "directory permissions are not 0700";
 	*directory = parent;
-	return true;
+	return {};
 }
 
 bool HasMenu(const CoreDescriptor& descriptor) {
@@ -150,6 +154,13 @@ bool HasNativeVideoSocket(const CoreDescriptor& descriptor)
 	return false;
 }
 } // namespace
+
+#if defined(MISTER_RUNTIME_TESTING)
+std::string Zx81CaptureDirectoryErrorForTest(const std::string& path, std::string* directory)
+{
+	return Zx81CaptureDirectoryError(path, directory);
+}
+#endif
 
 // Kit software packing reads the records from this section of the stripped binary.
 #if defined(__ELF__)
@@ -1664,8 +1675,9 @@ Error NativeHardware::CaptureZx81Tape(const std::string& path)
 	if (driver == nullptr || !driver->TapeWriteCapable())
 		return {ErrorCode::unsupported_interface, "ZX81 tape save is inactive", "request"};
 	std::string directory;
-	if (!Zx81CaptureDirectory(path, &directory))
-		return {ErrorCode::invalid_request, "invalid ZX81 tape capture destination", "request"};
+	const std::string destination_error = Zx81CaptureDirectoryError(path, &directory);
+	if (!destination_error.empty())
+		return {ErrorCode::invalid_request, "invalid ZX81 tape capture destination: " + destination_error, "request"};
 	std::vector<unsigned char> bytes;
 	Error error = driver->CaptureZx81Tape(clock_, Deadline(clock_, timeouts_.media_io_ms), &bytes);
 	if (!error.ok()) return error;
