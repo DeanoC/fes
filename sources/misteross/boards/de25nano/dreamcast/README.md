@@ -68,6 +68,18 @@ both images and the cleared result word. After launch, JTAG can read firmware
 and work RAM. The readback guest writes `0x44435244` to SH-4 address
 `0xac040000` after its RAM, flash, VRAM and PVR table checks pass.
 
+For a clean stock boot, call `de25dreamcast::clear_work_ram` on the claimed
+master before launch. The full-word `CLR!` command at offset `0x08` clears
+only bank B `0x01000000–0x01ffffff`. Offset `0x18` reports `0x57524100` plus
+the clear state (`0` idle, `1` busy, `2` complete, `3` failed). The loader
+waits for the last DDR write response, ignores launch during the clear and
+rejects launch after a failed clear. A new successful clear can recover
+from an interruption once DDR is ready again. Do not reconfigure the FPGA
+between clearing or verifying work RAM and starting the stock guest.
+
+Use `make test-wram-clear` to check the full range through the board's AXI
+adapter, including launch fencing, interruption and retry.
+
 Use `make test-loader` to exercise staging, reset release, and the guest result
 through the board loader and the simulated LPDDR4 interface. It withdraws
 Avalon requests after AXI accepts a write or read address, checks that the next
@@ -122,7 +134,7 @@ Changed rows and unreviewed findings block package export.
 Set `MANAGED_GDROM=1 MANAGED_LIVE_VIDEO=1` on `make fit-managed` to enable
 the Dreamcast viewport in the managed 720p HDMI raster. The guest framebuffer
 appears at its native 640-pixel width. The 480-line progressive RGB565 layout
-is displayed directly. The 238- or 240-line RGB565 and XRGB8888 field layouts
+is displayed directly. The 238- to 240-line RGB565 and XRGB8888 field layouts
 repeat each selected field line vertically, with unused lines left black.
 XRGB8888 retains all eight bits of each color channel. The viewport samples
 the guest scanout base and format once per HDMI frame and uses two line
@@ -136,9 +148,31 @@ the guest. It fetches up to eight 32-byte beats per turn and alternates
 with waiting guest reads between bursts. Each burst stays within a
 256-byte block and decodes each beat into the selected linear VRAM bank.
 Guest writes retain their original path. Run `make test-live-video` for
-a full-raster check of progressive RGB565, the doubled RGB565 field, and
+a full-raster check of progressive RGB565, 238- and 239-line RGB565 fields, and
 both XRGB8888 fields with delayed memory responses, continuous guest
 read traffic, and framebuffer flips.
+
+After fabric reset, the 239-line scanout gate is off until the guest enables
+a 239-line framebuffer. It turns off when the guest disables the framebuffer
+or picks another height. The PVR's display registers, guest VBlank interrupts,
+and other scanout modes are unchanged.
+
+For a boot comparison on one fitted package, use `gdrom-hps` with
+`--disable-scanout-239`, `--enable-scanout-239`, or `--demand-scanout-239`
+on the leased HPS after loading the package and before releasing the guest.
+The selected policy survives guest stop and ignores writes during a run.
+`--video-boot-report` records the first enabled 239-line request and first
+accepted scanout field separately, even if the early register history fills.
+
+Run `gdrom-hps --video-boot-report` while the guest is running. It reports
+the first 16 applied writes to `FB_R_CTRL` and `FB_R_SIZE`, including repeated
+values, with both registers' resulting values, Holly ticks, and cumulative
+VBlank-in/out IRQ counts. The summary includes the last interrupt tick and
+whether any later writes were omitted. The write mask uses bit 0 for control
+and bit 1 for size. Counts wrap at 16 bits in the summary and 15 bits in
+each row. Ticks are 32-bit at 100 MHz. The trace resets on the next guest
+start and must be read without another trace-selector client running. The
+ordinary GD-ROM and AICA service can run concurrently.
 
 ## Headless GDI boot
 
@@ -149,12 +183,18 @@ at `0x20010400`. Platform Designer crosses the MMIO transactions into the
 updates the drive interrupt, and presents one G1 DMA word at a time.
 The host advances the mounted image only after Holly accepts the word.
 Device reset discards staged DMA data and keeps the disc mounted.
-The same mailbox serves the AICA startup and disconnected modem registers
-used by the retail BIOS. The board supplies the headless PVR and RTC ticks.
+The same mailbox serves the AICA wave RAM, ARM reset, sample timers and
+disconnected modem registers. The HPS diagnostic interprets ARM-state sound
+code from shared wave RAM. The always-available wave RAM asserts the AICA DMA
+request while the mailbox acknowledges each G2 word separately. The host
+advances overdue ARM and timer work in short slices so it can still service
+the GD-ROM mailbox between slices. This path does not synthesize sound. The
+board supplies the headless PVR and RTC ticks.
 
 `make test-gdrom-mailbox` drives the Verilated endpoint from the same
 GDI reader used in the diagnostic service and checks PIO and DMA sector
-reads after an interrupted transfer. Use `make gdrom-hps HPS_CXX=/path/to/aarch64-g++`
+reads after an interrupted transfer and ARM reset and restart through the
+mailbox. Use `make gdrom-hps HPS_CXX=/path/to/aarch64-g++`
 with the DE25 SDK to build the static Linux service. Pass `--no-disc` to
 serve the BIOS menu with an empty drive while still servicing AICA and G2.
 

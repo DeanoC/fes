@@ -9,8 +9,11 @@ module fes_dreamcast_gdrom (
     input  logic [31:0] trace_bus_address, trace_bus_rdata,
     input  logic [95:0] trace_c2dma,
     input  logic [4:0] trace_render,
+    input  logic [3:0] trace_video_events,
+    input  logic [31:0] trace_fb_control, trace_fb_size,
     input  logic scanout_latch, scanout_field,
     input  logic [23:0] scanout_address,
+    output logic scanout_239_enable,
     input  logic [5:0] host_address,
     input  logic host_read, host_write,
     input  logic [3:0] host_byteenable,
@@ -119,8 +122,101 @@ module fes_dreamcast_gdrom (
             profile_snapshot <= {{7'b0,last_address}, scan_tick, scan_seq, completed};
     end
 
+    // Bits [1:0] denote applied FB_R_CTRL/FB_R_SIZE writes, [3:2] VBlank
+    // out/in IRQ pulses. Keep the first mode writes, even repeated values,
+    // so the host cannot miss a transient mode between polls.
+    logic [15:0] vblank_in_count, vblank_out_count;
+    logic [31:0] vblank_in_tick, vblank_out_tick;
+    logic [4:0] boot_length, boot_committed_length;
+    logic boot_full;
+    // Keep this small diagnostic bank in logic. The slot/value/strobe stage
+    // separates reset-sensitive capture state from the bank's write inputs.
+    (* ramstyle = "logic" *) logic [127:0] boot_history [0:15];
+    (* preserve *) logic boot_pending;
+    (* preserve *) logic [3:0] boot_pending_slot;
+    (* preserve *) logic [127:0] boot_pending_value;
+    logic [4:0][31:0] boot_snapshot;
+    localparam logic [1:0] SCANOUT_239_ON_DEMAND = 2'd2;
+    logic [1:0] scanout_239_mode;
+    logic guest_239_active, saw_239_request, saw_239_latch;
+    logic [15:0] first_239_request_vblank, first_239_latch_vblank;
+    wire guest_239_request = running && trace_fb_control[0] && trace_fb_size[19:10] == 10'd238;
+    assign scanout_239_enable = scanout_239_mode == 2'd1 ||
+                                (scanout_239_mode == SCANOUT_239_ON_DEMAND && guest_239_active);
+    // Reset invalidates every history slot via boot_length. Do not feed the
+    // fabric reset into the RAM write logic: any write on the reset edge can
+    // only hit an unpublished slot and is unreachable after reset.
+    wire boot_history_write = running && was_running && (|trace_video_events[1:0]) && !boot_length[4];
+    always_ff @(posedge clk) begin
+        if (reset) scanout_239_mode <= SCANOUT_239_ON_DEMAND;
+        else if (!running && host_full_write && host_address == 'h30 &&
+                 (host_writedata & 32'hffff_fffc) == 32'h5649_4400 && host_writedata[1:0] != 2'd3)
+            scanout_239_mode <= host_writedata[1:0];
+
+        // The PVR descriptor and scanout reader are in the same clock domain.
+        // Register the guest's request before it reaches framebuffer fetch.
+        guest_239_active <= !reset && guest_239_request;
+        if (reset || (running && !was_running)) begin
+            saw_239_request <= 0;
+            saw_239_latch <= 0;
+            first_239_request_vblank <= 0;
+            first_239_latch_vblank <= 0;
+        end else begin
+            if (guest_239_request && !saw_239_request) begin
+                saw_239_request <= 1;
+                first_239_request_vblank <= vblank_in_count;
+            end
+            if (guest_239_request && scanout_latch && !saw_239_latch) begin
+                saw_239_latch <= 1;
+                first_239_latch_vblank <= vblank_in_count;
+            end
+        end
+
+        if (reset || (running && !was_running)) begin
+            vblank_in_count <= 0;
+            vblank_out_count <= 0;
+            vblank_in_tick <= 0;
+            vblank_out_tick <= 0;
+            boot_length <= 0;
+            boot_committed_length <= 0;
+            boot_full <= 0;
+        end else begin
+            boot_committed_length <= boot_length;
+            if (running) begin
+                if (trace_video_events[2]) begin
+                    vblank_in_count <= vblank_in_count + 1'b1;
+                    vblank_in_tick <= ticks;
+                end
+                if (trace_video_events[3]) begin
+                    vblank_out_count <= vblank_out_count + 1'b1;
+                    vblank_out_tick <= ticks;
+                end
+                if (|trace_video_events[1:0]) begin
+                    if (boot_history_write) boot_length <= boot_length + 1'b1;
+                    else boot_full <= 1;
+                end
+            end
+        end
+        // The last counted event commits on this snapshot edge, before
+        // the host can read any of its words.
+        if (reset) boot_snapshot <= '0;
+        else if (select_trace && host_writedata[7:0] == 8'ha1)
+            boot_snapshot <= {ticks, vblank_out_tick, vblank_in_tick, vblank_in_count, vblank_out_count,
+                              24'b0, running, scanout_239_enable, boot_full, boot_length};
+    end
+
+    always_ff @(posedge clk) begin
+        boot_pending <= boot_history_write;
+        if (boot_history_write) begin
+            boot_pending_slot <= boot_length[3:0];
+            boot_pending_value <= {trace_fb_size, trace_fb_control,
+                vblank_in_count[14:0], vblank_out_count[14:0], trace_video_events[1:0], ticks};
+        end
+        if (boot_pending) boot_history[boot_pending_slot] <= boot_pending_value;
+    end
+
     always_comb
-        case (trace_index)
+        casez (trace_index)
             8'h88: selected_trace = c2_snapshot[31:0];
             8'h89: selected_trace = c2_snapshot[63:32];
             8'h8a: selected_trace = c2_snapshot[95:64];
@@ -128,6 +224,13 @@ module fes_dreamcast_gdrom (
             8'h90,8'h91,8'h92,8'h93,8'h94,8'h95,8'h96,8'h97,8'h98:
                 selected_trace = profile_snapshot[trace_index[3:0]];
             8'h99: selected_trace = 32'h50524631; // PRF1
+            8'ha0: selected_trace = 32'h56425431; // VBT1
+            8'ha1, 8'ha2, 8'ha3, 8'ha4, 8'ha5:
+                selected_trace = boot_snapshot[trace_index[2:0] - 3'd1];
+            8'ha6: selected_trace = {27'b0, scanout_239_enable, saw_239_latch, saw_239_request, scanout_239_mode};
+            8'ha7: selected_trace = {first_239_request_vblank, first_239_latch_vblank};
+            8'b11??????: selected_trace = {1'b0, trace_index[5:2]} < boot_committed_length
+                ? boot_history[trace_index[5:2]][{trace_index[1:0],5'b0} +: 32] : '0;
             default: selected_trace = trace_data;
         endcase
 

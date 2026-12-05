@@ -12,6 +12,7 @@ module fes_dreamcast_pvr_display (
     output logic        pixel_tick, hblank, vblank, hsync, vsync, field_number,
     output logic [9:0]  raster_x, raster_y,
     output logic        irq_vblank_in, irq_vblank_out, irq_hblank,
+    output logic [1:0]  fb_read_write,
     output logic [31:0] fb_read_control, fb_read_size, video_control, scaler_control,
     output logic [23:0] fb_read_address, border_color,
     output logic [9:0]  video_start_x, video_start_y
@@ -93,6 +94,9 @@ module fes_dreamcast_pvr_display (
         endcase
 
         write_pending <= !reset && reg_valid && reg_selected && reg_wstrb == 4'hf;
+        // Align the trace pulse with the updated read-mode registers.
+        fb_read_write <= {!reset && write_pending && write_slot == FB_R_SIZE,
+                          !reset && write_pending && write_slot == FB_R_CTRL};
         if (reg_valid && reg_wstrb == 4'hf) begin
             write_slot <= reg_slot;
             write_data <= reg_wdata;

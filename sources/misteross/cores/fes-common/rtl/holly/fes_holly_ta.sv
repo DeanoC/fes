@@ -68,6 +68,8 @@ module fes_holly_ta (
     // source-alpha / inverse-source-alpha into the primary tile buffer.
     assign texture_mode = ((list == 2 && (words[2] & 32'hfff8_1000) == 32'h9490_0000 &&
                             ((words[0] & 32'h0003_00ff) inside {32'h28, 32'h0a, 32'h0e})) ||
+                           (list == 4 && ((words[2] & 32'hfff8_1000) inside {32'h9490_0000, 32'h2090_0000}) &&
+                            (words[0] & 32'h0003_00ff) == 32'h0a) ||
                            (list == 0 && (words[2] & 32'hfff8_1000) == 32'h2088_0000 &&
                             (words[0] & 32'h0003_00ff) == 32'h0a)) &&
                           (words[1][31:29] inside {3'd4, 3'd6}) &&

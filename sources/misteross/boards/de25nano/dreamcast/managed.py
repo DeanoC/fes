@@ -217,6 +217,10 @@ def build(args, scanout, archive, output):
         with menu.controlled_environment(env):
             scanout, selected, combined, hps, display, local = prepare(
                 scanout, output, archive, revision, args.seed, package_build_id=build_identity(record), gdrom=args.gdrom, live_video=args.live_video)
+            if args.package:
+                # Reject stale exact wrapper bindings before spending a Pro slot
+                # on fitting. The fitted database is still checked at signoff.
+                signoff.verify_wrappers(local.parent, gdrom=args.gdrom, live_video=args.live_video)
             (output / "build-inputs.json").write_bytes(record)
             (output / "execution.json").write_text(json.dumps(execution, indent=2, sort_keys=True) + "\n")
             version = identities["quartus"].split(" sha256:")[0]

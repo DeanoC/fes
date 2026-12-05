@@ -39,11 +39,15 @@ module fes_holly_triangle (
     (* multstyle = "dsp" *) numerator_t depth_product [3];
     numerator_t depth_numerator;
 
-    logic [80:0] quotient;
+    logic [81:0] quotient;
     logic [34:0] remainder;
-    logic [35:0] shifted_remainder, trial_remainder;
-    logic [6:0] divide_bit;
-    logic quotient_bit, negative;
+    logic [36:0] three_areas, shifted_remainder;
+    logic [37:0] trial_one, trial_two, trial_three;
+    wire unused_carries = &{1'b0, trial_one[36:35], trial_two[36:35], trial_three[36:35]};
+    logic [5:0] divide_step;
+    logic [1:0] quotient_digit;
+    logic [34:0] next_remainder;
+    logic negative;
     plane_t signed_quotient, depth_row, depth_value, depth_dx, depth_dy, next_row_depth;
     logic advance, new_row;
 
@@ -66,10 +70,28 @@ module fes_holly_triangle (
     // Q12 coefficients each truncate toward zero. Saturate after interpolation.
     assign fragment_depth = depth_value[80] ? 32'b0 :
                             (|depth_value[79:44] ? 32'hffff_ffff : depth_value[43:12]);
-    assign shifted_remainder = {remainder, quotient[80]};
-    assign trial_remainder = shifted_remainder - {1'b0, area[40:6]};
-    assign quotient_bit = !trial_remainder[35];
-    assign signed_quotient = negative ? -plane_t'(quotient) : plane_t'(quotient);
+    // Restoring radix four. The numerator has one leading zero, which
+    // permits 41 identical steps for the signed 81-bit coefficient.
+    assign shifted_remainder = {remainder, quotient[81:80]};
+    assign trial_one = {1'b0, shifted_remainder} - {3'b0, area[40:6]};
+    assign trial_two = {1'b0, shifted_remainder} - {2'b0, area[40:6], 1'b0};
+    assign trial_three = {1'b0, shifted_remainder} - {1'b0, three_areas};
+    always_comb begin
+        if (!trial_three[37]) begin
+            quotient_digit = 3;
+            next_remainder = trial_three[34:0];
+        end else if (!trial_two[37]) begin
+            quotient_digit = 2;
+            next_remainder = trial_two[34:0];
+        end else if (!trial_one[37]) begin
+            quotient_digit = 1;
+            next_remainder = trial_one[34:0];
+        end else begin
+            quotient_digit = 0;
+            next_remainder = shifted_remainder[34:0];
+        end
+    end
+    assign signed_quotient = negative ? -plane_t'(quotient[80:0]) : plane_t'(quotient[80:0]);
 
     // While the depth divider is busy, find each half-plane's transition
     // on all 32 scanlines. At x, probe is negative inside the prefix:
@@ -210,14 +232,15 @@ module fes_holly_triangle (
             depth_numerator <= depth_product[0] + depth_product[1] + depth_product[2];
         if (state == DIVIDE_LOAD) begin
             negative <= depth_numerator[68];
-            quotient <= {(depth_numerator[68] ? -depth_numerator : depth_numerator), 12'b0};
+            quotient <= {1'b0, (depth_numerator[68] ? -depth_numerator : depth_numerator), 12'b0};
+            three_areas <= {2'b0,area[40:6]} + {1'b0,area[40:6],1'b0};
             remainder <= 0;
-            divide_bit <= 80;
+            divide_step <= 40;
         end
         if (state == DIVIDE) begin
-            quotient <= {quotient[79:0], quotient_bit};
-            remainder <= quotient_bit ? trial_remainder[34:0] : shifted_remainder[34:0];
-            divide_bit <= divide_bit - 1'b1;
+            quotient <= {quotient[79:0], quotient_digit};
+            remainder <= next_remainder;
+            divide_step <= divide_step - 1'b1;
         end
         if (state == DIVIDE_SAVE) begin
             case (coefficient)
@@ -270,8 +293,8 @@ module fes_holly_triangle (
                 end
                 DEPTH_PRODUCTS: state <= skip_depth ? WALK : DEPTH_SUM;
                 DEPTH_SUM: state <= DIVIDE_LOAD;
-                DIVIDE_LOAD: state <= DIVIDE;
-                DIVIDE: if (divide_bit == 0)
+                DIVIDE_LOAD: state <= depth_numerator == 0 ? DIVIDE_SAVE : DIVIDE;
+                DIVIDE: if (divide_step == 0)
                     state <= DIVIDE_SAVE;
                 DIVIDE_SAVE: begin
                     coefficient <= coefficient + 1'b1;

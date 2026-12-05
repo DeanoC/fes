@@ -54,7 +54,10 @@ public:
             return true;
 
         drive_.tick(cycle);
-        while (sample_ < sample) {
+        // Keep servicing the shared mailbox if the HPS falls behind. Pay
+        // off ARM/timer debt in small slices without skipping sample ticks.
+        constexpr unsigned samples_per_poll = 8;
+        for (unsigned budget = samples_per_poll; budget && sample_ < sample; --budget) {
             aica_.tick();
             ++sample_;
         }
@@ -78,7 +81,8 @@ public:
             const uint8_t mask = request & 0xf;
             const uint32_t data = write ? io.read(WriteData) : 0;
             const bool accepted = g2 ? (aica_.access(address, pio, write, mask, data, reply) ||
-                                        (pio && modem_.access(cycle, address, write, mask, data, reply))) :
+                                        (pio && modem_.access(cycle, address, write, mask, data, reply)) ||
+                                        empty_g2_expansion_access(address, pio, reply)) :
                                        drive_.access(address, cycle, mask, write, data, reply);
             if (!accepted) {
                 std::fprintf(stderr, "Unsupported %s %s at %08x (mask %x)\n",

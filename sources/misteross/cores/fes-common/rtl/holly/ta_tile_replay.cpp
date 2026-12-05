@@ -121,6 +121,8 @@ int main(int argc, char** argv) {
         tile.texture_invalidate = 0;
         tile.texture_write = 0;
         tile.texture_write_word = 0;
+        tile.punch_through = 0;
+        tile.alpha_ref = 0xff;
         tile.clk = 0;
         tile.reset = 1;
         tile.cmd_valid = 0;

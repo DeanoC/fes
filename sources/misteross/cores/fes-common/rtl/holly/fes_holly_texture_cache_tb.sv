@@ -2,9 +2,13 @@
 module fes_holly_texture_cache_tb;
     logic clk = 0, reset = 1, invalidate_all = 0, write_valid = 0;
     logic [24:2] write_word = 0;
+    logic [2:0] write_span = 0;
     logic request_valid = 0, request_ready, response_valid, read_valid, read_ready = 0;
     logic [22:1] request_address = 0;
     logic [15:0] response_data;
+    logic request_quad = 0;
+    logic [3:1][3:0] request_adjacent = '0;
+    logic [3:1][15:0] response_adjacent;
     logic [28:0] read_address;
     logic [255:0] read_data = 0;
     always #5ns clk <= !clk;
@@ -34,6 +38,31 @@ module fes_holly_texture_cache_tb;
         @(negedge clk);
     endtask
 
+    task automatic gather(input bit expect_miss);
+        while (!request_ready) @(negedge clk);
+        request_valid = 1;
+        request_quad = 1;
+        request_address = 22'd5;
+        request_adjacent = {4'd15, 4'd7, 4'd2};
+        @(negedge clk);
+        request_valid = 0;
+        request_quad = 0;
+        request_adjacent = '0;
+        while (!response_valid && !read_valid) @(negedge clk);
+        assert (read_valid == expect_miss);
+        if (read_valid) begin
+            assert (read_address == 29'h04000000);
+            for (int i=0; i<16; ++i) read_data[16*i+:16] = 16'h1234 + 16'(i);
+            read_ready = 1;
+            @(negedge clk);
+            read_ready = 0;
+            while (!response_valid) @(negedge clk);
+        end
+        assert (response_data == 16'h1239);
+        assert (response_adjacent == {16'h1243, 16'h123b, 16'h1236});
+        @(negedge clk);
+    endtask
+
     initial begin
         #10000ns;
         $fatal(1, "Cache response timeout");
@@ -42,7 +71,8 @@ module fes_holly_texture_cache_tb;
         repeat (2) @(negedge clk);
         reset = 0;
         // Line addresses 0, 0x108 and 0x210 fold to indices 0, 0x100 and 0x200.
-        fetch(0, 'h1234, 1);
+        gather(1);
+        gather(0);
         fetch('h840, 'h5678, 1);
         fetch(8, 'h1111, 1);
         fetch(7, 'h1234, 0);
@@ -75,6 +105,67 @@ module fes_holly_texture_cache_tb;
         fetch(0, 'hdddd, 1);
         fetch('h1080, 'heeee, 1);
         fetch(8, 'hffff, 1);
+        // A row starting at halfword 15 and ending at halfword 46
+        // crosses five lines in the 32-bit aperture. Keep both neighbors.
+        fetch(8, 'hffff, 0);
+        for (int line = 2; line < 7; ++line)
+            fetch(21'(8*line), 16'hb000 + 16'(line), 1);
+        write_word = 23'(25'h100001e >> 2);
+        write_span = 4;
+        write_valid = 1;
+        @(negedge clk);
+        write_valid = 0;
+        write_span = 0;
+        fetch(0, 'hdddd, 0);
+        fetch('h30, 'hb006, 0);
+        for (int line = 1; line < 6; ++line)
+            fetch(21'(8*line), 16'hc000 + 16'(line), 1);
+
+        // A row completion in CHECK_HIT must not return the old texel.
+        request_address = 22'd80;
+        request_valid = 1;
+        @(negedge clk);
+        request_valid = 0;
+        @(negedge clk);
+        write_word = 23'(25'h100001e >> 2);
+        write_span = 4;
+        write_valid = 1;
+        @(negedge clk);
+        write_valid = 0;
+        write_span = 0;
+        assert (read_valid && !response_valid && read_address == 29'h040000a0);
+        read_data[15:0] = 16'h1fa1;
+        read_ready = 1;
+        @(negedge clk);
+        read_ready = 0;
+        wait (response_valid);
+        assert (response_data == 16'h1fa1);
+        @(negedge clk);
+
+        // A request issued with a committed write reads the old mask, but
+        // the next lookup must see the pending clear. Post another write
+        // in that cycle to make sure neither snoop loses its group.
+        request_address = 22'd80;
+        request_valid = 1;
+        write_word = 40;
+        write_valid = 1;
+        @(negedge clk);
+        request_valid = 0;
+        write_word = 48;
+        @(negedge clk);
+        write_valid = 0;
+        wait (read_valid);
+        @(negedge clk);
+        assert (!response_valid && read_address == 29'h040000a0);
+        read_data[15:0] = 16'h2fa2;
+        read_ready = 1;
+        @(negedge clk);
+        read_ready = 0;
+        wait (response_valid);
+        assert (response_data == 16'h2fa2);
+        @(negedge clk);
+        fetch('h30, 'hbeef, 1);
+
         // A sibling write after issue but before the returning beat forces
         // a retry. Check the high halfword in the final VRAM line as well.
         request_address = '1;

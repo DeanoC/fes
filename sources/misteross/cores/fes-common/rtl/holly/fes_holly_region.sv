@@ -12,7 +12,7 @@ module fes_holly_region (
     input logic [31:0] rdata,
     output logic clear_tile, draw, write_tile, done, fault,
     output logic [31:0] clear_argb, clear_depth,
-    output logic visibility, resolve,
+    output logic visibility, resolve, sorted_translucent, punch_through,
     output logic [26:0] primitive_tag,
     input logic raster_idle,
     output logic tag_read,
@@ -118,6 +118,8 @@ module fes_holly_region (
     assign resolve = state == DRAW && list_word == 1 && resolving;
     assign clear_tile = state == CLEAR;
     assign draw = state == DRAW || bg;
+    assign sorted_translucent = state == DRAW && drawing_sorted;
+    assign punch_through = state == DRAW && list_word == 5;
     assign write_tile = state == WRITEOUT;
     assign done = state == FINISH;
     assign fault = state == FAILED;
@@ -217,7 +219,7 @@ module fes_holly_region (
                 if (rdata[31:29] == 7) begin
                     object_ptr <= rdata[22:0];
                     if (rdata[28]) state <= scan ? SORT_DISPATCH : NEXT_LIST;
-                end else if (!rdata[31] && (list_word inside {1,3}) && (rdata[23:21] inside {1,3,4})) begin
+                end else if (!rdata[31] && (list_word inside {1,3,5}) && (rdata[23:21] inside {1,3,4})) begin
                     object_ptr <= object_ptr + 4;
                     mask_bits <= rdata[30:25];
                     skip <= rdata[23:21];
@@ -345,11 +347,14 @@ module fes_holly_region (
             NEXT_LIST: if (list_word == 1 && saw_opaque && !resolving) begin
                 resolving <= 1;
                 state <= TAG_START;
-            end else if (list_word == (six ? 5 : 4))
+            end else if (list_word == 4)
                 state <= no_writeout ? NEXT_REGION : WRITEOUT;
             else begin
                 resolving <= 0;
-                list_word <= list_word + 1'b1;
+                // In a six-word region the PT pointer is stored last, but
+                // its accepted fragments must set depth before transparency.
+                list_word <= list_word == 5 ? 3'd3 :
+                             list_word == 2 && six ? 3'd5 : list_word + 1'b1;
                 state <= POINTER;
             end
             TAG_START: if (raster_idle) begin

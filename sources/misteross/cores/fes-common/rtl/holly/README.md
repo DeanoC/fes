@@ -24,7 +24,7 @@ tile. Depth setup uses a shared iterative divider with 12 fractional bits.
 The walker adds the edge and depth increments per sample and waits for
 the tile buffer before issuing another covered fragment.
 
-Visibility depth-tests covered fragments and stores the winning parameter-block
+Visibility walks the covered span of each tile row, depth-tests its fragments, and stores the winning parameter-block
 address, vertex stride and triangle index in a 1,024-entry M20K tag buffer.
 Opaque resolve reads the tags in tile-row order. Each contiguous run of
 matching valid tags becomes a shading span. The region reader reuses the last
@@ -51,19 +51,46 @@ Each cleared region draws the background at the programmed reciprocal depth
 before traversing its object lists. The BIOS menu uses Gouraud shading to
 interpolate between the light top edge and the blue bottom edge.
 
+Textured frames use two on-chip 32×32 color banks. The rasterizer seals a
+completed tile with its screen position, then a separate read port streams
+its pixels to the framebuffer packer. The next clear can immediately
+select the other color bank and reuse the single reciprocal-depth and
+visibility-tag stores. A no-clear region waits if it needs the bank
+that is still draining. Render completion waits for the last tile to drain,
+and the framebuffer interrupt still waits for the last accepted VRAM write.
+
 The tile store retains eight bits per channel through opaque shading and translucent blending.
 At RGB565 writeout it applies a 4×4 ordered dither when the BIOS sets FB_W_CTRL bit 3.
 STARTRENDER latches this setting for the frame. The TA accepts
 flat intensity and packed ARGB Gouraud polygons with floating-point UVs in the translucent list,
 twiddled or linear ARGB1555, RGB565 and ARGB4444 textures with power-of-two dimensions and natural pitch, point or bilinear filtering, modulate-alpha
 shading and source-alpha blending. The sampler computes perspective UVs
-from raster edge weights and reciprocal depth. The normalization, division and sampling stages can each hold a fragment.
-Parallel radix-four U/V dividers emit two quotient bits per clock and finish
-in nine clocks. A 32 KiB direct-mapped M20K cache holds 1,024 aligned 32-byte lines
+from raster edge weights and reciprocal depth. Registered normalization and
+DSP stages prepare successive fragments in parallel. For point samples with
+constant shade, a seven-stage radix-four U/V pipeline preserves the exact
+texel coordinate, including negative values. A two-entry address queue
+keeps cache and VRAM snoop backpressure out of the divider's enable path.
+The sampler reserves output slots before issuing reads. A 16-entry raster
+queue keeps tile positions in order while samples are in flight. For
+constant-shade bilinear samples, two more radix-four stages deliver the full
+signed Q14 coordinates. Before handing the sample to the cache sequencer,
+the perspective stream scales UVs, wraps the first tap and prepares its
+index and quad offsets. The sequencer still wraps and addresses the remaining
+taps for quads that cross a cache line. Varying Gouraud samples use the
+iterative divide to compute UV, color and offset together.
+A 32 KiB direct-mapped M20K cache holds 1,024 aligned 32-byte lines
 from the 64-bit VRAM aperture. Each miss brings in all 16 halfwords of one
-LPDDR4 beat. The sampler selects its halfword from the returned line. Its validity masks live in RAM. A write through
-either aperture invalidates the affected group of four interleaved lines. Raw
-TA uploads invalidate all groups in one clock. The cache
+LPDDR4 beat. The sampler gathers all four bilinear taps from one cache response when an
+aligned twiddled sample fits within a 4×4 block. The next sample can start a
+lookup as soon as the current sample's two horizontal rows enter the
+vertical filter. Separate backpressured stages blend the rows and apply
+shade and offset without changing the horizontal or vertical rounding.
+Point samples and bilinear
+samples that straddle a cache line use individual texel lookups. Its validity masks live in RAM. A write through
+either aperture invalidates the affected group of four interleaved lines.
+Framebuffer row writes invalidate the groups of all physical lines they
+touch, including rows that split at a 64-byte aperture boundary. Raw TA
+uploads still invalidate all groups in one clock. The cache
 registers the hit decision after checking concurrent writes. It can accept
 the next address as it returns a hit, one lookup every two clocks. Opaque untextured polygons also support packed RGB Gouraud shading. The native parameters retain each vertex’s float coordinates, optional UVs and packed ARGB. For each
 covered pixel, the rasterizer interpolates the channels with the edge weights
@@ -75,9 +102,17 @@ the TA writes a seventh word per vertex in VRAM. The sampler interpolates its
 RGB channels, adds them to the modulated RGB with saturation, and blends the
 result into the tile using the modulated alpha. Presorted translucent regions follow submission order. Autosorted regions
 draw triangles back to front by their minimum vertex reciprocal depth, with
-submission order breaking ties. The walker keeps 16 entries per batch and
+submission order breaking ties. The autosorted pass compares reciprocal depth
+with greater-or-equal and keeps the opaque depth through blending. The walker
+keeps 16 entries per batch and
 rescans the region’s VRAM list when another batch is needed. Intersecting
 translucent triangles can still require per-pixel ordering.
+Six-word regions visit the punch-through list after opaque resolve and before
+translucency. Packed, directly textured punch-through polygons use the same
+sampler. `PT_ALPHA_REF` is latched at STARTRENDER. Fragments below the threshold
+change neither color nor depth. Accepted fragments are opaque and write depth
+using a greater-or-equal test. Modifier geometry and other blend modes remain
+outside this diagnostic's subset.
 The framebuffer writer snapshots the programmed window at STARTRENDER,
 applies its clipping and stride, and shares the external PVR memory port
 with texture reads and CPU and DMA traffic. The host diagnostic backs
@@ -108,7 +143,8 @@ optional integer arguments select the captured register layout in this order:
 TA_ISP_BASE, REGION_BASE, TA_OL_BASE, TA_OL_LIMIT, TA_ISP_LIMIT,
 TA_NEXT_OPB_INIT and TA_ALLOC_CTRL. An eighth argument supplies FB_W_CTRL to reproduce guest framebuffer packing and dithering. Without those arguments the replay sets
 up a 20×15 region array in VRAM for a standalone packet fixture. It uses the reset setting
-for the bilinear half-texel offset.
+for the bilinear half-texel offset, and an optional ninth argument sets the
+punch-through alpha reference for packet captures.
 
 The fit uses the shared Quartus Pro lease and targets 200 MHz on
 `A5EB013BB23BE4SCS`. The clock is the physical pin in the diagnostic. See
@@ -126,6 +162,23 @@ reproduced renderer failure. Compare the fault flags, state and packet words
 with the original BIOS run.
 
 Use `frame_replay --snapshot capture-prefix output.rgb565` to render the region lists already stored in a captured VRAM image with its saved PVR registers.
+
+### Mixed-scene diagnostic
+
+`mixed_scene.c` is a KallistiOS payload with three 120-frame phases: a bilinear
+floor, overlapping point-filtered translucent panes, and both together. The
+panes put more than 16 translucent triangles in one tile to force another
+sort batch. `-DHOLLY_FOLIAGE=1` enables a fourth phase with alpha-tested foliage
+in front of the same panes. Colored pass markers and a moving white stripe
+let `mixed_scene_video.py` verify the switch sequence in HDMI captures.
+
+With a configured KallistiOS SDK, use `kos-cc -o mixed.elf mixed_scene.c` and
+`sh-elf-objcopy -O binary mixed.elf mixed.bin`. `mixed_scene_gdi.py` wraps the
+binary with the existing SH-4 diagnostic bootstrap and a caller-supplied
+compatible retail BIOS. It does not include BIOS bytes in the source tree.
+Use the kit's frame-profile CSV with `mixed_scene_profile.py` for phase-level
+render time and actual scanout flips. Sort and bin busy times come separately
+from `frame-walk-profile` replay and are not kit counters.
 
 ### Cube tile-walk profile
 

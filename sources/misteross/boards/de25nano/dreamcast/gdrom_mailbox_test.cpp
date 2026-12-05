@@ -6,6 +6,48 @@
 #include <filesystem>
 #include <fstream>
 
+static void check_arm_fiq_return() {
+    struct Bus {
+        std::array<uint32_t, 0x404 / 4> ram{};
+        bool pending = false;
+        bool arm_fiq() const { return pending; }
+        uint32_t arm_read(uint32_t addr, unsigned size) const {
+            assert(size == 4 && (addr & 3) == 0 && addr / 4 < ram.size());
+            return ram[addr / 4];
+        }
+        void arm_write(uint32_t addr, unsigned size, uint32_t data) {
+            assert(size == 4 && (addr & 3) == 0 && addr / 4 < ram.size());
+            ram[addr / 4] = data;
+            if (addr == 0x104) pending = false;
+        }
+    } bus;
+    bus.ram[0] = 0xea000006; // Reset vector to 0x20.
+    bus.ram[0x1c / 4] = 0xea00000f; // FIQ vector to 0x60.
+    const std::array<uint32_t, 8> main{
+        0xe321f0d1, 0xe3a0dc02, // FIQ mode, sp = 0x200.
+        0xe321f0d3, 0xe3a0db01, // Supervisor mode, sp = 0x400.
+        0xe321f093, 0xe3a00c01, // Enable FIQ, r0 = 0x100.
+        0xe580d000, 0xeafffffd, // Repeatedly publish supervisor sp.
+    };
+    const std::array<uint32_t, 5> handler{
+        0xe24ee004, 0xe52de004, // Push the return address on the FIQ stack.
+        0xe3a08f41, 0xe588d000, // Publish the FIQ sp and acknowledge.
+        0xe8fd8000, // LDMIA sp!, {pc}^ writes back to the FIQ bank.
+    };
+    for (unsigned i = 0; i < main.size(); ++i) bus.ram[0x20 / 4 + i] = main[i];
+    for (unsigned i = 0; i < handler.size(); ++i) bus.ram[0x60 / 4 + i] = handler[i];
+    AicaArm arm;
+    arm.reset_pin(false);
+    arm.tick(bus);
+    assert(!arm.fault() && bus.ram[0x100 / 4] == 0x400);
+    for (unsigned i = 0; i < 2; ++i) {
+        bus.pending = true;
+        arm.tick(bus);
+        assert(!arm.fault() && !bus.pending);
+        assert(bus.ram[0x104 / 4] == 0x1fc && bus.ram[0x100 / 4] == 0x400);
+    }
+}
+
 class Test {
 public:
     Test() {
@@ -21,6 +63,7 @@ public:
         dut_.maple_port = dut_.maple_tx_operation = dut_.maple_tx_data = 0;
         dut_.trace_retired_pc = dut_.trace_fault_pc = dut_.trace_fault = 0;
         dut_.trace_render = dut_.scanout_latch = dut_.scanout_field = dut_.scanout_address = 0;
+        dut_.trace_video_events = dut_.trace_fb_control = dut_.trace_fb_size = 0;
         dut_.trace_bus_flags = dut_.trace_bus_address = dut_.trace_bus_rdata = 0;
         for (unsigned word = 0; word < 3; ++word)
             dut_.trace_c2dma[word] = 0;
@@ -139,6 +182,51 @@ public:
         assert(access(0x8c, 1) == 0x81);
     }
 
+    void check_arm_boot() {
+        // Stock-style ARM vector, reset prologue and a result written to wave RAM.
+        const std::array<uint32_t, 9> driver{
+            0xea000000, 0x00000000, 0xe10f1000, 0xe3811040, 0xe121f001,
+            0xe3a000f8, 0xe3a020a7, 0xe5802000, 0xeafffffe,
+        };
+        g2(0x00702c00, true, 1);
+        for (unsigned i = 0; i < driver.size(); ++i)
+            g2(0x00800000 + 4 * i, true, driver[i]);
+        for (unsigned i = 0; i < 20000; ++i) tick();
+        assert(g2(0x008000f8, false) == 0);
+        g2(0x00702c00, true, 0);
+        for (unsigned i = 0; i < 20000; ++i) tick();
+        assert(g2(0x008000f8, false) == 0xa7);
+        g2(0x00702c00, true, 1);
+        g2(0x008000f8, true, 0);
+        for (unsigned i = 0; i < 20000; ++i) tick();
+        assert(g2(0x008000f8, false) == 0);
+        g2(0x00702c00, true, 0);
+        for (unsigned i = 0; i < 20000; ++i) tick();
+        assert(g2(0x008000f8, false) == 0xa7);
+    }
+
+    void check_arm_catchup() {
+        // Increment a wave RAM word continuously as a measure of ARM time.
+        const std::array<uint32_t, 4> driver{0xe3a000f8, 0xe2811001, 0xe5801000, 0xeafffffc};
+        g2(0x00702c00, true, 1);
+        for (unsigned i = 0; i < driver.size(); ++i)
+            g2(0x00800000 + 4 * i, true, driver[i]);
+        g2(0x00702c00, true, 0);
+
+        // The helper was off-CPU for 10 ms. Serve the pending GD-ROM access
+        // without processing all 441 overdue AICA ticks in one host poll.
+        cycle_ += 2'000'000;
+        assert(access(0x8c, 1) == 0x81);
+        const auto first = g2(0x008000f8, false);
+        assert(first > 0 && first < 4'000);
+
+        // Repay the debt on later polls rather than skipping timer/ARM ticks.
+        for (unsigned i = 0; i < 80; ++i)
+            poll();
+        const auto final = g2(0x008000f8, false);
+        assert(final > 37'000 && final < 38'000);
+    }
+
     void check_aica_trace() {
         assert(read(0x34) == 0 && read(0x38) == 0xa1ca0000);
         g2(0x00702c00, true, 0x301);
@@ -205,6 +293,101 @@ public:
         dut_.scanout_latch = 0;
         assert(word(0x96) == 1 && word(0x97) - start == 5 && word(0x98) == 0x14f6780);
         assert(word(0x90) == 1 && word(0x96) == 2);
+    }
+
+    void check_boot_video() {
+        auto word = [&](unsigned index) { write(0x2c, index); return read(0x30); };
+        assert(word(0xa0) == 0x56425431 && !dut_.scanout_239_enable && word(0xa6) == 2);
+        write(0x30, 0x56494400);
+        assert(word(0xa6) == 2); // Live writes are ignored.
+        dut_.running = 0;
+        tick();
+        write(0x30, 0x56494400);
+        assert(!dut_.scanout_239_enable && word(0xa1) == 0);
+        dut_.host_byteenable = 1;
+        write(0x30, 0x56494401);
+        dut_.host_byteenable = 15;
+        assert(!dut_.scanout_239_enable);
+        dut_.running = 1;
+        tick();
+        assert(!dut_.scanout_239_enable);
+        dut_.trace_video_events = 4;
+        tick();
+        dut_.trace_video_events = 1;
+        dut_.trace_fb_control = 5;
+        tick();
+        tick(); // Identical writes still occupy distinct slots.
+        dut_.trace_video_events = 8;
+        tick();
+        dut_.trace_video_events = 2;
+        dut_.trace_fb_size = 0x1413b93f;
+        tick();
+        dut_.trace_video_events = 0;
+        assert((word(0xa1) & 0x7f) == 3 && word(0xa2) == 0x00010001);
+        assert(word(0xa4) > word(0xa3));
+        const auto start = word(0xc0);
+        assert(word(0xc1) == 0x00020001 && word(0xc2) == 5 && word(0xc3) == 0);
+        assert(word(0xc4) == start + 1 && word(0xc6) == 5);
+        assert(word(0xc9) == 0x00020006 && word(0xcb) == 0x1413b93f && word(0xcf) == 0);
+        dut_.trace_video_events = 2;
+        for (unsigned i = 0; i < 15; ++i) tick();
+        dut_.trace_video_events = 0;
+        assert((word(0xa1) & 0x3f) == 0x30 && word(0xc0) == start);
+        dut_.running = 0;
+        tick();
+        assert((word(0xa1) & 0x3f) == 0x30); // Readable after guest stop.
+        write(0x30, 0x56494401);
+        dut_.running = 1;
+        tick();
+        assert(dut_.scanout_239_enable && word(0xa1) == 0xc0 && word(0xa2) == 0 && word(0xc3) == 0);
+
+        // A reset coincident with an event invalidates the history even if
+        // the resetless RAM write port accepts the word on that edge.
+        dut_.trace_video_events = 2;
+        dut_.trace_fb_size = 0x1413b93f;
+        dut_.reset = 1;
+        tick();
+        dut_.trace_video_events = 0;
+        dut_.reset = 0;
+        tick();
+        assert(word(0xa1) == 0xc0 && word(0xc3) == 0);
+        dut_.trace_video_events = 2;
+        dut_.trace_fb_size = 0x1413b53f;
+        tick();
+        dut_.trace_video_events = 0;
+        assert(word(0xa1) == 0x81 && word(0xc3) == 0x1413b53f && word(0xc7) == 0);
+    }
+
+    void check_on_demand_scanout() {
+        auto word = [&](unsigned index) { write(0x2c, index); return read(0x30); };
+        dut_.running = 0;
+        tick();
+        write(0x30, 0x56494402);
+        write(0x30, 0x56494403); // Reserved command does not change policy.
+        assert((word(0xa6) & 0x13) == 2);
+        dut_.trace_fb_control = 4;
+        dut_.trace_fb_size = 0x1413b93f;
+        dut_.running = 1;
+        tick();
+        assert(word(0xa6) == 2 && !dut_.scanout_239_enable);
+        dut_.trace_video_events = 4;
+        tick();
+        dut_.trace_video_events = 0;
+        dut_.trace_fb_control = 5;
+        dut_.trace_fb_size = 0x1413b53f; // 238 lines do not arm the 239-line path.
+        tick();
+        assert(word(0xa6) == 2 && !dut_.scanout_239_enable);
+        dut_.trace_fb_size = 0x1413b93f;
+        tick();
+        assert(word(0xa6) == 0x16 && dut_.scanout_239_enable);
+        assert(word(0xa7) == 0x00010000);
+        dut_.scanout_latch = 1;
+        tick();
+        dut_.scanout_latch = 0;
+        assert(word(0xa6) == 0x1e && word(0xa7) == 0x00010001);
+        dut_.trace_fb_size = 0x1413bd3f; // A switch back to 240 lines disarms the gate.
+        tick();
+        assert(word(0xa6) == 0x0e && !dut_.scanout_239_enable);
     }
 
     void check_c2_trace() {
@@ -317,6 +500,7 @@ private:
 
 int main(int argc, char** argv) {
     assert(argc == 2);
+    check_arm_fiq_return();
     const auto media = std::filesystem::path(argv[1]);
     {
         std::ofstream gdi(media);
@@ -338,9 +522,32 @@ int main(int argc, char** argv) {
     test.g2(0x00702800, true, 0x010d);
     assert(test.g2(0x00702800, false) == 0x010d);
     assert(test.g2(0x00600004, false) == 0x10);
+    assert(test.g2(0x01000400, false) == 0);
+    test.g2(0x01000400, true, 0xfeedface);
+    assert(test.g2(0x01000400, false) == 0);
+    assert(test.g2(0x01000000, false) == 0 && test.g2(0x01fffffc, false) == 0);
+    uint32_t expansion = 0xffffffff;
+    assert(!empty_g2_expansion_access(0x01000400, false, expansion));
+    assert(!empty_g2_expansion_access(0x00fffffc, true, expansion));
+    assert(!empty_g2_expansion_access(0x02000000, true, expansion));
+    assert(expansion == 0xffffffff);
+    {
+        Test arm;
+        arm.check_arm_boot();
+    }
+    {
+        Test arm;
+        arm.mount(argv[1]);
+        arm.check_arm_catchup();
+    }
     test.check_aica_trace();
     test.check_c2_trace();
     test.check_frame_profile();
+    {
+        Test boot;
+        boot.check_boot_video();
+        boot.check_on_demand_scanout();
+    }
     test.check_menu_controller();
     const std::array<uint8_t, 12> read_sectors{0x30, 0x24, 0, 0xb0, 0x5e, 0, 0, 0, 0, 0, 2};
     for (bool dma : {false, true}) {

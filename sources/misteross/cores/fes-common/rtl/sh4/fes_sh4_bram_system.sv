@@ -60,6 +60,7 @@ module fes_sh4_bram_system #(
     output logic        pvr_pixel_tick, pvr_hblank, pvr_vblank, pvr_hsync, pvr_vsync, pvr_field_number,
     output logic [9:0]  pvr_raster_x, pvr_raster_y, pvr_video_start_x, pvr_video_start_y,
     output logic [31:0] pvr_fb_read_control, pvr_fb_read_size, pvr_video_control, pvr_scaler_control,
+    output logic [3:0]  trace_video_events,
     output logic [23:0] pvr_fb_read_address, pvr_border_color,
     input  logic [21:0] holly_normal_event,
     input  logic [3:0]  holly_external_level,
@@ -154,6 +155,8 @@ module fes_sh4_bram_system #(
     logic [31:0] pvr_port_wdata;
     logic [31:0] pvr_pio_rdata, pvr_config_rdata, pvr_dma_mem_wdata, pvr_display_rdata;
     logic pvr_display_selected, pvr_display_rvalid, pvr_irq_vblank_in, pvr_irq_vblank_out, pvr_irq_hblank;
+    logic [1:0] pvr_fb_read_write;
+    assign trace_video_events = {pvr_irq_vblank_out, pvr_irq_vblank_in, pvr_fb_read_write};
     logic [1:0] unused_pvr_channel;
     logic [4:0] unused_pvr_pio_timeout, unused_pvr_dma_timeout;
     logic pvr_complete, pvr_illegal, pvr_overrun, internal_device, routed_device_ready;
@@ -358,6 +361,7 @@ module fes_sh4_bram_system #(
         .hblank(pvr_hblank), .vblank(pvr_vblank), .hsync(pvr_hsync), .vsync(pvr_vsync), .field_number(pvr_field_number),
         .raster_x(pvr_raster_x), .raster_y(pvr_raster_y), .irq_vblank_in(pvr_irq_vblank_in),
         .irq_vblank_out(pvr_irq_vblank_out), .irq_hblank(pvr_irq_hblank),
+        .fb_read_write(pvr_fb_read_write),
         .fb_read_control(pvr_fb_read_control), .fb_read_size(pvr_fb_read_size), .video_control(pvr_video_control),
         .scaler_control(pvr_scaler_control), .fb_read_address(pvr_fb_read_address), .border_color(pvr_border_color),
         .video_start_x(pvr_video_start_x), .video_start_y(pvr_video_start_y)
@@ -507,6 +511,11 @@ module fes_sh4_bram_system #(
         // cannot change another client's address or completion enable.
         wire port_granted = select_port || select_direct || select_writer || select_texture || select_scene;
         wire direct_request = c2_pvr_valid && direct_selected;
+        wire port_valid = (select_port && pvr_port_valid) || (select_direct && c2_pvr_valid) ||
+                          (select_writer && writer_valid) || (select_texture && texture_valid) ||
+                          (select_scene && scene_valid);
+        logic port_open;
+        wire port_done = port_open && pvr_mem_ready;
         always_ff @(posedge clk) begin
             if (reset)
                 {select_port,select_direct,select_writer,select_texture,select_scene} <= 0;
@@ -516,12 +525,9 @@ module fes_sh4_bram_system #(
                 else if (direct_request) select_direct <= 1;
                 else if (texture_valid) select_texture <= 1;
                 else if (scene_valid) select_scene <= 1;
-            end else if (!pvr_mem_valid || pvr_mem_ready)
+            end else if (!port_valid || port_done)
                 {select_port,select_direct,select_writer,select_texture,select_scene} <= 0;
         end
-        assign pvr_mem_valid = (select_port && pvr_port_valid) || (select_direct && c2_pvr_valid) ||
-                               (select_writer && writer_valid) || (select_texture && texture_valid) ||
-                               (select_scene && scene_valid);
         assign pvr_mem_write = (select_scene && scene_write) || select_writer || select_direct ||
                                (select_port && pvr_port_write);
         assign pvr_mem_pio = select_port && pvr_port_pio;
@@ -537,18 +543,53 @@ module fes_sh4_bram_system #(
         assign pvr_mem_wdata = ({32{select_scene}} & scene_wdata) |
                                ({32{select_direct}} & c2_pvr_data) | ({32{select_port}} & pvr_port_wdata);
         assign framebuffer_write = select_writer && writer_valid;
-        assign writer_ready = select_writer && pvr_mem_ready;
-        assign texture_ready = select_texture && pvr_mem_ready;
-        assign direct_ready = select_direct && pvr_mem_ready;
-        assign pvr_port_ready = select_port && pvr_mem_ready;
+        assign writer_ready = select_writer && port_done;
+        assign texture_ready = select_texture && port_done;
+        assign direct_ready = select_direct && port_done;
+        assign pvr_port_ready = select_port && port_done;
 
-        // The linear and interleaved apertures alias the same words. Raw TA
-        // direct writes bypass this port and invalidate the cache on acceptance.
-        assign texture_write = pvr_mem_valid && pvr_mem_ready && pvr_mem_write &&
-                               (pvr_mem_address[28:23] inside {6'h08, 6'h0a});
-        assign texture_write_word = pvr_mem_address[24:2];
-        // A whole row can replace several cached physical words in one transaction.
-        assign texture_invalidate = (pvr_accept && !ta_selected) || (writer_valid && writer_ready);
+        // Stage a cache snoop before issuing a write to either VRAM aperture.
+        // With the port held for the write, an invalidated line cannot refill
+        // until that write retires. Unrelated hits and all reads keep their
+        // original timing, and no cache decoder is driven by the live bus.
+        wire snooped_write = pvr_mem_write && (pvr_mem_address[28:24] inside {5'h04, 5'h05});
+        logic snoop_armed;
+        assign port_open = !snooped_write || snoop_armed;
+        assign pvr_mem_valid = port_valid && port_open;
+        // Eight pixels in the linear aperture occupy one physical
+        // 256-bit line. An unaligned 32-pixel row can span five such lines.
+        wire [4:0] writer_first_lane = writer_address[5:1];
+        wire writer_split = framebuffer_last_lane < writer_first_lane;
+        wire [2:0] writer_span = select_writer ?
+            {writer_split, framebuffer_last_lane[4:3]} - {1'b0, writer_first_lane[4:3]} : 3'd0;
+        logic [2:0] texture_write_span;
+        always_ff @(posedge clk) begin
+            texture_write <= 0;
+            if (reset || !port_valid || port_done)
+                snoop_armed <= 0;
+            else if (!snoop_armed && snooped_write) begin
+                snoop_armed <= 1;
+                texture_write <= 1;
+                texture_write_word <= pvr_mem_address[24:2];
+                texture_write_span <= writer_span;
+            end
+        end
+`ifdef VERILATOR
+        assert property (@(posedge clk) disable iff (reset)
+            $rose(pvr_mem_valid && snooped_write) |-> texture_write);
+        assert property (@(posedge clk) disable iff (reset)
+            texture_write && port_valid |-> (pvr_mem_valid && snooped_write &&
+                texture_write_word == pvr_mem_address[24:2] && texture_write_span == writer_span));
+`endif
+        // An internal C2 upload has already snooped its addressed line
+        // before issue, including VRAM mirrors. Retain the conservative
+        // global flush, but don't feed shared-port READY into the sampler's
+        // combinational hit handshake. External raw writes have their own
+        // completion signal and no connection to that shared port.
+        logic direct_flush;
+        always_ff @(posedge clk)
+            direct_flush <= !reset && pvr_valid && !ta_selected && direct_selected && direct_ready;
+        assign texture_invalidate = direct_flush || (pvr_valid && !ta_selected && !direct_selected && pvr_ready);
 
         always_ff @(posedge clk) begin
             if (reset) texture_half_offset <= 1;
@@ -584,10 +625,10 @@ module fes_sh4_bram_system #(
             .parameter_progress(renderer_progress), .next_opb, .itp,
             .reg_valid(pvr_render_update), .reg_word(pvr_render_word), .reg_data(pvr_render_data),
             .scene_valid, .scene_write, .scene_address, .scene_wdata,
-            .scene_ready(select_scene && pvr_mem_ready), .scene_rdata(pvr_mem_rdata),
+            .scene_ready(select_scene && port_done), .scene_rdata(pvr_mem_rdata),
             .primitive_count(submitted_primitives), .fault(holly_scene_fault),
             .frame_begin, .frame_valid(holly_frame_valid), .frame_done(frame_end),
-            .texture_half_offset, .texture_invalidate, .texture_write, .texture_write_word,
+            .texture_half_offset, .texture_invalidate, .texture_write, .texture_write_word, .texture_write_span,
             .texture_valid, .texture_ready, .texture_address, .texture_data(texture_line),
             .frame_ready(pixel_ready && holly_frame_ready), .frame_x(holly_frame_x),
             .frame_y(holly_frame_y), .frame_color(holly_frame_color)

@@ -720,7 +720,8 @@ the 8 MiB VRAM, both address layouts, the fog table and palette RAM. Its G2 endp
 identification, reset, and power-on self-test registers for a disconnected
 line. The AICA endpoint provides wave RAM, master and video control, ARM
 reset, voice and DSP register storage, and sample-clocked timers and IRQs.
-Audio playback, DSP execution, and ARM execution require a sound engine.
+The host interpreter executes ARM-state sound code against that wave RAM
+and register state. Audio synthesis and DSP execution are not modeled.
 The GD-ROM probe defaults to a closed, empty drive. Set `BIOS_GDROM_IMAGE`
 to the absolute path of a flat Mode 1 data track (2,048 bytes per sector,
 first FAD 150). The mounted drive reports one track and one session. It

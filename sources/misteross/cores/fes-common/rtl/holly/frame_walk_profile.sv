@@ -2,12 +2,35 @@
 // The AABB estimate tests pixel centers against the original vertex extrema.
 module frame_walk_profile (
     input logic clk, start, done, clear_tile, visibility, resolve, advance, covered,
+    input logic list_init, bin_busy, sort_work, divide_busy, drain_busy, drain_stall,
     input logic tag_read, load_span, read_parameters,
     input logic [4:0] x, y,
     input logic signed [2:0][25:0] vx, vy
 );
     int tested[3], inside_box[3], fragments[3], shaded[3];
     int resolve_tiles, tag_reads, spans, parameter_words;
+    int bin_cycles, sort_cycles, divide_cycles, drain_cycles, drain_stall_cycles;
+    logic submitting;
+    always_ff @(posedge clk) begin
+        if (list_init) begin
+            bin_cycles <= 0;
+            submitting <= 1;
+        end else if (start)
+            submitting <= 0;
+        else if (submitting && bin_busy)
+            bin_cycles <= bin_cycles + 1;
+        if (start) begin
+            sort_cycles <= 0;
+            divide_cycles <= 0;
+            drain_cycles <= 0;
+            drain_stall_cycles <= 0;
+        end else if (!submitting) begin
+            if (sort_work) sort_cycles <= sort_cycles + 1;
+            if (divide_busy) divide_cycles <= divide_cycles + 1;
+            if (drain_busy) drain_cycles <= drain_cycles + 1;
+            if (drain_stall) drain_stall_cycles <= drain_stall_cycles + 1;
+        end
+    end
     always_ff @(posedge clk) begin
         if (start) begin
             tag_reads <= 0;
@@ -50,6 +73,8 @@ module frame_walk_profile (
     end
 
     always @(posedge done) begin
+        $display("replay cycles bin_busy=%0d sort=%0d divide=%0d drain=%0d drain_stall=%0d",
+                 bin_cycles, sort_cycles, divide_cycles, drain_cycles, drain_stall_cycles);
         $display("tiles with opaque resolve work=%0d", resolve_tiles);
         $display("resolve tag reads=%0d spans=%0d parameter words=%0d", tag_reads, spans, parameter_words);
         for (int i = 0; i < 3; i++)
@@ -60,6 +85,11 @@ endmodule
 
 bind fes_holly_frame frame_walk_profile profile (
     .clk, .start, .done(frame_done), .clear_tile(clear_tile), .visibility(raster.visibility_pass), .resolve(raster.resolve_pass),
+    .list_init, .bin_busy(!bin_idle), .divide_busy(perspective_dividing), .drain_busy(draining),
+    .drain_stall(frame_valid && !frame_ready),
+    .sort_work((regions.scan && (regions.state inside {regions.POINTER, regions.OBJECT, regions.SELECT_TRI,
+        regions.SORT_Z, regions.SORT_KEY, regions.SORT_INSERT, regions.SORT_STORE})) ||
+        regions.state == regions.SORT_DISPATCH),
     .tag_read, .load_span(raster.submit_triangle && resolve),
     .read_parameters(regions.resolving && region_valid && scene_ready),
     .advance(raster.triangle.advance), .covered(raster.fragment_valid),
