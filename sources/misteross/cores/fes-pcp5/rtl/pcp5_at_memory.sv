@@ -244,12 +244,13 @@ module pcp5_at_memory #(
             failed_if_user <= fetch_user;
         end else if (failed_if_pc != pc || (FETCH_PIPELINE && failed_if_user != fetch_user))
             page_fault_cached <= 0;
-        if (walk_request && walk_ready) begin
-            walk_is_if <= walk_fetch;
-            if (walk_fetch) begin
-                accepted_if_pc <= pc;
-                accepted_if_user <= fetch_user;
-            end
+        if (walk_request && walk_ready) walk_is_if <= walk_fetch;
+        // Sample prospectively while the walker is idle. A ready edge that
+        // accepts a fetch still captures its exact PC and privilege. A data
+        // walk may also capture them but never consults the fetch tag.
+        if (walk_ready && (FETCH_PIPELINE || (walk_request && walk_fetch))) begin
+            accepted_if_pc <= pc;
+            accepted_if_user <= fetch_user;
         end
     end
     // Keep an absent instruction page only for the current attempt. A handler
