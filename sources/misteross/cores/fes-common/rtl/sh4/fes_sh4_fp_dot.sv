@@ -63,8 +63,22 @@ module fes_sh4_fp_dot (
     assign done = state == DONE;
 
     always_ff @(posedge clk) begin
+        // An accepted launch always overwrites both operands before
+        // CLASSIFY. Reset cancels the state, not this unread scratch.
+        if (state == IDLE && start) begin
+            a <= lhs;
+            b <= rhs;
+        end
         if (state == MULTIPLY)
             raw_product <= a_sig * b_sig;
+
+        // Reset discards the row through the sequencer. The CPU restarts
+        // at lane zero and overwrites all four terms before CHECK.
+        if (state == STORE) begin
+            term_sig[lane] <= product[47:20];
+            term_exp[lane] <= product_exp;
+            term_sign[lane] <= a[31] ^ b[31];
+        end
     end
 
     always_ff @(posedge clk) begin
@@ -72,8 +86,6 @@ module fes_sh4_fp_dot (
             state <= IDLE;
         else case (state)
             IDLE: if (start) begin
-                a <= lhs;
-                b <= rhs;
                 if (lane == 0) begin
                     seen_invalid <= 0;
                     seen_nan <= 0;
@@ -120,9 +132,6 @@ module fes_sh4_fp_dot (
                 end
             end
             STORE: begin
-                term_sig[lane] <= product[47:20];
-                term_exp[lane] <= product_exp;
-                term_sign[lane] <= a[31] ^ b[31];
                 if (product_exp > max_exp)
                     max_exp <= product_exp;
                 state <= lane == 3 ? CHECK : DONE;

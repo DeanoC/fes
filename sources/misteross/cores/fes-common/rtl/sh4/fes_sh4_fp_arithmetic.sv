@@ -31,6 +31,10 @@ module fes_sh4_fp_arithmetic (
         NORMALIZE_SHIFT
     } state_t;
     state_t state;
+    typedef struct packed {
+        logic wide_discarded, narrow_discarded;
+        logic wide_nearest, narrow_nearest;
+    } round_hint_t;
     localparam logic [2:0] ARITHMETIC = 0, CMP_EQ = 1, CMP_GT = 2, FROM_INT = 3,
                            TO_INT = 4, TO_DOUBLE = 5, TO_SINGLE = 6, MAC = 7;
 
@@ -45,7 +49,8 @@ module fes_sh4_fp_arithmetic (
     logic [62:0] compare_a, compare_b;
     logic compare_a_sign, compare_b_sign, compare_equal, compare_greater;
     logic [3:0] a_class, b_class, addend_class;
-    logic mac_product_sign, mac_product_first;
+    logic mac_product_sign, mac_product_first, mac_tiny_exponent;
+    logic mac_large_product, mac_large_addend, mac_small_product, mac_small_addend, mac_min_exponent;
     logic mac_sig_upper_greater, mac_sig_upper_equal, mac_sig_lower_ge;
     logic signed [12:0] mac_exponent, mac_delta;
     logic [55:0] mac_significand, addend_significand;
@@ -62,6 +67,13 @@ module fes_sh4_fp_arithmetic (
     logic normalize_more;
     logic [10:0] exp_distance;
     logic [55:0] large_sig, small_sig, norm_sig, fine_shifted;
+    logic [55:0] aligned_sig;
+    logic [55:3] direct_round_sig, round_sig;
+    logic [55:0] overflow_sum_sig, product_or_digit_sig;
+    round_hint_t aligned_hint_options [0:7];
+    round_hint_t aligned_hint, direct_hint, normal_hint, round_hint;
+    logic [7:0] fine_jam;
+    logic aligned_round, direct_round, pack_discarded;
     logic [53:0] product_a, product_b;
     (* multstyle = "dsp" *) logic [35:0] partial [0:2][0:2];
     logic [36:0] diagonal_1, diagonal_2_first, diagonal_3;
@@ -87,9 +99,12 @@ module fes_sh4_fp_arithmetic (
     logic [55:0] digit_significand;
     logic [56:0] sum;
     logic [3:0] leading, left_count;
-    logic guard_bit, rest, discarded, round_up;
-    logic [53:0] rounded;
+    logic discarded, wide_increment, narrow_increment;
+    logic [53:0] wide_mantissa, wide_rounded, rounded;
+    logic [24:0] narrow_mantissa, narrow_rounded;
     logic carry, tiny, overflow_result;
+    logic exponent_one, exponent_limit, exponent_carry_limit;
+    logic [10:0] exponent_increment;
     logic [10:0] packed_exponent;
     logic [51:0] packed_fraction;
 
@@ -129,19 +144,37 @@ module fes_sh4_fp_arithmetic (
 
     assign b_larger = b_exponent_greater || (exponents_equal && b_fraction_greater);
     assign exp_distance = b_larger ? b_exponent - a_exponent : a_exponent - b_exponent;
-    assign fine_shifted = distance == 0 ? small_sig : (small_sig >> distance[2:0]) |
-                          {55'b0, |(small_sig[7:0] & (8'hff >> (4'd8 - {1'b0, distance[2:0]})))};
+    // Bit zero holds the shifted bit plus the discarded tail. Prepare
+    // the eight possible reductions in parallel with the upper shift.
+    for (genvar n = 0; n < 8; n++) begin : fine_jam_options
+        assign fine_jam[n] = |small_sig[n:0];
+    end
+    assign fine_shifted = {small_sig[55:1] >> distance[2:0], fine_jam[distance[2:0]]};
 
-    // Nine unsigned 18-bit products fit the FPGA's DSP lanes. Diagonal
-    // sums and the base-2^18 carry chain each have registered boundaries.
-    assign product_a = {1'b0, a_sig};
-    assign product_b = {1'b0, b_sig};
+    // Classification already gives both operands two edges to reach the
+    // product pipeline before any diagonal reads it. Use those edges for
+    // the DSP inputs and outputs, without a shared sequencer clock enable.
+    always_ff @(posedge clk) begin
+        product_a <= {1'b0, a_sig};
+        product_b <= {1'b0, b_sig};
+    end
     for (genvar i = 0; i < 3; i++) begin : product_rows
         for (genvar j = 0; j < 3; j++) begin : product_columns
             always_ff @(posedge clk)
-                if (state == PRODUCT)
-                    partial[i][j] <= product_a[18*i +: 18] * product_b[18*j +: 18];
+                partial[i][j] <= product_a[18*i +: 18] * product_b[18*j +: 18];
         end
+    end
+    // A canceled product cannot reach its columns. Each new product
+    // overwrites the diagonal scratch on the original producer edges.
+    always_ff @(posedge clk) begin
+        if (state == DIAGONALS) begin
+            incremented_product_exponent <= product_exponent + 13'sd1;
+            diagonal_1 <= {1'b0, partial[0][1]} + {1'b0, partial[1][0]};
+            diagonal_2_first <= {1'b0, partial[0][2]} + {1'b0, partial[1][1]};
+            diagonal_3 <= {1'b0, partial[1][2]} + {1'b0, partial[2][1]};
+        end
+        if (state == MIDDLE)
+            diagonal_2 <= {1'b0, diagonal_2_first} + {2'b0, partial[2][0]};
     end
     assign column_1 = {1'b0, diagonal_1} + {20'b0, partial[0][0][35:18]};
     assign column_2 = diagonal_2 + {18'b0, column_carry};
@@ -186,17 +219,137 @@ module fes_sh4_fp_arithmetic (
     end
     assign left_count = exp_result > {7'b0, leading} ? leading : exp_result[3:0] - 4'd1;
 
-    assign guard_bit = result_wide ? norm_sig[2] : norm_sig[31];
-    assign rest = result_wide ? |norm_sig[1:0] : |norm_sig[30:0];
-    assign discarded = guard_bit || rest;
-    assign round_up = !toward_zero && guard_bit && (rest || (result_wide ? norm_sig[3] : norm_sig[32]));
+    function automatic round_hint_t rounding_hint(
+        input logic wide_guard, wide_sticky, wide_low,
+        input logic narrow_guard, narrow_sticky, narrow_low
+    );
+        return {wide_guard || wide_sticky, narrow_guard || narrow_sticky,
+                wide_guard && (wide_sticky || wide_low), narrow_guard && (narrow_sticky || narrow_low)};
+    endfunction
+
+    function automatic round_hint_t unshifted_hint(input logic [32:0] sig);
+        return rounding_hint(sig[2], |sig[1:0], sig[3], sig[31], |sig[30:0], sig[32]);
+    endfunction
+
+    // Each ROUND source uses its original producer edge. Compute guard,
+    // sticky and nearest-even intent beside the significand, not behind
+    // the wide source mux. A left shift inserts zeros, so only the input
+    // bits below each shifted cutoff contribute to sticky.
+    function automatic round_hint_t left_shift_hint(input logic [32:0] sig, input logic [3:0] shift);
+        logic [3:0] wide_low;
+        logic [1:0] narrow_top;
+        wide_low = sig[3:0] << shift;
+        narrow_top = 2'(sig >> (6'd31 - {2'b0, shift}));
+        return rounding_hint(wide_low[2], |wide_low[1:0], wide_low[3], narrow_top[0],
+                             |(sig[30:0] & (31'h7fff_ffff >> shift)), narrow_top[1]);
+    endfunction
+
+    for (genvar n = 0; n < 8; n++) begin : align_round_hint
+        // The aligned bit zero includes shifted bit zero and the jam. A
+        // reduction over the original prefix accounts for both at once.
+        assign aligned_hint_options[n] = rounding_hint(
+            small_sig[n+2], |small_sig[n+1:0], small_sig[n+3],
+            small_sig[n+31], |small_sig[n+30:0], small_sig[n+32]);
+    end
+
+    assign round_sig = aligned_round ? aligned_sig[55:3] : direct_round ? direct_round_sig : norm_sig[55:3];
+    assign round_hint = aligned_round ? aligned_hint : direct_round ? direct_hint : normal_hint;
+    assign discarded = result_wide ? round_hint.wide_discarded : round_hint.narrow_discarded;
+    assign wide_increment = !toward_zero && round_hint.wide_nearest;
+    assign narrow_increment = !toward_zero && round_hint.narrow_nearest;
+    assign wide_mantissa = {1'b0, round_sig[55:3]};
+    assign narrow_mantissa = {1'b0, round_sig[55:32]};
+
+    // A bit toggles only when rounding increments and all lower bits
+    // are ones. Reduce each source's lower groups before the source mux.
+    // The local lane reduction still shares the selected mantissa, but
+    // neither source selection nor sticky intent drives the long prefix.
+    for (genvar group = 0; group < 6; ++group) begin : round_wide_group
+        logic lower_groups_full;
+        if (group == 0) begin : first
+            assign lower_groups_full = 1'b1;
+        end else begin : later
+            assign lower_groups_full = aligned_round ? (&aligned_sig[group*9+2:3]) :
+                                       direct_round ? (&direct_round_sig[group*9+2:3]) :
+                                                      (&norm_sig[group*9+2:3]);
+        end
+        for (genvar lane = 0; lane < 9; ++lane) begin : bits
+            logic lower_lanes_full;
+            if (lane == 0) begin : first
+                assign lower_lanes_full = 1'b1;
+            end else begin : later
+                assign lower_lanes_full = &wide_mantissa[group*9+lane-1:group*9];
+            end
+            assign wide_rounded[group*9+lane] = wide_mantissa[group*9+lane] ^
+                (wide_increment && lower_groups_full && lower_lanes_full);
+        end
+    end
+    for (genvar group = 0; group < 5; ++group) begin : round_narrow_group
+        logic lower_groups_full;
+        if (group == 0) begin : first
+            assign lower_groups_full = 1'b1;
+        end else begin : later
+            assign lower_groups_full = aligned_round ? (&aligned_sig[group*5+31:32]) :
+                                       direct_round ? (&direct_round_sig[group*5+31:32]) :
+                                                      (&norm_sig[group*5+31:32]);
+        end
+        for (genvar lane = 0; lane < 5; ++lane) begin : bits
+            logic lower_lanes_full;
+            if (lane == 0) begin : first
+                assign lower_lanes_full = 1'b1;
+            end else begin : later
+                assign lower_lanes_full = &narrow_mantissa[group*5+lane-1:group*5];
+            end
+            assign narrow_rounded[group*5+lane] = narrow_mantissa[group*5+lane] ^
+                (narrow_increment && lower_groups_full && lower_lanes_full);
+        end
+    end
     assign carry = result_wide ? rounded[53] : rounded[24];
-    assign tiny = exp_result == 1 && !(result_wide ? (carry || rounded[52]) : (carry || rounded[23]));
-    assign overflow_result = exp_result >= max_exponent || packed_exponent >= max_exponent;
-    assign packed_exponent = tiny ? 11'b0 : exp_result + {10'b0, carry};
+    assign tiny = exponent_one && !carry && !(result_wide ? rounded[52] : rounded[23]);
+    assign overflow_result = exponent_limit || (carry && exponent_carry_limit);
+    assign packed_exponent = tiny ? 11'b0 : carry ? exponent_increment : exp_result;
     assign packed_fraction = result_wide ? (carry ? rounded[52:1] : rounded[51:0]) :
                                     {(carry ? rounded[23:1] : rounded[22:0]), 29'b0};
     assign done = state == DONE;
+    assign overflow_sum_sig = {sum[56:2], sum[1] || sum[0]};
+    assign product_or_digit_sig = transfer == TO_SINGLE ? {a_sig, 3'b0} :
+                                  multiply ? product_significand : digit_significand;
+
+    // Fine alignment publishes on its original edge. SUM uses that sample
+    // directly and a direct ROUND uses it instead of the normalize feedback.
+    // The coarse shifter no longer sees either consumer's write mux.
+    always_ff @(posedge clk) begin
+        aligned_sig <= fine_shifted;
+        aligned_hint <= aligned_hint_options[distance[2:0]];
+        aligned_round <= state == ALIGN_FINE;
+        // Product, divide and carry-out results go directly to ROUND.
+        // They do not update the feedback used by iterative normalization.
+        direct_round <= state == DIGIT_RESULT || state == PRODUCT_NORMALIZE || (state == SHIFT_CARRY && sum[56]);
+        if (state == SHIFT_CARRY) begin
+            direct_round_sig <= overflow_sum_sig[55:3];
+            direct_hint <= unshifted_hint(overflow_sum_sig[32:0]);
+        end else if (state == DIGIT_RESULT || state == PRODUCT_NORMALIZE) begin
+            direct_round_sig <= product_or_digit_sig[55:3];
+            direct_hint <= unshifted_hint(product_or_digit_sig[32:0]);
+        end
+        if (state == NORMALIZE)
+            normal_hint <= unshifted_hint(norm_sig[32:0]);
+        else if (state == NORMALIZE_SHIFT)
+            normal_hint <= left_shift_hint(norm_sig[32:0], normalize_shift);
+        if (state == ROUND)
+            pack_discarded <= discarded;
+    end
+
+    // Prepare both exponent cases in parallel with the significand round.
+    // Only its carry remains to select the exponent on the PACK edge.
+    always_ff @(posedge clk) begin
+        if (state == ROUND) begin
+            exponent_increment <= exp_result + 11'd1;
+            exponent_one <= exp_result == 11'd1;
+            exponent_limit <= exp_result >= max_exponent;
+            exponent_carry_limit <= exp_result == (result_wide ? 11'd2046 : 11'd254);
+        end
+    end
 
     always_ff @(posedge clk) begin
         if (reset)
@@ -328,6 +481,10 @@ module fes_sh4_fp_arithmetic (
             MAC_PRODUCT: begin
                 // Preserve the full 48-bit product before aligning the addend.
                 mac_exponent <= normalized_product_exponent;
+                // Classify both exponent inputs before selecting normalization.
+                // MAC_ORDER can then choose the significand without a range comparison.
+                mac_tiny_exponent <= product_result[105] ? (incremented_product_exponent <= 13'sd0) :
+                                                          (product_exponent <= 13'sd0);
                 mac_significand <= product_significand;
                 mac_delta <= normalized_product_exponent - $signed({5'b0, addend[30:23]});
                 // The addend has no bits below its 24-bit significand, so
@@ -340,30 +497,34 @@ module fes_sh4_fp_arithmetic (
                 state <= MAC_ORDER;
             end
             MAC_ORDER: begin
+                // Decide the source beside distance, before the next edge
+                // loads the wide operands. The operands are held through
+                // MAC_ALIGN and ALIGN_COARSE still consumes them as before.
                 if (addend_class == ZERO) begin
                     subtract_magnitude <= 0;
-                    if (mac_exponent <= 0) begin
-                        exp_result <= 11'd1;
-                        large_sig <= 0;
-                        small_sig <= mac_significand;
-                        mac_distance <= $unsigned(13'sd1 - mac_exponent);
-                    end else begin
-                        exp_result <= mac_exponent[10:0];
-                        large_sig <= mac_significand;
-                        small_sig <= 0;
-                        mac_distance <= 0;
-                    end
+                    mac_large_product <= !mac_tiny_exponent;
+                    mac_large_addend <= 1'b0;
+                    mac_small_product <= mac_tiny_exponent;
+                    mac_small_addend <= 1'b0;
+                    mac_min_exponent <= mac_tiny_exponent;
+                    mac_distance <= mac_tiny_exponent ? $unsigned(13'sd1 - mac_exponent) : 13'd0;
                 end else begin
                     subtract_magnitude <= mac_product_sign != addend[31];
                     negative <= mac_product_first ? mac_product_sign : addend[31];
-                    exp_result <= mac_product_first ? mac_exponent[10:0] : {3'b0, addend[30:23]};
-                    large_sig <= mac_product_first ? mac_significand : addend_significand;
-                    small_sig <= mac_product_first ? addend_significand : mac_significand;
+                    mac_large_product <= mac_product_first;
+                    mac_large_addend <= !mac_product_first;
+                    mac_small_product <= !mac_product_first;
+                    mac_small_addend <= mac_product_first;
+                    mac_min_exponent <= 1'b0;
                     mac_distance <= $unsigned(mac_product_first ? mac_delta : -mac_delta);
                 end
                 state <= MAC_ALIGN;
             end
             MAC_ALIGN: begin
+                exp_result <= ({11{mac_large_product}} & mac_exponent[10:0]) |
+                              ({11{mac_large_addend}} & {3'b0, addend[30:23]}) | {10'b0, mac_min_exponent};
+                large_sig <= ({56{mac_large_product}} & mac_significand) | ({56{mac_large_addend}} & addend_significand);
+                small_sig <= ({56{mac_small_product}} & mac_significand) | ({56{mac_small_addend}} & addend_significand);
                 distance <= mac_distance >= 13'd56 ? 6'd56 : mac_distance[5:0];
                 state <= ALIGN_COARSE;
             end
@@ -467,16 +628,14 @@ module fes_sh4_fp_arithmetic (
                     state <= ALIGN_FINE;
             end
             ALIGN_FINE: begin
-                small_sig <= fine_shifted;
-                norm_sig <= fine_shifted;
                 if (multiply || divide || transfer == TO_SINGLE)
                     state <= ROUND;
                 else
                     state <= SUM;
             end
             SUM: begin
-                sum <= subtract_magnitude ? {1'b0, large_sig} - {1'b0, small_sig} :
-                                            {1'b0, large_sig} + {1'b0, small_sig};
+                sum <= subtract_magnitude ? {1'b0, large_sig} - {1'b0, aligned_sig} :
+                                            {1'b0, large_sig} + {1'b0, aligned_sig};
                 state <= SHIFT_CARRY;
             end
             PRODUCT: begin
@@ -485,17 +644,8 @@ module fes_sh4_fp_arithmetic (
                                     (wide ? 13'sd1023 : 13'sd127);
                 state <= DIAGONALS;
             end
-            DIAGONALS: begin
-                incremented_product_exponent <= product_exponent + 13'sd1;
-                diagonal_1 <= {1'b0, partial[0][1]} + {1'b0, partial[1][0]};
-                diagonal_2_first <= {1'b0, partial[0][2]} + {1'b0, partial[1][1]};
-                diagonal_3 <= {1'b0, partial[1][2]} + {1'b0, partial[2][1]};
-                state <= MIDDLE;
-            end
-            MIDDLE: begin
-                diagonal_2 <= {1'b0, diagonal_2_first} + {2'b0, partial[2][0]};
-                state <= COLUMN_1;
-            end
+            DIAGONALS: state <= MIDDLE;
+            MIDDLE: state <= COLUMN_1;
             COLUMN_1: begin
                 product_result[35:0] <= {column_1[17:0], partial[0][0][17:0]};
                 column_carry <= column_1[37:18];
@@ -565,25 +715,23 @@ module fes_sh4_fp_arithmetic (
                 if (unrounded_exponent <= 0) begin
                     exp_result <= 11'd1;
                     distance <= tiny_shift >= 13'd56 ? 6'd56 : tiny_shift[5:0];
-                    small_sig <= transfer == TO_SINGLE ? {a_sig, 3'b0} : multiply ? product_significand : digit_significand;
+                    small_sig <= product_or_digit_sig;
                     state <= ALIGN_COARSE;
                 end else begin
                     exp_result <= unrounded_exponent >= $signed({2'b0, max_exponent}) ?
                                   max_exponent : unrounded_exponent[10:0];
-                    norm_sig <= transfer == TO_SINGLE ? {a_sig, 3'b0} : multiply ? product_significand : digit_significand;
                     state <= ROUND;
                 end
             end
             SHIFT_CARRY: begin
+                norm_sig <= sum[55:0];
                 if (sum == 0) begin
                     value <= 0;
                     state <= DONE;
                 end else if (sum[56]) begin
-                    norm_sig <= {sum[56:2], sum[1] || sum[0]};
                     exp_result <= exp_result + 11'd1;
                     state <= ROUND;
                 end else begin
-                    norm_sig <= sum[55:0];
                     state <= NORMALIZE;
                 end
             end
@@ -604,8 +752,7 @@ module fes_sh4_fp_arithmetic (
                 state <= normalize_more ? NORMALIZE : ROUND;
             end
             ROUND: begin
-                rounded <= (result_wide ? {1'b0, norm_sig[55:3]} : {30'b0, norm_sig[55:32]}) +
-                           {53'b0, round_up};
+                rounded <= result_wide ? wide_rounded : {29'b0, narrow_rounded};
                 state <= PACK;
             end
             PACK: begin
@@ -618,7 +765,7 @@ module fes_sh4_fp_arithmetic (
                     causes[1:0] <= 2'b11;
                 end else begin
                     value <= pack(negative, packed_exponent, packed_fraction);
-                    causes[1:0] <= {tiny && discarded, discarded || reciprocal_root};
+                    causes[1:0] <= {tiny && pack_discarded, pack_discarded || reciprocal_root};
                 end
                 state <= DONE;
             end
