@@ -68,7 +68,7 @@ test-gdrom-mailbox:
 test-aica-boot-io:
 	mkdir -p "$(BUILD)/aica-boot-io"
 	$(VERILATOR) --cc --exe --build -j 2 -Wall --top-module fes_aica_boot_io \
-		--Mdir "$(BUILD)/aica-boot-io" -CFLAGS "-UNDEBUG -I$(abspath $(SH4))" \
+		--Mdir "$(BUILD)/aica-boot-io" -CFLAGS "-UNDEBUG -I$(RUNTIME)/src" \
 		"$(SH4)/fes_aica_boot_io.sv" "$(abspath aica_boot_io_test.cpp)"
 	"$(BUILD)/aica-boot-io/Vfes_aica_boot_io"
 

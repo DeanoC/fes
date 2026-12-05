@@ -1,5 +1,5 @@
 #include "Vfes_aica_boot_io.h"
-#include "bios_g2_devices.h"
+#include "native/dreamcast/bios_g2_devices.h"
 
 #include <array>
 #include <cassert>
