@@ -3,6 +3,7 @@
 
 #include "native/core_driver.hpp"
 #include "native/mister_pce_cd.hpp"
+#include "native/mister_megacd.hpp"
 #include <atomic>
 #include <thread>
 #include <mutex>
@@ -11,7 +12,7 @@ namespace mister {
 namespace native {
 
 // The upstream shell serializes file and user I/O on the same HPS pins.
-enum class MisterCartridge { megadrive, master_system, gameboy, snes, nes, pce };
+enum class MisterCartridge { megadrive, master_system, gameboy, snes, nes, pce, megacd, gba };
 
 constexpr std::size_t kGameBoyRomOnlyBytes = 32u << 10;
 constexpr std::size_t kGameBoyMbc1RomBytes = 64u << 10;
@@ -31,6 +32,13 @@ bool IsNesMmc1BatteryCartridge(const std::vector<std::uint8_t>&);
 constexpr std::size_t kPceRomBankBytes = 8u << 10;
 constexpr std::size_t kPceMaximumRomBytes = 1u << 20;
 constexpr std::size_t kPceBackupBytes = 2u << 10;
+
+constexpr std::size_t kGbaDiagnosticBytes = 32u << 10;
+constexpr std::size_t kGbaRetailRomBytes = 8u << 20;
+constexpr std::size_t kGbaFlashRomBytes = 16u << 20;
+constexpr std::size_t kGbaBackupBytes = 32u << 10;
+constexpr std::size_t kGbaFlashBytes = 128u << 10;
+std::size_t GbaBackupSize(const std::vector<std::uint8_t>& rom);
 
 class MisterCartridgeDriver final : public CoreDriver {
 public:
@@ -52,11 +60,16 @@ public:
 		Clock&, std::uint64_t deadline, std::vector<std::uint8_t>* bios, std::unique_ptr<MisterPceCd>*);
 	Error LoadRawPceCd(const std::vector<std::uint8_t>& bios, std::unique_ptr<MisterPceCd>,
 		std::vector<std::uint8_t>* backup, std::uint64_t deadline);
+	Error LoadGba(const std::vector<std::uint8_t>&, const std::function<Error()>&,
+		const std::vector<std::uint8_t>* backup, std::uint64_t deadline);
+	Error LoadMegaCd(const std::vector<std::uint8_t>& bios, std::unique_ptr<RawCdFile>,
+		std::vector<std::uint8_t>& backup, std::uint64_t deadline);
 	Error ReadBackup(std::vector<std::uint8_t>*, std::uint64_t deadline);
 private:
 	Error LoadCartridgeMedia(const std::vector<std::uint8_t>&, std::vector<std::uint8_t>*,
 		std::uint64_t deadline, std::unique_ptr<MisterPceCd>);
 	Error TransferBackup(bool load, std::vector<std::uint8_t>&, std::uint64_t deadline);
+	Error StartDisc();
 	void RunDisc();
 	void StopDisc();
 	Spi& spi_;
@@ -64,13 +77,17 @@ private:
 	Clock* const clock_;
 	std::mutex mutex_;
 	std::unique_ptr<MisterPceCd> disc_;
+	std::unique_ptr<MisterMegaCd> megacd_disc_;
 	std::thread disc_thread_;
 	std::atomic<bool> poll_disc_{false};
 	Error disc_error_;
 	bool identified_ = false;
+	// A verified MiSTer identity permits bounded reset even if setup fails.
+	bool quiesce_safe_ = false;
 	bool transfer_failed_ = false;
 	bool cartridge_loaded_ = false;
 	bool backup_mounted_ = false;
+	std::size_t gba_backup_bytes_ = 0;
 	bool pce_external_sdram_ = false;
 	const char* CoreName() const;
 	Error Status(bool reset, std::uint64_t deadline, std::uint32_t flags = 0);

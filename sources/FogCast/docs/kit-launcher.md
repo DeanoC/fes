@@ -24,8 +24,8 @@ whose first-use firmware card was continued past.
 On the kit (`-gfx menu-display` with a rooms Home), tenfoot opens first-run
 setup instead of Home until `tenfoot.json` has `setup_done` (#1345). The
 steps are rooms: Welcome (`example.welcome`), Controllers
-(`example.setup-controllers`), then Ready (`example.setup-ready`); the games
-folders step (#1346) goes between Controllers and Ready. Finish and Skip setup both write `setup_done`; Skip
+(`example.setup-controllers`), Games folders (`example.setup-folders`), then
+Ready (`example.setup-ready`). Finish and Skip setup both write `setup_done`; Skip
 also records the steps it left in `setup_skipped`, and Home shows a Get
 started banner whose Finish setup resumes at the first of them. Settings ›
 About & help › Run setup again starts from Welcome without clearing anything.
@@ -34,8 +34,10 @@ Other launchers and backends start Home directly.
 Settings (GUIDE or `o`) opens on its sections, in the v1 order (#1349). A
 section is listed only when it has rows; Controllers appears while at least one pad is attached.
 
-- **Games folders:** BIOS & media drives, and the host's library roots where
-  the launcher edits them. #1346 replaces this with per-family folders.
+- **Games folders:** BIOS & media drives, per-family computer folders (`zx81`,
+  `spectrum`, `atari-st`, `c64`, `pcxt`) with host suggestions, OSK editing,
+  `X` removal, and live `Rescan all folders` progress, plus manual library
+  roots where the host launcher edits them (#1346).
 - **Firmware:** one row per v1 family, Built in (with the firmware's name) or
   Needs your files, from the host's bundled firmware list. A opens that
   family's firmware card over Settings.

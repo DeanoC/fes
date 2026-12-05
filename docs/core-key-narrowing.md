@@ -33,7 +33,7 @@ design key on selection. Toolchain drift is reported as an optional update;
 `force` adopts the selected toolchain and requires its exact new build record.
 Legacy combined-key entries remain in their original namespace and require a
 one-time migration build. See the
-[identity contract](../sources/misteross/docs/architecture.md#functional-input-identity).
+[identity contract](../sources/misteross/docs/architecture/identity-and-lanes.md#functional-input-identity).
 
 ## Refresh a closure after a failure
 

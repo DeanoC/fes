@@ -634,11 +634,11 @@ much they reuse (MSX, Amstrad CPC, BBC Micro, Amiga and Mega Drive on the
   every safety property that protects a kit or user data. Drop duplicated
   evidence requests on ordinary PRs.
 - **Bulk evidence out of Git.** Move large `docs/validation/` payloads
-  (captures, logs, archives; 142 MB today) to the artifact store, referenced
-  by hash from the record that stays. Records a merge rule requires in the PR
-  stay in Git as they are, including a timing campaign's `runs.jsonl` and
-  summary table. Changing any such rule is a separate, explicit change to
-  AGENTS.md, not a side effect of this move.
+  (captures, logs, archives, and timing-campaign `runs.jsonl`) to Wizball
+  (`/beast/archive/fes-validation/` via `scripts/archive_validation.py`),
+  referenced by hash from the summary/pointer record that stays in Git. A
+  timing-campaign PR commits the summary table and Wizball pointer under
+  `docs/validation/<date>-<core>-timing-playbook/`.
 - **Retire legacy as a tracked list**, since #871 is closed with nothing
   ticked: `internal/localcores`, the `fes.simple-computer` ABI, the firmware
   blob slot, `host_only` RetroArch, `mister_v1`, legacy `make media`, the
@@ -740,6 +740,22 @@ Subsequent decisions recorded 15–22 November 2026:
 12. **Bundled PC/XT FreeDOS boot disk (21 Nov, #1960).** Shipped alongside the
     bundled Spectrum ROMs and EmuTOS (`docs/bundled-firmware.md`).
 
-Still open: which licence file text and headers to apply once #387 reports,
-the signing approach for v1, and the plan for moving to the fresh repository
-described under v1.
+Recorded 4 December 2026 as ADRs:
+
+13. **Fresh repositories in a new organization** ([ADR 0005](../adr/0005-new-org-fresh-repositories.md)),
+    with one platform monorepo plus `catalog`, `website` and the toolchain forks
+    ([ADR 0006](../adr/0006-platform-monorepo-and-satellite-repositories.md)).
+14. **Releases are signed catalog entries with readable versions**
+    ([ADR 0007](../adr/0007-core-release-is-a-signed-catalog-entry.md)), core-type ABIs
+    are locked additive within a major with two majors supported
+    ([ADR 0008](../adr/0008-core-type-abi-lock.md)), and channels and cadence follow
+    [ADR 0009](../adr/0009-release-channels-and-cadence.md).
+15. **Signing** uses an offline root and a nightly-only online key
+    ([ADR 0010](../adr/0010-signing-key-hierarchy.md)).
+16. **DE25 OS path:** TamaGo primary, DE25 Linux narrowed after an exit gate
+    ([ADR 0004](../adr/0004-de25-tamago-primary-linux-backup.md), accepted).
+17. **v1 order stands:** v1 ships on DE10-Nano first, with the restructuring
+    beside it. The v1 milestone gets a due date and its scope stays the four
+    families.
+
+Still open: which licence file text and headers to apply once #387 reports.

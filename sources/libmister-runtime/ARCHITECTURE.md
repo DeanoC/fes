@@ -38,7 +38,7 @@ flowchart TD
 | Area | Primary files (`src/native/`) | Responsibility |
 | --- | --- | --- |
 | Lifecycle & admission | `hardware.cpp`, `core_package.cpp`, `core_composition.cpp`, `menu_admission.hpp` | Format-2/3/4/5 package verification, static/ROM/part composition, `.fes_menu_interfaces` export, and serialized load/stop/recovery. |
-| Shared GP & media drivers | `fes_gp.cpp`, `core_driver.cpp`, `input.cpp`, `media_data.cpp`, `ata_disk.cpp`, `core_data.cpp` | `fes.computer` / `fes.application` / `fes.simple-*` mailbox transport, HID/controller matrix, tape/disk/ATA media, and persistence. |
+| Shared GP & media drivers | `fes_gp.cpp`, `core_driver.cpp`, `input.cpp`, `media_data.cpp`, `ata_disk.cpp`, `de25_ata_paged.cpp`, `core_data.cpp` | `fes.computer` / `fes.application` / `fes.simple-*` mailbox transport, HID/controller matrix, tape/disk/ATA media (including DE25 demand-paged ATA), and persistence. |
 | Display & video | `menu_display.cpp`, `video.cpp`, `video_recipe.cpp`, `adv7513.hpp`, `menu_underflow.hpp` | Idle MENU scanout, in-session display planes, video recipes, and DE10 ADV7513 control. |
 | DE25-Nano adapters | `de25_computer.cpp`, `de25_core_driver.cpp`, `de25_core_contract.hpp`, `de25_hps_window.cpp`, `de25_pr_control.cpp` | Resource-relative Avalon MMIO (`0x20010300`), per-core DE25 contracts, kernel-owned HPS DDR window (`WINDOW_REVOKE`), and PR diagnostics. |
 | Generated contracts | `generated/` | C++14 headers generated from `sources/mister-packages/` via `make generate`. |
@@ -687,9 +687,57 @@ inspection and failures always serialize protocol 2, including rejection of
 retired protocol versions. Existing diagnostic event labels remain the shared
 observability contract; they do not start Main processes.
 
+The pinned DE10 MiSTer GBA cartridge driver stages ROM data through reserved
+HPS DDR. A library-bound cartridge identifies its admitted save hardware from
+the ROM bytes. SRAM and 128 KiB Flash use distinct, digest-bound record
+layouts. The driver restores the full stock-core request range before release
+and reads the selected save size on Stop. RTC and EEPROM remain unsupported.
+
 The production archive contains only the sources in the Makefile manifest.
 Archive regeneration removes obsolete members; archive and active-tree guards
 verify construction and reject old mutation authority.
+
+## Native PC capture
+
+A sealed DE10-Nano `fes.pc386` package declares the optional interface
+`fes.capture.pc386-native` 1.0 to identify its native capture buffer format.
+On 32-bit ARM Linux the `fes-gp-v1` session reports this interface in its
+active capabilities. The runtime checks this capability, runtime instance,
+exact active package ID and core generation on every capture call.
+The runtime starts one sibling `pc386-native-capture-reader` beside its running
+executable. The reader streams strict 320×400 BGRX video and 48 kHz mono PCM
+to the trusted agent's private IPv4 receiver for up to 1,800 seconds. The
+receiver authenticates the connection using a single-use ticket. The worker
+inherits neither hardware handles nor client sockets.
+
+The four operations are `native_capture_start`, `native_capture_status`,
+`native_capture_stop` and `native_capture_abort`. Each takes `capture_id`,
+`package_id`, `runtime_instance` and `core_generation`. Start additionally takes `address`,
+`port` and `ticket`. The capture ID, package ID and ticket are 64 lowercase hexadecimal digits.
+The 32-digit runtime instance comes from the existing local status.
+Successful operations add `capture_id` and `capture_state` to the standard
+reply. A failed worker includes a `capture_error` string. Managed reader
+exits distinguish video publication, integrity and geometry failures, PCM
+continuity, video or audio queue overflow, and transport connection, send or
+timeout failures. The reader writes a single terminal `pc386-capture-v1`
+profile to the runtime supervisor log with the capture ID, acquisition and
+transmission counters, and stage timing. The managed sender has a bounded
+128-frame queue (62.5 MiB at 320 by 400) and a 384-block PCM queue for transient
+backpressure. Acquisition still fails closed rather than waiting on the socket.
+Per-second peak depths and completed sends are retained in a bounded in-memory
+timeline and logged after the sender joins. TCP profiles distinguish writes from
+waiting for a writable socket and report sender CPU time, retransmissions, and
+the socket's window and send-buffer pressure. The record carries no connection
+ticket. A graceful stop may initially report `running` while queued records
+drain. Poll the same capture until it reports `complete` or `failed`. Only a
+clean worker exit reports `complete`. The host verifies the stream before
+publishing the encoded file.
+
+The lifecycle mutex binds worker creation to the current generation. Explicit
+abort, generation retirement, hardware fault recovery and runtime shutdown
+reap the worker before the framebuffer can be reused. A dedicated thread
+parents and waits for the worker. Linux parent-death signalling terminates
+it if the daemon dies abruptly.
 
 ## Menu presentation primitives
 
@@ -981,11 +1029,24 @@ takes the kit's local time from the hardware clock while held, after the
 record restore and before Start; an unsynced kit clock (before 2026) sends the
 record's last valid clock or noon on 2026-01-01. A `fes.pc386.machine` launch with
 `fes.memory.hps-ddr` zeroes guest RAM and VRAM in the window before the record
-restore. `fes.media.ata-disk` 1.0 is written into
+restore. `fes.media.ata-disk` 1.0 on DE10 is written into
 the DDR window through short fes-window grants (`DiskWindow`) from the staged
 base image and the game's `fes.ata-disk.delta` chunks, committed with the CRC
 the core recomputes, and saved at Stop as content-addressed dirty chunks under
-a merged manifest. Host coverage only.
+a merged manifest. On DE25 cores that also declare `fes.fabric.de25-ata-paged`
+1.0, `De25PagedAtaServer` maps the 8 KiB shared control and sector region at
+window offset `0x08000000` and serves single-sector READ/WRITE RPCs on demand
+against the staged base image (up to 2 GiB) and a bounded in-memory 64 KiB
+copy-on-write chunk overlay. Older dirty chunks spill to content-addressed
+staging files until Stop freezes the guest and publishes the merged manifest;
+when a pending spill is replaced, its old file is removed once no pending or
+committed chunk references its content hash. A per-digest shared staging lease
+keeps an unpublished spill alive across concurrent manifest collection; a
+successful publication or explicit removal releases the writer's lease.
+The server verifies the staged base image against its media identity before
+granting the window. It passes optional BIOS CMOS `39h` translation mode in
+`DiskCommit` word 7; execution hold stops the server and revokes its 8 KiB
+range before releasing the HPS DDR window. Host coverage only.
 
 Compatibility admission requires `fes.persistence.words` to pair with exactly
 one registered layout before programming, including volatile developer loads
@@ -1475,6 +1536,10 @@ the boot-latched layout and matching live SDR controller mirrors. Package
 status reports the descriptor and observed core name. The upstream core has
 no FES ABI or build-ID registers. The driver serializes controller and
 cartridge transactions and releases reset after the slot-1 file transfer ends.
+The shared MiSTer cartridge driver authorizes bounded reset after verifying the
+configuration identity, even if later video or audio setup fails. Normal input
+and start operations remain unavailable until the complete setup succeeds; an
+unverified identity never authorizes a quiesce command.
 
 Tenfoot library cartridge streams can carry the library game ID and immutable
 ROM digest. The runtime verifies the digest against the uploaded bytes. A
@@ -1543,7 +1608,9 @@ The driver advertises zero external SDRAM and selects the core's DDR3
 setting while reset is held. It checks the TGFX16 identity, sends a
 headerless HuCard in multiples of 8 KiB up to 1 MiB through the first
 word-wide cartridge slot, and maps one standard two-button controller.
-For bound library launches, the runtime mounts a ROM-bound backup image.
+For bound library launches, the runtime mounts an image bound to the selected
+game and the ROM or disc stream digest. A new 2 KiB image has a formatted
+header and a zero-length first directory entry for the System Card.
 The stock core requests internal BRAM and Memory Base 128 on load, so the
 runtime supplies the 2 KiB BRAM followed by an erased extension. Memory
 Base 128 is disabled. On Stop the core exports only the four internal
@@ -1571,3 +1638,34 @@ Mode 1 track within the 1 MiB limit. It uses up to two-sector bursts.
 Cartridge, pad, backup and CD traffic serialize on the same port. Stop
 joins the drive worker and releases the retained file before FPGA
 reconfiguration to MENU.
+
+### DE10-Nano MiSTer Sega CD
+
+The `mister-megacd-v1` profile pins the upstream MegaCD_20260603 RBF. A
+bound `FESMCD1` stream supplies a local 128 KiB BIOS, a raw Mode 1 boot
+track and optional CD audio. The shared raw-disc reader verifies and
+retains the staged file. The Mega-CD worker answers the core's drive
+commands and sends data and CDDA through its two file slots. It shares the
+cartridge driver's SPI lock with input and backup transfers.
+
+The core mounts a 16-sector virtual backup disk through file slot 5. The
+runtime restores internal backup RAM before releasing reset and reads it
+back on Stop. The persistent record binds the exact media digest to the
+library game. Stop joins the drive worker before native MENU replaces the
+core.
+
+### DE10-Nano MiSTer Game Boy Advance
+
+The experimental `mister-gba-v1` profile admits the pinned upstream
+`GBA_20260530.rbf`, unbound 32 KiB diagnostics, and 8 MiB library cartridges
+with an SRAM signature and a valid GBA header checksum. The stock core's cartridge slot reads from the reserved HPS DDR
+window at physical address `0x300c0000`. After MENU is retired, the runtime
+stages the exact ROM with a short window grant and revokes it to write back
+the CPU caches. Only then does the driver end the file transfer and release
+reset. One pad supplies the ten GBA inputs. The built-in BIOS is used.
+A bound SRAM cartridge checks the ROM digest and restores its 32 KiB save
+through the stock virtual SD commands while reset is held. The core asks
+for its entire 257-sector restore range, so the runtime pads the transfer
+with erased bytes beyond SRAM. Stop publishes the 64 SRAM sectors under
+the same game and ROM identity before replacing the core with MENU.
+External BIOS, Flash, EEPROM and RTC cartridges remain outside this profile.

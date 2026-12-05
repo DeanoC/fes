@@ -1,8 +1,48 @@
-"""Check new whitespace without rewriting preserved component import bytes."""
+"""Check new whitespace and forbid bulk validation payloads without rewriting preserved imports."""
 import argparse
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import subprocess
 import tomllib
+
+VALIDATION_ROOTS = ('docs/validation', 'sources/misteross/docs/validation')
+MAX_VALIDATION_FILE_BYTES = 100 * 1024
+MAX_MARKDOWN_JSON_VALIDATION_FILE_BYTES = 256 * 1024
+FORBIDDEN_VALIDATION_SUFFIXES = frozenset({
+    '.png', '.jpg', '.jpeg', '.gif', '.bmp', '.webp', '.rgb', '.ppm',
+    '.mkv', '.mp4', '.mov', '.webm', '.wav', '.flac', '.mp3', '.ogg',
+    '.gz', '.tgz', '.zip', '.tar', '.bz2', '.xz', '.zst', '.7z',
+    '.log', '.jsonl', '.stdout', '.stderr', '.pcap', '.rpt', '.sof', '.rbf', '.bin',
+})
+
+
+def _check_validation_payloads(root, base, head):
+    changed = subprocess.run(
+        ['git', '-C', str(root), 'diff', '-z', '--no-renames', '--name-only', '--diff-filter=AM',
+         base, head, '--', *VALIDATION_ROOTS],
+        check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, input=b'',
+    ).stdout
+    failures = []
+    for raw_name in changed.split(b'\0'):
+        if not raw_name:
+            continue
+        name = raw_name.decode()
+        suffix = PurePosixPath(name).suffix.lower()
+        if suffix in FORBIDDEN_VALIDATION_SUFFIXES:
+            failures.append(
+                f'{name}: bulk validation payload ({suffix}) belongs on Wizball '
+                '(/beast/archive/fes-validation/) via scripts/archive_validation.py'
+            )
+            continue
+        limit = (MAX_MARKDOWN_JSON_VALIDATION_FILE_BYTES
+                 if suffix in ('.md', '.json') else MAX_VALIDATION_FILE_BYTES)
+        size_out = git(root, 'cat-file', '-s', f'{head}:{name}').stdout.strip()
+        size = int(size_out)
+        if size > limit:
+            failures.append(
+                f'{name}: {size} bytes exceeds {limit} byte limit '
+                'under docs/validation/; archive via scripts/archive_validation.py'
+            )
+    return failures
 
 
 def git(root, *args, check=True):
@@ -50,6 +90,7 @@ def check(root, base, head='HEAD', fallback_base=None):
         result = git(root, 'diff', '--check', before, after, *paths, check=False)
         if result.returncode:
             errors.append(label + ':\n' + result.stdout + result.stderr)
+    errors.extend(_check_validation_payloads(root, base, head))
     if errors:
         raise ValueError('\n'.join(errors))
 

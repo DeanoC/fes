@@ -13,6 +13,7 @@ import pcxt_bios as bios
 import pcxt_fat12 as fat12
 import pcxt_video_tests_asm as vasm
 import sim_fes_pcxt as sim
+import verilator_config as lint
 
 ROOT = sim.ROOT
 DEFAULT_BIOS = ROOT / 'cores/fes-pcxt/firmware/GLABIOS_0.4.2_8X.ROM'
@@ -66,8 +67,8 @@ def prepare_video_dos_sim(build: Path, *, verilator: str = 'verilator',
     subprocess.run([
         verilator, '--cc', '--exe', '--build', '-j', '4', '-Wall',
         '--timescale-override', '1ns/1ps',
-        str(ROOT / 'cores/fes-pcxt/sim/cpu.vlt'),
-        str(ROOT / 'cores/fes-pcxt/sim/chipset.vlt'),
+        lint.config(verilator, ROOT / 'cores/fes-pcxt/sim/cpu.vlt', build),
+        lint.config(verilator, ROOT / 'cores/fes-pcxt/sim/chipset.vlt', build),
         '--top-module', 'video_dos_top',
         '--Mdir', str(build),
         '-I' + str(build),

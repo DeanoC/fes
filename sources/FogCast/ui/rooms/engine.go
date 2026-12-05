@@ -271,7 +271,10 @@ type asyncResult struct {
 	catalogJob     *CatalogJobItem
 	catalogFolders *[]CatalogFolderMatch
 	catalogAck     bool
-	hardwareRead bool
+	foldersState   *foldersStatePayload
+	savedSettings  *hostclient.LibrarySettings
+	scanStatus     *hostclient.LibraryScanStatus
+	hardwareRead   bool
 	hardwareSave bool
 	// api is the room API whose result this is, such as library.platforms,
 	// named in callback errors. library.query results carry libraryQuery.

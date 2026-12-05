@@ -97,7 +97,8 @@ var table = []Row{
 		Extensions: []string{".pce"}, Capability: CapabilityCatalog,
 		CoverSlugs: map[string]CoverSpec{CoverProviderIGDB: {Slug: "turbografx16--1", Name: "TurboGrafx-16/PC Engine"}},
 	},
-	{FolderAlias: "PC Engine CD", PlatformID: protocol.PceCDPlatform, Label: "PC Engine CD", Extensions: []string{".cue"}, Capability: CapabilityCatalog},
+	{FolderAlias: "PC Engine CD", PlatformID: protocol.PceCDPlatform, Label: "PC Engine CD", Extensions: []string{".cue", ".chd"}, Capability: CapabilityCatalog},
+	{FolderAlias: "Sega CD", PlatformID: protocol.MegaCDPlatform, Label: "Sega CD", Extensions: []string{".cue", ".chd"}, Capability: CapabilityCatalog},
 	{PlatformID: "32x", Label: "32X", Extensions: []string{".32x"}, Capability: CapabilityCatalog},
 	{PlatformID: "saturn", Label: "Saturn", Extensions: []string{".cue", ".chd", ".iso"}, Capability: CapabilityCatalog},
 	{PlatformID: "dc", Label: "Dreamcast", Extensions: []string{".gdi", ".cdi", ".chd"}, Capability: CapabilityCatalog},
@@ -146,6 +147,31 @@ var table = []Row{
 		Tags:       []string{"cpu:cp1610", "video:stic"},
 		Extensions: []string{".rom", ".int", ".bin"}, Capability: CapabilityCatalog,
 		CoverSlugs: map[string]CoverSpec{CoverProviderIGDB: {Slug: "intellivision", Name: "Intellivision"}},
+	},
+	{
+		PlatformID: "zx81", Label: "Sinclair ZX81",
+		Tags:       []string{"cpu:z80", "class:computer"},
+		Extensions: []string{".p", ".o"}, Capability: CapabilityCatalog,
+	},
+	{
+		PlatformID: "spectrum", Label: "ZX Spectrum",
+		Tags:       []string{"cpu:z80", "class:computer"},
+		Extensions: []string{".tzx", ".tap", ".pzx", ".csw", ".z80", ".sna", ".szx", ".dsk", ".trd", ".scl"}, Capability: CapabilityCatalog,
+	},
+	{
+		PlatformID: "atari-st", Label: "Atari ST",
+		Tags:       []string{"cpu:m68k", "class:computer"},
+		Extensions: []string{".st"}, Capability: CapabilityCatalog,
+	},
+	{
+		PlatformID: "c64", Label: "Commodore 64",
+		Tags:       []string{"cpu:6510", "audio:sid", "class:computer"},
+		Extensions: []string{".d64"}, Capability: CapabilityCatalog,
+	},
+	{
+		PlatformID: "pcxt", Label: "PC/XT",
+		Tags:       []string{"cpu:8088", "class:computer"},
+		Extensions: []string{".img", ".ima"}, Capability: CapabilityCatalog,
 	},
 }
 

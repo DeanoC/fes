@@ -112,7 +112,8 @@ class I486dxDeriveTest(unittest.TestCase):
         data, record = board.retarget_system_cpu(sx)
         self.assertIn(b'    fes_i486dx_cpu #(.GOV_N(GOV_N), .GOV_D(GOV_D), .I486(I486)) cpu (\n', data)
         self.assertNotIn(b'fes_i386_cpu #(', data)
-        self.assertEqual(data.count(b'fes_i486dx_read_cache #(.MAX_BURST(2)) read_cache ('), 1)
+        cache = b"fes_i486dx_read_cache #(.INDEX_BITS(13), .MAX_BURST(2), .BANK_HIGH_INDEX(1'b1)) read_cache ("
+        self.assertEqual(data.count(cache), 1)
         self.assertEqual(data.count(b'.idle(read_cache_idle)'), 1)
         self.assertEqual(data.count(b'.idle(rom_port_idle)'), 1)
         for change in reversed(record["changes"]):
@@ -258,6 +259,7 @@ class De25SystemBenchTest(unittest.TestCase):
             command = ['verilator', '--xml-only', '--xml-output', str(xml), '-Wno-fatal', '--top-module', call['top'],
                        *call['flags'],
                        *(f'-I{bench.sim.COMMON / path}' for path in ('vendor/kf8259', 'vendor/kf8253', 'generated')),
+                       *(f'-I{path}' for path in call['include']),
                        *(f'-G{name}={value}' for name, value in call['parameters'].items()),
                        *(f'-D{name}' for name in call['defines']), *map(str, call['rtl'])]
             result = subprocess.run(command, cwd=bench.ROOT, capture_output=True, text=True)

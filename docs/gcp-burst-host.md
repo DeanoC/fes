@@ -1,0 +1,232 @@
+# GCP Burst Host (`fes-gcp-burst`)
+
+`fes-gcp-burst` is an optional, on-demand Google Compute Engine VM (`c3d-standard-16`,
+16 AMD Genoa vCPUs, 64 GB / ~62 GiB usable RAM, 200 GB balanced SSD) in **Frankfurt
+(`europe-west3-a`)** for when `powerboat` and `chip-30x0-ai-dev` are both busy.
+
+- **Local hosts always win:** [`quartus_jobs.py`](../sources/misteross/scripts/quartus_jobs.py)
+  and [`sim_jobs.py`](../scripts/sim_jobs.py) probe `powerboat` and `chip-30x0-ai-dev`
+  first. `fes-gcp-burst` is never probed or woken while a local slot is free.
+- **Auto-wake on overflow:** When all local hosts are full and
+  `~/.config/fes/gcp-burst.toml` exists on the caller, the dispatcher wakes
+  `fes-gcp-burst` through the Compute Engine REST API using a wake-only service
+  account (no `gcloud` SDK needed on `powerboat` or `chip-30x0-ai-dev`).
+- **Auto-poweroff when idle (~15 min):** `fes-idle-poweroff.timer` runs every 5
+  minutes inside the VM and calls `systemctl poweroff` after 3 consecutive idle
+  checks (blocked during the first 20 minutes after boot, for 5 minutes after a
+  wake stamp, while any `/tmp/fes-quartus-*.lock` lease is held, while any build
+  or simulation process runs, while an interactive SSH login is open, or while
+  5-minute loadavg exceeds `0.35`). Once stopped, CPU billing drops to \$0/hr;
+  only the 200 GB disk remains (~ \$20/mo against Google AI Ultra's \$100/mo GCP
+  credits).
+- **MAC-stable for Quartus Pro:** Stopping (`poweroff`) keeps the VM's primary
+  NIC MAC address so the free Agilex 5 E-Series (`quartus_agilex5e`) license
+  stays valid across stop/start cycles. **Do not delete the VM** unless you plan
+  to regenerate its license for the new MAC.
+
+---
+
+## Step 1: One-time Google Cloud Console setup (~3 minutes)
+
+Google Cloud Console has a lot of menus—you only need these **three direct links**:
+
+1. **Upgrade Billing & set a \$1 safety alert** — open <https://console.cloud.google.com/billing>:
+   - If you see a blue **"Upgrade"** or **"Activate"** banner for the \$300 Free
+     Trial, click it (you keep all remaining \$300 trial credits + your \$100/mo
+     Ultra credits; upgrading unlocks 16-vCPU `c3d` quota).
+   - In the left menu click **Budgets & alerts → Create budget**: set Target
+     amount to **\$1** and check **"Include credits"** so you get an email only
+     if real out-of-pocket spend ever rises above \$0.
+2. **Create a project** — open <https://console.cloud.google.com/projectcreate>:
+   - Project name: `fes-burst` (Google adds a short numeric suffix like
+     `fes-burst-123456` — note that **Project ID**).
+   - Billing account: pick the account holding your credits, then click **Create**.
+3. **Open Google Cloud Shell** — open <https://shell.cloud.google.com/?show=terminal>:
+   - This opens a clean full-screen Linux terminal directly in your browser (if a
+     confirmation dialog appears, click **Authorize** / **Continue**).
+   - *(Alternative: in regular Cloud Console, click the `>_` terminal icon in the
+     top-right blue bar.)*
+
+---
+
+## Step 2: Run one command in Cloud Shell (~2 minutes)
+
+In the Cloud Shell terminal, replace `YOUR_PROJECT_ID` with the Project ID from
+Step 1 (for example `fes-burst-123456`) and paste these two lines:
+
+```sh
+gcloud config set project YOUR_PROJECT_ID
+curl -fsSL https://raw.githubusercontent.com/DeanoC/fes/main/scripts/gcp-burst/provision-cloud-shell.sh | bash
+```
+
+What this script ([`provision-cloud-shell.sh`](../scripts/gcp-burst/provision-cloud-shell.sh)) does:
+- Enables Compute Engine, IAM, and IAP APIs.
+- Creates a Cloud Router + Cloud NAT in `europe-west3` and an IAP SSH firewall
+  rule so `fes-gcp-burst` needs **no public external IP** (satisfies
+  `constraints/compute.vmExternalIpAccess`, avoids public SSH exposure, and lets
+  Cloud Console SSH + Tailscale work cleanly).
+- Creates `fes-gcp-burst` (`c3d-standard-16`, `--no-address`, Ubuntu 24.04 LTS,
+  200 GB `pd-balanced`, Frankfurt `europe-west3-a`) with a startup script that
+  installs all Verilator/Quartus runtime packages, Tailscale, `/data`
+  directories, and `fes-idle-poweroff.timer`.
+- Creates a restricted custom IAM role (`fesBurstWaker`) with **only**
+  `compute.instances.get` and `compute.instances.start`, creates service account
+  `fes-burst-waker`, and binds it to **`fes-gcp-burst` alone** (it cannot create,
+  stop, or delete any VM).
+- Downloads `fes-gcp-burst-config.tar.gz` to your browser automatically (it
+  contains `gcp-burst.toml` and `gcp-burst-waker.json`). If your browser blocks
+  the popup, click the three-dots menu in Cloud Shell's top-right → **Download**
+  → type `fes-gcp-burst-config.tar.gz`.
+
+> If VM creation says `Quota 'C3D_CPUS' exceeded`: open
+> <https://console.cloud.google.com/iam-admin/quotas>, filter for `C3D_CPUS` in
+> `europe-west3`, request `16` (or switch `ZONE=europe-west4-a`), then re-run
+> the `curl ... | bash` line (the script is safe to re-run).
+
+---
+
+## Step 3: Join Tailscale & read the VM's MAC (~2 minutes)
+
+1. Open <https://console.cloud.google.com/compute/instances> (make sure your
+   `fes-burst` project is selected in the top-left dropdown).
+2. On the `fes-gcp-burst` row, click the **SSH** button (opens a terminal tab in
+   your browser).
+3. Inside that SSH window, run one command:
+   ```sh
+   fes-burst-finish
+   ```
+   It waits for the initial apt install to finish, sets `/data` ownership, runs
+   `sudo tailscale up --ssh` (open the printed Tailscale link in your browser to
+   approve), and prints the VM's 12-hex **NIC Host ID (MAC)**.
+4. Generate a free no-cost **Agilex 5 E-Series (`quartus_agilex5e`)** fixed-node
+   license for that MAC at the Altera Self-Service Licensing Center and save it
+   on `fes-gcp-burst` at:
+   ```sh
+   ~/.altera.quartus/quartus2_lic.dat   # chmod 600
+   ```
+
+---
+
+## Step 4: Install the wake config & mirror toolchains on Powerboat
+
+1. Copy `fes-gcp-burst-config.tar.gz` (downloaded in Step 2) to both `powerboat`
+   and `chip-30x0-ai-dev` and extract it privately:
+   ```sh
+   mkdir -p ~/.config/fes && chmod 700 ~/.config/fes
+   tar -xzf fes-gcp-burst-config.tar.gz -C ~/.config/fes
+   chmod 600 ~/.config/fes/gcp-burst.toml ~/.config/fes/gcp-burst-waker.json
+   ```
+   *(Keep `~/.config/fes/` private and never commit either file to Git.)*
+2. Verify SSH works non-interactively from `powerboat` and `chip-30x0-ai-dev`:
+   ```sh
+   ssh -o BatchMode=yes fes-gcp-burst hostname
+   ```
+   If your Linux username on `fes-gcp-burst` differs from `powerboat`, add a
+   `Host fes-gcp-burst` / `User <vm-user>` block in `~/.ssh/config`.
+3. From a FES checkout on `powerboat`, mirror the exact Quartus Pro 26.3 +
+   Lite 17.0.2 trees (preserving every `quartus.lock` and DE25 whole-tree
+   digest) and prebuild pinned Verilator 5.054 once:
+   ```sh
+   bash scripts/gcp-burst/sync-from-powerboat.sh
+   ```
+
+---
+
+## Day-to-day commands (for humans and agents)
+
+```sh
+# Check burst VM GCE status or wake it manually (no gcloud SDK needed)
+python3 sources/misteross/scripts/gcp_burst.py status
+python3 sources/misteross/scripts/gcp_burst.py wake
+
+# Quartus compiles: uses local slots first, auto-wakes fes-gcp-burst on overflow
+cd sources/misteross
+python3 scripts/quartus_jobs.py pick --edition pro
+python3 scripts/quartus_jobs.py remote --edition pro -- ...
+python3 scripts/quartus_jobs.py remote --edition pro --no-burst -- ...   # local only
+
+# Parallel Verilator simulations: prefers idle local hosts, spills to fes-gcp-burst
+python3 scripts/sim_jobs.py status
+python3 scripts/sim_jobs.py remote --core pcxt pc386
+python3 scripts/sim_jobs.py remote -- sim-fes-pcxt-dos sim-fes-de25-x87
+```
+
+When all jobs finish, `fes-gcp-burst` powers itself off automatically after
+~15 minutes of inactivity.
+
+### Quartus run retention
+
+The Quartus wrapper automatically prunes completed directories under
+`/data/projects/fes-quartus/runs` after each host-side run. Defaults keep the
+newest 10 runs plus every run younger than 24 hours; older runs outside that
+retention window are removed. Kept runs are slimmed automatically: the full
+`src/` checkout and intermediate build trees are dropped, while `result.json`,
+logs, Quartus reports (`*.rpt`, `*.summary`) and final bitstreams such as
+`core.rbf` are preserved. Cleanup is best-effort and skips active or
+unverifiable jobs and any time a Quartus lease is held or cannot be checked.
+
+Callers that need build intermediates must pull them promptly after
+`result.json` appears, before host-side cleanup runs. Configure retention in
+the existing `~/.config/fes/quartus-pool.toml` or `/etc/fes/quartus-pool.toml`:
+
+```toml
+[runs]
+keep_last = 10
+max_age_hours = 24
+auto_prune = true
+```
+
+When `runs.auto_prune` is omitted, pruning defaults to enabled. Set it to the
+TOML boolean `false` or use `FES_QUARTUS_AUTO_PRUNE=0` to disable it.
+
+The retention limits currently applied on the build hosts are:
+
+| Host | `keep_last` | `max_age_hours` |
+| --- | ---: | ---: |
+| Powerboat | 100 | 72 |
+| `fes-gcp-burst` | 12 | 24 |
+
+The limits account for run directories needed by open FES PRs. Before changing
+them, match every open PR head and unpublished merge SHA in HIL metadata, seed
+manifests and seal evidence against run metadata, then dry-run the exact limits.
+The current pruner has no per-run pin marker, so those protected runs must
+remain inside the configured newest-run or age window. Stop if any protected
+run appears in `would-delete`; re-evaluate the limits as evidence ages or new
+runs arrive. The lease and live/unknown-PID checks remain mandatory.
+
+Environment overrides are `FES_QUARTUS_PRUNE_KEEP_LAST`,
+`FES_QUARTUS_PRUNE_MAX_AGE` (for example `24h` or `off`), and
+`FES_QUARTUS_AUTO_PRUNE=0` to opt out. Inspect or manually invoke pruning with
+`python3 scripts/quartus_jobs.py prune --dry-run --json` and
+`python3 scripts/quartus_jobs.py prune --keep-last 10 --max-age 24h --slim`.
+
+## Quartus slot pool
+
+The VM's pool is two Pro slots and three Lite slots. A checkout that does not
+list `fes-gcp-burst` locks `/tmp/fes-quartus-pro-0.lock` instead, which is
+outside those slots. Install the host file (it lives on the disk and survives
+stop/start) and map slot 0 onto slot 1. `/tmp` is empty after boot, so the
+tmpfiles snippet has to recreate that symlink before the next job. The pool
+file format and the Powerboat example are in
+[Quartus hosts](design/quartus-hosts.md).
+
+```bash
+mkdir -p ~/.config/fes
+cat > ~/.config/fes/quartus-pool.toml <<'EOF'
+hostname = "fes-gcp-burst"
+ram_gib = 62
+reserve_gib = 8
+
+[peak_rss_gib]
+pro = 26
+lite = 6
+
+[slots]
+pro = 2
+lite = 3
+EOF
+cd sources/misteross
+python3 scripts/quartus_pool_compat.py install
+sudo python3 scripts/quartus_pool_compat.py install \
+    --write-tmpfiles /etc/tmpfiles.d/fes-quartus-pool.conf
+```

@@ -65,6 +65,25 @@ class HilPlanTest(unittest.TestCase):
             with self.subTest(path=path):
                 row = planner.classify_path(path)
                 self.assertEqual((row['class'], row['component']), ('overlay', 'core:ramtest'))
+        # The managed DE25 RAM tester compiles the controller and its DE25 PHY
+        # since #2451 S3; the DE10 PHY is not in it.
+        # The shared controller keeps both kit families: Kits A/B for the DE10
+        # tester and Kit D25 for the DE25 one.
+        shared = planner.plan(['sources/misteross/cores/fes-common/rtl/sdram/fes_sdram.v'], texts={})
+        self.assertEqual(shared['components'], ['core:de25-ramtest', 'core:ramtest'])
+        self.assertEqual(shared['kit_targets'], ['A', 'B', 'D25'])
+        for name in ('fes_sdram_de25.v', 'fes_sdram_de25_avalon.v'):
+            with self.subTest(name=name):
+                result = planner.plan(['sources/misteross/cores/fes-common/rtl/sdram/' + name], texts={})
+                self.assertEqual(result['components'], ['core:de25-ramtest'])
+                self.assertEqual(result['kit_targets'], ['D25'])
+        de10 = planner.plan(['sources/misteross/cores/fes-common/rtl/sdram/fes_sdram_de10.v'], texts={})
+        self.assertEqual(de10['components'], ['core:ramtest'])
+        self.assertEqual(de10['kit_targets'], ['A', 'B'])
+        # Separate DE10 and DE25 rows in one plan keep both families too.
+        self.assertEqual(planner.plan(['sources/misteross/cores/fes-common/rtl/sdram/fes_sdram_de10.v',
+                                       'sources/misteross/cores/fes-common/rtl/sdram/fes_sdram_de25.v'],
+                                      texts={})['kit_targets'], ['A', 'B', 'D25'])
         # Benches, part tables and the controller's own sim script deploy nothing.
         paths = ['sources/misteross/cores/fes-common/rtl/sdram/parts.toml',
                  'sources/misteross/cores/fes-common/sim/sdram/fes_sdram_bench.v',
@@ -82,6 +101,12 @@ class HilPlanTest(unittest.TestCase):
         self.assertEqual(result['rows'][0]['class'], 'none')
         mixed = planner.plan([path, 'image/buildroot/config'], texts={})
         self.assertEqual(mixed['decision'], 'FULL_IMAGE')
+
+    def test_pyproject_toml_has_no_deployed_consumer(self):
+        planner = hil_module()
+        result = planner.plan(['pyproject.toml'], texts={})
+        self.assertEqual(result['decision'], 'NO_DEPLOY_CHANGE')
+        self.assertEqual(result['rows'][0]['class'], 'none')
 
     def test_bare_metal_tamago_paths_do_not_require_linux_kit_hil(self):
         planner = hil_module()

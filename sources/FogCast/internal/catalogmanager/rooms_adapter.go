@@ -65,16 +65,17 @@ func (a *RoomsAdapter) Snapshot(ctx context.Context, refresh bool) (rooms.Catalo
 			installedCores = m
 		}
 	}
-	installedRooms := map[string]bool{}
+	installedRooms := map[string]rooms.Pack{}
 	if a.Manager.roomsDir != "" {
 		if packs, err := rooms.LoadDir(a.Manager.roomsDir); err == nil {
 			for _, p := range packs {
 				if p.Valid() {
-					installedRooms[p.ID] = true
+					installedRooms[p.ID] = p
 				}
 			}
 		}
 	}
+	roomDigests := loadInstalledRoomDigests(a.Manager.roomsDir)
 	installedThemes := map[string]string{}
 	if a.Manager.themesDir != "" {
 		if ths, err := theme.ListInstalled(a.Manager.themesDir); err == nil {
@@ -163,16 +164,27 @@ func (a *RoomsAdapter) Snapshot(ctx context.Context, refresh bool) (rooms.Catalo
 			if rm.MinUIAPI > SupportedUIAPI {
 				continue
 			}
+			pack, installed := installedRooms[rm.ID]
+			updateAvail := false
+			// RoomV2.Version is published independently of room.toml's integer Manifest.Version
+			// and IndexV2 does not carry unpacked revision hashes, so only compare when we have
+			// a recorded archive SHA-256 for the installed revision.
+			if installed && rm.SHA256 != "" && pack.Revision != "" {
+				if installedSHA := roomDigests[rm.ID][pack.Revision]; installedSHA != "" {
+					updateAvail = !strings.EqualFold(installedSHA, rm.SHA256)
+				}
+			}
 			snap.Rooms = append(snap.Rooms, rooms.CatalogPackItem{
-				SourceID:    st.Source.ID,
-				ID:          rm.ID,
-				Title:       rm.Title,
-				Author:      rm.Author,
-				Version:     rm.Version,
-				Description: rm.Description,
-				Size:        rm.Size,
-				Installed:   installedRooms[rm.ID],
-				Active:      activeRoom != "" && activeRoom == rm.ID,
+				SourceID:        st.Source.ID,
+				ID:              rm.ID,
+				Title:           rm.Title,
+				Author:          rm.Author,
+				Version:         rm.Version,
+				Description:     rm.Description,
+				Size:            rm.Size,
+				Installed:       installed,
+				Active:          activeRoom != "" && activeRoom == rm.ID,
+				UpdateAvailable: updateAvail,
 			})
 		}
 		for _, th := range st.Index.Themes {

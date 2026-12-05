@@ -147,9 +147,82 @@ static void write_pattern(uint32_t addr, uint32_t salt) {
     request(true, addr, d, FULL_BE);
 }
 
+static bool write_command_pending() {
+    return top->pin_cs_n != ((1u << CS_COUNT) - 1) && top->pin_ras_n &&
+           !top->pin_cas_n && !top->pin_we_n && top->pin_dq_oe;
+}
+
+static bool reset_pins_safe() {
+    return top->pin_cs_n == ((1u << CS_COUNT) - 1) && top->pin_ras_n &&
+           top->pin_cas_n && top->pin_we_n && !top->pin_dq_oe && top->pin_dqm == 3;
+}
+
+// Reset reaches fes_sdram as a synchronous input. Asserted in either half of
+// the clock with a WRITE on the pins, the chip samples that WRITE once, at its
+// own edge (it was issued before reset); the next rising clk deselects the
+// chips, releases DQ and masks any rest of the burst with DQM; and no further
+// column command reaches the chip until the controller comes out of reset.
+static bool reset_mid_write(const std::string &phase) {
+#if DE25_PHY
+    uint16_t data[8] = {0x5a3c, 0x96e1, 0x17b4, 0xc802, 0, 0, 0, 0};
+    request(true, 0, data, FULL_BE);
+    uint64_t limit = cycles + 100000;
+    while (!write_command_pending() && cycles < limit) tick();
+    if (!write_command_pending()) {
+        std::printf("FAIL reset test never reached a pending WRITE\n");
+        return false;
+    }
+    // tick() ends with clk high: the WRITE is on the pins and the chip
+    // samples it on the next falling clk edge.
+    uint32_t columns_before = top->columns;
+    if (phase == "low") {
+        top->clk = 0;
+        top->eval();
+        top->reset = 1;
+        top->eval();
+    } else {
+        top->reset = 1;
+        top->eval();
+        top->clk = 0;
+        top->eval();
+    }
+    if (top->columns != columns_before + 1) {
+        std::printf("FAIL reset test the issued WRITE was not sampled once at its edge\n");
+        return false;
+    }
+    top->clk = 1;
+    top->eval();
+    if (!reset_pins_safe()) {
+        std::printf("FAIL reset test pins not safe at the first rising clk after assertion\n");
+        return false;
+    }
+    for (int i = 0; i < 16; ++i) {
+        tick();
+        if (!reset_pins_safe() || top->columns != columns_before + 1) {
+            std::printf("FAIL reset test a command reached the chip during reset\n");
+            return false;
+        }
+    }
+    top->reset = 0;
+    uint64_t start = cycles;
+    while (!top->ready && cycles < start + 50000000) tick();
+    if (!top->ready) {
+        std::printf("FAIL reset test controller never became ready again\n");
+        return false;
+    }
+    std::printf("RESET PASS phase=%s pins_safe=1 columns=%u\n", phase.c_str(), top->columns);
+    return true;
+#else
+    (void)phase;
+    std::printf("FAIL reset test requested without DE25 PHY\n");
+    return false;
+#endif
+}
+
 int main(int argc, char **argv) {
     Verilated::commandArgs(argc, argv);
     std::string expect = "pass";
+    std::string reset_test;
     int fault = 0, fault_chip = 0;
     uint64_t ops = 20000;
     for (int i = 1; i < argc; ++i) {
@@ -157,6 +230,7 @@ int main(int argc, char **argv) {
         else if (!std::strncmp(argv[i], "+fault=", 7)) fault = std::atoi(argv[i] + 7);
         else if (!std::strncmp(argv[i], "+fault_chip=", 12)) fault_chip = std::atoi(argv[i] + 12);
         else if (!std::strncmp(argv[i], "+ops=", 5)) ops = std::strtoull(argv[i] + 5, nullptr, 10);
+        else if (!std::strncmp(argv[i], "+reset_test=", 12)) reset_test = argv[i] + 12;
     }
     top = new Vfes_sdram_bench;
     top->fault = fault;
@@ -171,6 +245,12 @@ int main(int argc, char **argv) {
     if (!top->ready) {
         std::printf("FAIL controller never became ready\n");
         return 1;
+    }
+    if (!reset_test.empty()) {
+        bool ok = (reset_test == "high" || reset_test == "low") && reset_mid_write(reset_test);
+        top->final();
+        delete top;
+        return ok ? 0 : 1;
     }
     uint64_t init_cycles = cycles - start;
     std::mt19937 rng(12345 + fault * 7);

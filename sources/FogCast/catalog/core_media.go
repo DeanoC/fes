@@ -19,9 +19,10 @@ import (
 
 const (
 	MaxCoreMediaBytes = protocol.MaxContentBytes
-	// MaxHardDiskMediaBytes bounds only the hard-disk role's imports; every
-	// other role keeps MaxCoreMediaBytes and its own contract limits.
-	MaxHardDiskMediaBytes  = protocol.AtaDiskMaxBytes
+	// MaxHardDiskMediaBytes bounds only the hard-disk role's imports (up to
+	// 2 GiB for DE25 paged ATA); every other role keeps MaxCoreMediaBytes and
+	// its own contract limits.
+	MaxHardDiskMediaBytes  = protocol.AtaDiskPagedMaxBytes
 	CoreMediaChunkBytes    = 64 << 10
 	legacyCoreMediaBytes   = 16 << 10
 	maxRemoteCassetteBytes = 16 << 10
@@ -101,10 +102,10 @@ func (s *Store) ImportRemoteCassetteStream(ctx context.Context, size int64, body
 	return s.importCoreMediaStream(ctx, size, body, maxRemoteCassetteBytes, true)
 }
 
-// ImportHardDiskMediaStream imports a raw hard-disk image: 1..128 MiB in
+// ImportHardDiskMediaStream imports a raw hard-disk image: 1 MiB to 2 GiB in
 // whole 512-byte sectors.
 func (s *Store) ImportHardDiskMediaStream(ctx context.Context, size int64, body io.Reader) (CoreMedia, bool, error) {
-	if !protocol.AdmitAtaDiskSize(size) {
+	if !protocol.AdmitHardDiskImportSize(size) {
 		return CoreMedia{}, false, ErrInvalidCoreMedia
 	}
 	return s.importCoreMediaStream(ctx, size, body, MaxHardDiskMediaBytes, false)
@@ -384,13 +385,13 @@ func (s *Store) SetCoreEntryDiskGeometry(ctx context.Context, gameID, expectedPa
 		if err != nil {
 			return CoreEntry{}, err
 		}
-		if !geometry.Valid(media.Size) {
+		if !geometry.ValidFor(media.Size, protocol.AtaDiskPagedMaxBytes) {
 			return CoreEntry{}, fmt.Errorf("%w: geometry exceeds the image", ErrInvalidCoreEntry)
 		}
 		value = *geometry
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE core_entries SET disk_cylinders = ?, disk_heads = ?, disk_sectors = ? WHERE game_id = ?`,
-		value.Cylinders, value.Heads, value.SectorsPerTrack, gameID); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE core_entries SET disk_cylinders = ?, disk_heads = ?, disk_sectors = ?, disk_translation = ? WHERE game_id = ?`,
+		value.Cylinders, value.Heads, value.SectorsPerTrack, value.Translation, gameID); err != nil {
 		return CoreEntry{}, fmt.Errorf("update core entry geometry: %w", err)
 	}
 	if err := tx.Commit(); err != nil {
@@ -440,7 +441,7 @@ func (s *Store) SelectCoreEntryMedia(ctx context.Context, gameID, expectedPackag
 	// clears them.
 	same := mediaRole == entry.MediaRole && mediaID == entry.MediaID
 	update := `UPDATE core_entries SET media_role = ?, media_id = ?, media_name = '',
-		disk_cylinders = 0, disk_heads = 0, disk_sectors = 0 WHERE game_id = ? AND package_id = ? AND media_id = ?`
+		disk_cylinders = 0, disk_heads = 0, disk_sectors = 0, disk_translation = 0 WHERE game_id = ? AND package_id = ? AND media_id = ?`
 	if same {
 		update = `UPDATE core_entries SET media_role = ?, media_id = ? WHERE game_id = ? AND package_id = ? AND media_id = ?`
 	}

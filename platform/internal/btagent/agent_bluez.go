@@ -72,8 +72,19 @@ func (a *agent) refresh(ctx context.Context) error {
 		return err
 	}
 	for devicePath, next := range devices {
-		if old, ok := a.devices[devicePath]; !ok || old.Paired != next.Paired {
+		pairingInFlight := a.attempts != nil && a.attempts.Has(devicePath)
+		if old, ok := a.devices[devicePath]; !ok || (old.Paired != next.Paired && !(pairingInFlight && !old.Paired && next.Paired)) {
 			a.invalidateDevice(devicePath)
+		}
+		if pairingInFlight {
+			if a.pairDisconnected == nil {
+				a.pairDisconnected = map[string]bool{}
+			}
+			if old, ok := a.devices[devicePath]; ok && old.Connected && !next.Connected {
+				a.pairDisconnected[devicePath] = true
+			} else if next.Connected {
+				delete(a.pairDisconnected, devicePath)
+			}
 		}
 	}
 	for devicePath := range a.devices {
@@ -134,6 +145,7 @@ func (a *agent) onSignal(ctx context.Context, msg *Message) error {
 		a.devices = map[string]devInfo{}
 		a.configuredAdapters = map[string]struct{}{}
 		a.pendingPairingCancel = map[string]struct{}{}
+		a.pairDisconnected = map[string]bool{}
 		a.switch2PausedDiscovery = map[string]bool{}
 		a.stopPairingTimer()
 		a.pairingUntil = time.Time{}
@@ -161,6 +173,7 @@ func (a *agent) onSignal(ctx context.Context, msg *Message) error {
 		if props, ok := ifaces[deviceIface]; ok {
 			if _, exists := a.devices[path]; !exists {
 				a.invalidateDevice(path)
+				delete(a.pairDisconnected, path)
 			}
 			a.merge(path, props)
 			a.publishSnapshot()
@@ -176,6 +189,7 @@ func (a *agent) onSignal(ctx context.Context, msg *Message) error {
 			case deviceIface:
 				a.invalidateDevice(path)
 				delete(a.devices, path)
+				delete(a.pairDisconnected, path)
 			case adapterIface:
 				delete(a.adapters, path)
 				delete(a.configuredAdapters, path)
@@ -189,8 +203,21 @@ func (a *agent) onSignal(ctx context.Context, msg *Message) error {
 			return nil
 		}
 		if iface == deviceIface && msg.Path != "" {
+			pairingInFlight := a.attempts != nil && a.attempts.Has(msg.Path)
 			if paired, ok := props["Paired"].(bool); ok && a.devices[msg.Path].Paired != paired {
-				a.invalidateDevice(msg.Path)
+				if !(pairingInFlight && !a.devices[msg.Path].Paired && paired) {
+					a.invalidateDevice(msg.Path)
+				}
+			}
+			if connected, ok := props["Connected"].(bool); ok && pairingInFlight {
+				if connected {
+					delete(a.pairDisconnected, msg.Path)
+				} else {
+					if a.pairDisconnected == nil {
+						a.pairDisconnected = map[string]bool{}
+					}
+					a.pairDisconnected[msg.Path] = true
+				}
 			}
 			a.merge(msg.Path, props)
 			a.publishSnapshot()
@@ -386,6 +413,7 @@ func (a *agent) act(ctx context.Context, dev devInfo) {
 	if workerCtx == nil {
 		workerCtx = ctx
 	}
+	delete(a.pairDisconnected, dev.Path)
 	log.Printf("bluetooth: pairing %s %s", dev.Path, dev.Name)
 	go a.pairAndConnect(workerCtx, dev, a.bluezOwner, a.deviceGeneration[dev.Path])
 }

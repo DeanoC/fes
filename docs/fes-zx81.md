@@ -68,7 +68,7 @@ package, runtime support and hardware acceptance.
 
 Quartus Prime Lite 17.0.2 (`make build-fes-zx81-quartus MODEL=...`) builds the
 same family as a format-3 package with blank ROM lanes and the same ROM map,
-without the expansion socket ([architecture](../sources/misteross/docs/architecture.md#fes-zx81-quartus-package); design and decisions in DeanoC/fes#1873).
+without the expansion socket ([architecture](../sources/misteross/docs/architecture/cores-z80.md#fes-zx81-quartus-package); design and decisions in DeanoC/fes#1873).
 It is the registered producer for all four models. Until DeanoC/fes#1875 builds
 the 16K RAM and Zon X carts into the shell, the registered packages have no
 expansion socket and those carts are unavailable.
@@ -152,7 +152,13 @@ points (KEYBOARD `$02BB`, DECODE `$07BD`, PRINT-AT `$08F5`, CLS `$0A2A`, FAST
 Display timing matches the original on the core (PAL 310 lines, NTSC 262), with
 the collapsed display file below 3.25 KiB of RAM. Tape `LOAD`/`SAVE` use the
 core's `.p` traps, and a loaded program keeps its FAST/SLOW state and autorun
-line. The FAST statement and `$0F23` clear the saved SLOW request; the internal
+line. As on the ZX81, LOAD runs the line at `NXTLIN` wherever the program left
+it, when the byte there starts a line (VERSN need not be 0). From the load to
+that line, the ROM writes only system variables the Sinclair ROM also rewrites
+there. It counts one frame sync in `FRAMES` before drawing any row, so a 1K
+program can run code it saved in VERSN, SPARE1, `DF_SZ`, the printer buffer,
+`MEMBOT` or SPARE2, and set `D_FILE` itself first. DECODE returns A = HL −
+`$007D`, the key index the ZX81 gives. The FAST statement and `$0F23` clear the saved SLOW request; the internal
 `$02E7` entry preserves it. FAST returns only once the frame being drawn has
 ended, NEW goes FAST before it clears memory, and the editor restores SLOW
 after an error, including one while a line is being entered. A key that is
@@ -246,9 +252,10 @@ Best-effort differences:
   layout is this ROM's own. The Sinclair high-resolution display entry points
   at `$0207` and `$02A4` are not compatible: code that jumps to them to control
   the display or exit an NMI cannot rely on this ROM's contents there. This ROM
-  keeps its flags in SPARE1 (`$4021`) and a pointer in
-  SPARE2 (`$407B`), and uses the printer buffer (`$403C`) and `MEMBOT` as
-  scratch. A program that keeps data or machine code there can fail. Printing
+  keeps its flags in BERG (`$401E`), which the Sinclair calculator also
+  rewrites, and uses the printer buffer (`$403C`) and `MEMBOT` as scratch for
+  statements and arithmetic. Machine code or data kept there survives LOAD,
+  the autorun line and `USR` of a number, but not other BASIC work. Printing
   follows the print position in `S_POSN`, so setting `DF_CC` alone (by `POKE`
   or machine code) does not move it; PRINT-AT `$08F5` sets both.
 - **The assembler.** `scripts/z80asm.py` is this ROM's build tool, not a
@@ -274,7 +281,10 @@ string, and the graphics from each G-mode key. It enters
 and runs programs, saves and loads them in both FAST and SLOW modes through the
 tape trap, scrolls the screen, and exercises the FAST/SLOW end-of-frame loop.
 On 1 KiB and 2 KiB it checks that a program that runs out of memory while
-printing shows report 4 and returns to the editor. On 1 KiB it checks that a
+printing shows report 4 and returns to the editor, and (the `sysvar-code`
+mode) that a synthetic `.p` with VERSN not 0 autostarts a line at VERSN
+whose `RAND USR` runs code kept in the printer buffer, `MEMBOT`, SPARE2 and
+SPARE1 after exactly one frame sync, with `D_FILE` not yet a display file. On 1 KiB it checks that a
 `DIM` that runs out of memory reports 4, and that `RETURN` from a subroutine
 that filled memory still returns. On 16 KiB it
 checks EDIT of a line longer than the screen, 20 STOP/CONT reports in SLOW

@@ -1,7 +1,7 @@
 # FES PC/XT development
 
 This development slice runs an original diagnostic ROM on an 8088 CPU through
-an eight-slot virtual ISA backplane. The [machine design](../../docs/architecture.md#proposed-fes-ibm-pcxt-core)
+an eight-slot virtual ISA backplane. The [machine design](../../docs/architecture/cores-x86-riscv.md#proposed-fes-ibm-pcxt-core)
 targets an 8088/8086 PC/XT with IBM graphics and extensions to the existing
 linkable-card mechanism. The motherboard slice adds memory decoding, an 8259A
 PIC, 8253 PIT, 8255 PPI, XT keyboard byte transport and speaker PCM, and a transaction-native 8237A DMA subset. Separate ISA CGA and MDA display cards add guest raster output. The XT floppy adapter supports
@@ -19,7 +19,7 @@ and pulse-width checks, plus a byte-identical independent seed-1 rebuild.
 External SDRAM/HDMI, HPS and physical reset qualification remain open. Each new DOS package requires its own exact-artifact hardware acceptance.
 Nextpnr is an advisory diagnostic, not the normal package producer.
 The existing RAM Tester
-[external timing model](../../docs/architecture.md#sdram-external-timing-model)
+[external timing model](../../docs/architecture/identity-and-lanes.md#sdram-external-timing-model)
 is the starting point for pad qualification. PC/XT's current board shell uses
 fabric capture registers and an inverted forwarded SDRAM clock; its frozen
 timing fixture has no external input-delay constraints. Applying the existing

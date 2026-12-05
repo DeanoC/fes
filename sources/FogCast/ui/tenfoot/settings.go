@@ -21,29 +21,34 @@ const (
 	settingsSectionControllers = "controllers"
 	settingsSectionBluetooth   = "bluetooth"
 	settingsSectionNetwork     = "network"
-	settingsSectionUpdates     = "updates"
-	settingsSectionAbout       = "about"
-	settingsSectionDiagnostics = "diagnostics"
-	settingsSectionBrowse      = "browse"
+	settingsSectionUpdates        = "updates"
+	settingsSectionCatalogSources = "catalog-sources"
+	settingsSectionAbout          = "about"
+	settingsSectionDiagnostics    = "diagnostics"
+	settingsSectionBrowse         = "browse"
 )
 
 var settingsSectionTitles = map[string]string{
-	settingsSectionFolders:     "Games folders",
-	settingsSectionFirmware:    "Firmware",
-	settingsSectionDisplay:     "Display & sound",
-	settingsSectionControllers: "Controllers",
-	settingsSectionBluetooth:   "Bluetooth",
-	settingsSectionNetwork:     "Network",
-	settingsSectionUpdates:     "Updates",
-	settingsSectionAbout:       "About & help",
-	settingsSectionDiagnostics: "Diagnostics",
-	settingsSectionBrowse:      "Library & rooms",
+	settingsSectionFolders:        "Games folders",
+	settingsSectionFirmware:       "Firmware",
+	settingsSectionDisplay:        "Display & sound",
+	settingsSectionControllers:    "Controllers",
+	settingsSectionBluetooth:      "Bluetooth",
+	settingsSectionNetwork:        "Network",
+	settingsSectionUpdates:        "Updates",
+	settingsSectionCatalogSources: "Catalog sources",
+	settingsSectionAbout:          "About & help",
+	settingsSectionDiagnostics:    "Diagnostics",
+	settingsSectionBrowse:         "Library & rooms",
 }
 
 // settingsSectionParent is where Back goes from a section.
 func settingsSectionParent(id string) string {
-	if id == settingsSectionDiagnostics {
+	switch id {
+	case settingsSectionDiagnostics:
 		return settingsSectionAbout
+	case settingsSectionCatalogSources:
+		return settingsSectionUpdates
 	}
 	return settingsSectionList
 }
@@ -66,6 +71,7 @@ type settingsOSKKind int
 const (
 	settingsOSKNone settingsOSKKind = iota
 	settingsOSKLibraryPath
+	settingsOSKFamilyFolder
 	settingsOSKTargetName
 	settingsOSKTargetAddress
 	settingsOSKTargetAgent
@@ -76,6 +82,9 @@ const (
 	settingsOSKCoreTitle
 	settingsOSKShelfName
 	settingsOSKDriveField
+	settingsOSKCatalogSourceLabel
+	settingsOSKCatalogSourceURL
+	settingsOSKCatalogSourceKey
 )
 
 type settingsTargetDraft struct {
@@ -162,6 +171,10 @@ func (a *App) openSettingsLocked() {
 	a.closeDetailLocked()
 	a.settingsOpen = true
 	a.settingsScopeChanged = false
+	a.settingsFoldersFromRoom = false
+	a.settingsFoldersChanged = false
+	a.settingsPendingResumeSeq = 0
+	a.settingsPendingScanResume = false
 	a.settingsSection = settingsSectionList
 	a.settingsIndex = 0
 	a.settingsConfirm = ""
@@ -174,6 +187,9 @@ func (a *App) openSettingsLocked() {
 	a.closeSettingsOSKLocked()
 	a.settingsGen++
 	a.fetchSettingsFirmwareLocked()
+	if a.catalogSvc != nil && !a.updatesLoading {
+		a.refreshSettingsUpdatesLocked(false)
+	}
 	if !a.settingsHostRowsLocked() {
 		// The kit launcher listener serves no library settings (hostapi
 		// launcherOperation), so Settings leaves the host rows out.
@@ -193,7 +209,11 @@ func (a *App) closeSettingsLocked() {
 		return
 	}
 	refreshHome := a.settingsScopeChanged
+	wasBusy := a.settingsBusy
+	resumeRoom := (a.settingsFoldersFromRoom || a.settingsFoldersChanged) && a.room != nil && !refreshHome
 	a.settingsScopeChanged = false
+	a.settingsFoldersFromRoom = false
+	a.settingsFoldersChanged = false
 	a.settingsOpen = false
 	a.closeControllersLocked()
 	// A firmware card still loading for Settings › Firmware is dropped.
@@ -203,6 +223,7 @@ func (a *App) closeSettingsLocked() {
 	a.settingsBusy = false
 	a.settingsLoading = false
 	a.settingsStatus = ""
+	a.clearCatalogSourceDraftLocked()
 	a.closeSettingsOSKLocked()
 	a.settingsGen++
 	a.discardSettingsDraftsLocked()
@@ -210,6 +231,19 @@ func (a *App) closeSettingsLocked() {
 		a.closeAllRoomsLocked()
 		a.discardLibraryOriginLocked()
 		a.goHomeNowLocked()
+		return
+	}
+	if resumeRoom && a.room != nil {
+		switch {
+		case wasBusy:
+			a.settingsPendingResumeSeq = a.settingsPatchSeq
+		case a.settingsScanInFlight:
+			a.settingsPendingScanResume = true
+		default:
+			a.settingsPendingResumeSeq = 0
+			a.settingsPendingScanResume = false
+			a.room.Resume()
+		}
 	}
 }
 
@@ -259,7 +293,7 @@ func (a *App) revertSettingsPatchDraftsLocked(patch hostclient.LibrarySettingsPa
 	if patch.Libraries != nil {
 		a.settingsLibrariesDirty = false
 		a.settingsDraftLibraries = cloneLibraryRoots(a.hostSettings.Libraries)
-		if a.settingsOSKKind == settingsOSKLibraryPath {
+		if a.settingsOSKKind == settingsOSKLibraryPath || a.settingsOSKKind == settingsOSKFamilyFolder {
 			a.closeSettingsOSKLocked()
 		}
 	}
@@ -308,7 +342,10 @@ func (a *App) handleSettingsLocked(cmd Command) {
 func settingsRowWaitsOnHost(id string) bool {
 	switch id {
 	case "idle", "regions", "target", "prepare-target", "add-target", "save-targets",
-		"add-library", "save-libraries", "development-rbf", "systems", "release-kit":
+		"add-library", "save-libraries", "rescan-folders", "development-rbf", "systems", "release-kit":
+		return true
+	}
+	if _, ok := parseSettingsFamilyFolderRowID(id); ok {
 		return true
 	}
 	if _, _, ok := parseSettingsTargetRowID(id); ok {
@@ -332,8 +369,14 @@ func (a *App) openSettingsSectionLocked(id string) {
 	a.settingsIndex = 0
 	a.settingsConfirm = ""
 	a.settingsStatus = ""
+	if id == settingsSectionFolders && a.settingsHostRowsLocked() {
+		a.fetchSettingsFoldersExtrasLocked()
+	}
 	if id == settingsSectionNetwork {
 		a.refreshSettingsWiredLocked()
+	}
+	if id == settingsSectionUpdates && !a.updatesLoading {
+		a.refreshSettingsUpdatesLocked(false)
 	}
 }
 
@@ -341,6 +384,10 @@ func (a *App) openSettingsSectionLocked(id string) {
 // closes Settings from the section list.
 func (a *App) settingsBackLocked() {
 	if a.settingsSection == settingsSectionList {
+		a.closeSettingsLocked()
+		return
+	}
+	if a.settingsSection == settingsSectionFolders && a.settingsFoldersFromRoom {
 		a.closeSettingsLocked()
 		return
 	}
@@ -405,8 +452,14 @@ func (a *App) handleSettingsRowLocked(cmd Command, id string) {
 		switch cmd {
 		case CmdLeft:
 			a.cycleThemeLocked(-1)
-		case CmdRight, CmdSelect:
+		case CmdRight:
 			a.cycleThemeLocked(1)
+		case CmdSelect:
+			if a.themeRevertActive {
+				a.confirmThemeLocked()
+			} else {
+				a.cycleThemeLocked(1)
+			}
 		}
 	case "reduced-motion":
 		switch cmd {
@@ -557,6 +610,10 @@ func (a *App) handleSettingsRowLocked(cmd Command, id string) {
 		if cmd == CmdSelect {
 			a.saveSettingsLibrariesLocked()
 		}
+	case "rescan-folders":
+		if cmd == CmdSelect {
+			a.startSettingsScanLocked()
+		}
 	case "development-rbf":
 		if cmd == CmdSelect {
 			a.openDevelopmentPathOSKLocked()
@@ -564,6 +621,14 @@ func (a *App) handleSettingsRowLocked(cmd Command, id string) {
 	case "systems":
 		if cmd == CmdSelect {
 			a.openCoreLibraryLocked()
+		}
+	case "update-all":
+		if cmd == CmdSelect {
+			a.updateAllCompatibleLocked()
+		}
+	case "add-catalog-source":
+		if cmd == CmdSelect {
+			a.startAddCatalogSourceWizardLocked()
 		}
 	case "get-more":
 		if cmd == CmdSelect {
@@ -599,8 +664,12 @@ func (a *App) handleSettingsRowLocked(cmd Command, id string) {
 			if cmd == CmdSelect || cmd == CmdRight {
 				a.openSettingsSectionLocked(section)
 			}
+		} else if sourceID, ok := parseCatalogSourceRowID(id); ok {
+			a.handleCatalogSourceRowLocked(cmd, id, sourceID)
 		} else if index, field, ok := parseSettingsTargetRowID(id); ok {
 			a.handleSettingsTargetEntryLocked(cmd, index, field)
+		} else if sysID, ok := parseSettingsFamilyFolderRowID(id); ok {
+			a.handleSettingsFamilyFolderRowLocked(cmd, sysID)
 		} else if index, ok := parseSettingsLibraryRowID(id); ok {
 			a.handleSettingsLibraryEntryLocked(cmd, index)
 		} else if index, ok := parseSettingsFirmwareRowID(id); ok && cmd == CmdSelect {
@@ -651,13 +720,7 @@ func (a *App) cycleThemeLocked(delta int) {
 		a.status = a.settingsStatus
 		return
 	}
-	a.theme = th.Complete()
-	a.themeSpec = nextSpec
-	a.persistPrefsLocked("theme")
-	a.status = "theme " + a.settingsThemeValueLocked()
-	if a.room != nil && a.roomsIndex != nil {
-		a.openRoomLocked(a.room.ID())
-	}
+	a.applyThemePreviewLocked(th, nextSpec, a.clockNowLocked())
 }
 
 func (a *App) cycleUpdateChannelLocked(delta int) {
@@ -675,6 +738,7 @@ func (a *App) cycleUpdateChannelLocked(delta int) {
 	if setCatalogChannel != nil {
 		setCatalogChannel(nextChannel)
 	}
+	a.refreshSettingsUpdatesLocked(true)
 }
 
 func (a *App) openCatalogRoomLocked() {

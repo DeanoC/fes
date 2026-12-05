@@ -100,6 +100,9 @@ func (r *stopRegisters) Read32(offset uint32) uint32 {
 			}
 			return r.hardware.Read32(offset)
 		}
+		if r.busy == "needs-rx-buffer" {
+			return 1 << 4
+		}
 		if r.busy == "cancel-empty-rx" {
 			r.cancel()
 			return 0
@@ -134,6 +137,9 @@ func (r *stopRegisters) Write32(offset, value uint32) {
 			r.regs[channelStatus] |= rxStopped
 			return
 		}
+	}
+	if offset == rxTail && r.busy == "needs-rx-buffer" {
+		r.busy = ""
 	}
 	r.hardware.Write32(offset, value)
 	if r.busy == "cancel-mac" && offset == txConfig && value&1 == 0 {
@@ -511,5 +517,24 @@ func TestControlledRestartConfirmsAfterInitializationBeforeTraffic(t *testing.T)
 				t.Fatal("retired confirmation accessed device/memory")
 			}
 		})
+	}
+}
+
+func TestStopRepostsCompletedRXDuringDrain(t *testing.T) {
+	d, r, m := controlDevice(t)
+	r.busy = "needs-rx-buffer"
+	m.Write32(d.rxDescriptor(d.rx)+12, first|last|64)
+	hooks, err := d.BindControl(network.DMAControl{
+		Stop:  func(context.Context) error { return nil },
+		Start: func(context.Context) error { return nil },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := hooks.Stop(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if r.busy != "" || d.rx != 1 || d.dropped.Load() != 1 {
+		t.Fatal("completed RX buffer did not reach the DMA tail")
 	}
 }

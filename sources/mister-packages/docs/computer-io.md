@@ -516,6 +516,28 @@ words; read the dirty chunks; publish the [chunk delta](media-data.md#ata-disk-d
 Saved. The durable delta and its namespace are the media data record
 `fes.ata-disk.delta` 1.0.
 
+### Demand-paged ATA hard disk (`fes.fabric.de25-ata-paged` 1.0)
+
+DE25 486 packages declare `fes.fabric.de25-ata-paged` 1.0 as a required
+manifest interface beside `fes.media.ata-disk` 1.0, `fes.memory.hps-ddr` 1.0
+and `fes.fabric.de25-hps-window` 1.0. Instead of copying the whole image into
+the HPS DDR window, the core and runtime share an 8 KiB uncached region at
+window offset `0x08000000` (`FesDe25AtaPagedWindowOffset`):
+
+- Page 0 (`0x0000`): control page. Word 0 (`0x00`, FPGA → HPS) is `{lba[27:0], 3'b0, op, req_seq[31:0]}` where `op` is 0 for read and 1 for write and `req_seq` is nonzero and monotonic. Word 1 (`0x08`, HPS → FPGA) is `{24'b0, status[7:0], rsp_seq[31:0]}`. Word 2 (`0x10`, HPS → FPGA) carries `{FesDe25AtaPagedMagic, FesDe25AtaPagedVersion}`.
+- Page 1 (`0x1000`): 512-byte sector transfer buffer (`FesDe25AtaPagedDataOffset`).
+
+`DiskInfo` reports `FesDe25AtaPagedMinBytes` (1 MiB) and
+`FesDe25AtaPagedMaxBytes` (2 GiB, `0x80000000`) and chunk size 128 sectors
+(64 KiB). `DiskCommit` accepts 2,048..4,194,304 sectors and carries the CMOS
+`39h` BIOS CHS translation mode in word 7 bits `1:0` (0 none, 1 LBA, 2 large,
+3 r-echs; bits `15:2` zero). On `Commit` the core zeroes the control page's
+request word and transitions to `ready` without scanning the image in DDR.
+The runtime service thread answers every sector request on demand against the
+staged base image and active 64 KiB delta chunks, tracking modified chunks in
+software; `Freeze` waits for any in-flight write RPC to complete before
+publishing `fes.ata-disk.delta` 1.0 and sending `Saved`.
+
 ## PC floppy
 
 `fes.media.pc-floppy` 1.0 (bit 22) is a PC floppy controller's drives A:

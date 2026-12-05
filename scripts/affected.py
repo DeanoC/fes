@@ -456,8 +456,15 @@ def fpga_cores(path):
                 and parts[2] in ('rtl', 'sim') and parts[3] == 'riscv'):
             return ('riscv',), 'original RV32I CPU and its fes.riscv consumer'
         if len(parts) >= 4 and parts[1] == 'fes-common' and parts[2] in ('rtl', 'sim') and parts[3] == 'sdram':
-            # The RAM tester's simulation also runs the controller against
-            # the timing-checking chip model.
+            # The RAM testers' simulations also run the controller: the DE10
+            # one against the timing-checking chip model, the managed DE25
+            # one in its whole component (#2451 S3). Each PHY reaches only
+            # its own tester.
+            name = '/'.join(parts[2:])
+            if name in ('rtl/sdram/fes_sdram_de25.v', 'rtl/sdram/fes_sdram_de25_avalon.v'):
+                return ('sdram', 'de25-ramtest'), 'shared SDRAM controller DE25 PHY, its bench and the DE25 RAM tester'
+            if name == 'rtl/sdram/fes_sdram.v':
+                return ('sdram', 'ramtest', 'de25-ramtest'), 'shared SDRAM controller, its bench and both RAM testers'
             return ('sdram', 'ramtest'), 'shared SDRAM controller, its bench and the DE10 RAM tester'
         if len(parts) >= 4 and parts[1:3] == ('fes-common', 'vendor'):
             return ('pcxt', 'pc386'), 'shared PIC and PIT imports'

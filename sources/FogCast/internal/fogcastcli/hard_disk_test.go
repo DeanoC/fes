@@ -140,11 +140,29 @@ func TestCoreDiskGeometryCommand(t *testing.T) {
 	if len(got) != 1 || !jsonEqual(got[0], want) {
 		t.Fatalf("override body %v", got)
 	}
+	largeGeometry := map[string]any{"cylinders": float64(4161), "heads": float64(16),
+		"sectors_per_track": float64(63), "translation": float64(protocol.AtaDiskTranslationLarge)}
+	answer = reply(largeGeometry)
+	if code := run("core-disk-geometry", "dos", pkg, media, "4161/16/63/large"); code != 0 {
+		t.Fatalf("DE25 translated override exit %d", code)
+	}
+	largeWant := map[string]any{"expected_package_id": pkg, "expected_media_id": media, "geometry": largeGeometry}
+	if len(got) != 2 || !jsonEqual(got[1], largeWant) {
+		t.Fatalf("DE25 override body %v", got)
+	}
+	// An un-translated geometry that exceeds the DE10 ceiling stays invalid.
+	hostCallCount := len(got)
+	if code := run("core-disk-geometry", "dos", pkg, media, "4161/16/63"); code == 0 {
+		t.Fatal("accepted an un-translated DE10 over-limit geometry")
+	}
+	if len(got) != hostCallCount {
+		t.Fatalf("DE10 over-limit geometry reached the host: %v", got[hostCallCount:])
+	}
 	answer = reply(nil)
 	if code := run("core-disk-geometry", "dos", pkg, media, "infer"); code != 0 {
 		t.Fatalf("infer exit %d", code)
 	}
-	if len(got) != 2 || got[1]["geometry"] != nil {
+	if len(got) != 3 || got[2]["geometry"] != nil {
 		t.Fatalf("infer body %v", got)
 	}
 	// The host answering with a different geometry fails the command.

@@ -376,6 +376,14 @@ func (a *App) PointerClickFrom(id, x, y int, now time.Time) {
 		return
 	}
 	hit := a.hitTestLocked(x, y)
+	if a.themeRevertActive && !a.settingsOpen && !a.settingsOSKOpenLocked() {
+		if hit.Kind == PointerBackdrop {
+			a.revertThemeLocked()
+		} else {
+			a.confirmThemeLocked()
+		}
+		return
+	}
 	a.applyPointerFocusLocked(hit)
 	a.activatePointerHitLocked(hit, now)
 }

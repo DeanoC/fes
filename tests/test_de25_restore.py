@@ -154,5 +154,41 @@ class De25RestoreTests(unittest.TestCase):
         self.assertFalse(result['checks']['serial_recovery_receipt'])
 
 
+    def gate_receipt(self, receipt):
+        return {
+            'schema': 1, 'serial': 'TRWU8J8G', 'command': 'de25-image-gate',
+            'before_boot_id': receipt['before_boot_id'], 'after_boot_id': receipt['after_boot_id'],
+            'target_id': 'target-id', 'final_image_sha256': 'image-id',
+        }
+
+    def test_image_gate_receipt_allows_only_new_boot_on_baseline_image(self):
+        before, after, receipt = self.reboot_states('boot-id')
+        gate = self.gate_receipt(receipt)
+        result = restore.verify(self.baseline, before, after, gate)
+        self.assertTrue(result['passed'], result['checks'])
+        self.assertTrue(result['checks']['image_gate_receipt'])
+        self.assertNotIn('serial_recovery_receipt', result['checks'])
+        for field, wrong in (
+            ('schema', 2), ('serial', 'TRWU8CBL'), ('target_id', 'other'),
+            ('before_boot_id', 'boot-x'), ('after_boot_id', 'wrong'),
+            ('final_image_sha256', 'other-image'),
+        ):
+            with self.subTest(field=field):
+                result = restore.verify(self.baseline, before, after, {**gate, field: wrong})
+                self.assertFalse(result['passed'])
+                self.assertFalse(result['checks']['image_gate_receipt'])
+
+    def test_image_gate_receipt_does_not_hide_wrong_image_or_native_drift(self):
+        before, after, receipt = self.reboot_states('boot-id')
+        gate = self.gate_receipt(receipt)
+        wrong = {**after, 'host_health': {'target': {
+            'artifacts': {'image_sha256': 'trial-image'},
+            'software': {'active_bundle': 'bundle-id'},
+        }}}
+        self.assertFalse(restore.verify(self.baseline, before, wrong, gate)['passed'])
+        self.set_native(after, after['native_readonly'].replace('root=ro', 'root=rw'))
+        self.assertFalse(restore.verify(self.baseline, before, after, gate)['passed'])
+
+
 if __name__ == '__main__':
     unittest.main()

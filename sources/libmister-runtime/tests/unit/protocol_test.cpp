@@ -49,6 +49,34 @@ void ExpectError(const std::string& text, ErrorCode code)
 	assert(Parse(text, &request).code == code);
 }
 
+void TestNativeCaptureProtocol()
+{
+	const std::string id(64,'a'), package(64,'b'), ticket(64,'c');
+	const std::string fields = "\",\"capture_id\":\"" + id + "\",\"package_id\":\"" + package +
+		"\",\"core_generation\":7,\"runtime_instance\":\"" + std::string(32,'d') + "\"";
+	const auto start = "{\"protocol\":2,\"operation\":\"native_capture_start" + fields;
+	const auto endpoint = ",\"address\":\"192.168.1.14\",\"port\":5,\"ticket\":\"" + ticket + "\"}";
+	Request parsed;
+	assert(Parse(start + endpoint, &parsed).ok());
+	assert(parsed.operation == Operation::native_capture && parsed.capture.address == "192.168.1.14" &&
+		parsed.capture.id == id && parsed.capture.generation == 7 && parsed.capture.port == 5 && parsed.capture.ticket == ticket);
+	ExpectError(start + "}", ErrorCode::invalid_request);
+	ExpectError(start + ",\"address\":\"192.168.1.14\",\"port\":65536,\"ticket\":\"" + ticket + "\"}", ErrorCode::invalid_request);
+	for (const std::string name : {"status", "stop", "abort"}) {
+		auto bound = "{\"protocol\":2,\"operation\":\"native_capture_" + name + fields;
+		assert(Parse(bound + "}", &parsed).ok() && parsed.capture.port == 0 && parsed.capture.ticket.empty());
+		ExpectError(bound + endpoint, ErrorCode::invalid_request);
+	}
+	Status current;
+	mister::NativeCaptureStatus capture{id, "failed", "capture reader exited 19"};
+	auto result = mister::daemon::EncodeResponse(2,true,current,"test",nullptr,nullptr,nullptr,nullptr,&capture);
+	assert(result.find("\"capture_id\":\"" + id + "\"") != std::string::npos);
+	assert(result.find("\"capture_state\":\"failed\",\"capture_error\":\"capture reader exited 19\"") != std::string::npos);
+	capture = {id,"complete",{}};
+	result = mister::daemon::EncodeResponse(2,true,current,"test",nullptr,nullptr,nullptr,nullptr,&capture);
+	assert(result.find("\"capture_error\":") == std::string::npos);
+}
+
 void TestControllerSnapshotRequest()
 {
 	const std::string prefix = "{\"protocol\":2,\"operation\":\"set_controller\",\"package_id\":\"" + std::string(64, 'a') + "\",\"expected_generation\":7,";
@@ -395,11 +423,21 @@ void TestPc386CoreDataProtocol()
 	const std::string load = "{\"protocol\":2,\"operation\":\"load_library_core\"," + fields;
 	assert(Parse(load + disk + "}}", &request).ok() && request.has_ata_disk);
 	assert(request.ata_disk.size == 2098688 && request.ata_disk.cylinders == 4 && request.ata_disk.heads == 16 &&
-		request.ata_disk.sectors_per_track == 63 && request.ata_disk.base_media_id == std::string(64, 'c') &&
+		request.ata_disk.sectors_per_track == 63 && request.ata_disk.translation == 0 &&
+		request.ata_disk.base_media_id == std::string(64, 'c') &&
 		request.ata_disk.data_root == "/media/fat/fogcast/core-data/media");
+	// 2 GiB DE25 paged ATA disk with BIOS LARGE translation (2).
+	const std::string disk_2g = ",\"game_id\":\"doom-2g\",\"ata_disk\":{\"path\":\"/media/fat/fogcast/disk-images/b.img\","
+		"\"size\":2147483648,\"base_media_id\":\"" + std::string(64, 'c') + "\",\"data_root\":"
+		"\"/media/fat/fogcast/core-data/media\",\"cylinders\":4161,\"heads\":16,\"sectors_per_track\":63,"
+		"\"translation\":2";
+	assert(Parse(load + disk_2g + "}}", &request).ok() && request.has_ata_disk);
+	assert(request.ata_disk.size == 0x80000000u && request.ata_disk.cylinders == 4161 &&
+		request.ata_disk.heads == 16 && request.ata_disk.sectors_per_track == 63 &&
+		request.ata_disk.translation == 2);
 	for (const auto& bad : {std::string("\"cylinders\":5"), std::string("\"heads\":17"),
 		std::string("\"sectors_per_track\":0"), std::string("\"size\":2098689"), std::string("\"size\":524288"),
-		std::string("\"extra\":1")}) {
+		std::string("\"size\":2147484160"), std::string("\"translation\":4"), std::string("\"extra\":1")}) {
 		std::string changed = disk;
 		const auto key = bad.substr(0, bad.find(':') + 1);
 		const auto at = changed.find(key);
@@ -1778,6 +1816,7 @@ void TestMediaDataRecordProtocol()
 
 int main(int argc, char** argv)
 {
+ TestNativeCaptureProtocol();
  TestMediaDataRecordProtocol();
  TestDeveloperPartsProtocol();
  TestLibraryDiskProtocol();
