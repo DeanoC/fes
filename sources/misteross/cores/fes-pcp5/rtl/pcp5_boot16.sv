@@ -457,6 +457,24 @@ module pcp5_boot16 (
                                            limit<32'd1 || offset>limit-32'd1;
         end
     endfunction
+
+    function automatic logic segment_span_permits(input logic [31:0] offset, limit,
+                                                    input logic expand_down, addr32, flat_wrap,
+                                                                byte_span, wide_span);
+        logic [31:0] down_last_start;
+        // Keep the span adjustment off the late phase-selected offset.
+        // Guard short limits before subtracting so the inclusive bound never wraps.
+        if (expand_down) begin
+            down_last_start=byte_span ? (addr32 ? 32'hffffffff : 32'h0000ffff) :
+                            wide_span ? (addr32 ? 32'hfffffffc : 32'h0000fffc) :
+                                        (addr32 ? 32'hfffffffe : 32'h0000fffe);
+            return offset>limit && offset<=down_last_start;
+        end else begin
+            return flat_wrap || (byte_span ? offset<=limit :
+                                 wide_span ? limit>=32'd3 && offset<=limit-32'd3 :
+                                             limit!=0 && offset<=limit-32'd1);
+        end
+    endfunction
 `endif
     logic [7:0] int_vector;
     logic hardware_interrupt, processor_exception, page_exception, interrupt_during_rep, sti_shadow, ss_shadow;
@@ -814,16 +832,25 @@ module pcp5_boot16 (
     wire [31:0] checked_offset=phase==FAR_PTR_CS ? far_selector_offset :
                                checked_string ? string_offset :
                                phase==PTR_OFFSET ? {16'd0,mem_alu_disp} : first_ea_offset;
+`ifndef PCP5_HIGH_CLOCK
     wire [32:0] operand_last={1'b0,checked_offset} + ((phase==PTR_SELECTOR || phase==FAR_PTR_CS) ? 33'd1 : mem_alu_byte ? 33'd0 : mem_alu_wide ? 33'd3 : 33'd1);
+`endif
     wire expand_down=!access_ar[3] && access_ar[2];
     // A flat 4 GiB segment on the Pentium permits operand bytes to wrap at 4 GiB.
     wire flat_wrap=access_limit==32'hffffffff &&
                    (checked_string ? (string_destination ? es_base : mem_alu_segment)==0 :
                                      first_ea_access && bit_memory_active && mem_alu_segment==0);
     wire checked_write=checked_string ? phase==MOVS_WRITE : mem_store;
+`ifdef PCP5_HIGH_CLOCK
+    wire selector_word=phase==PTR_SELECTOR || phase==FAR_PTR_CS;
+    wire segment_permits=seg_valid && (checked_write ? !access_ar[3] && access_ar[1] : !access_ar[3] || access_ar[1]) &&
+                        segment_span_permits(checked_offset,access_limit,expand_down,access_ar[14],flat_wrap,
+                                             !selector_word && mem_alu_byte,!selector_word && mem_alu_wide);
+`else
     wire segment_permits=seg_valid && (checked_write ? !access_ar[3] && access_ar[1] : !access_ar[3] || access_ar[1]) &&
                         (expand_down ? checked_offset>access_limit && operand_last<=(access_ar[14] ? 33'hffffffff : 33'hffff)
                                      : flat_wrap || operand_last<={1'b0,access_limit});
+`endif
     wire [31:0] following_imm=ea32 ? 32'(bytes >> ((2+int'(modrm_extra))*8)) : disp_len==2 ? bytes[63:32] : disp_len==1 ? bytes[55:24] : bytes[47:16];
     wire flag_wide=(phase==ALU_EXEC || phase==STRING_COMPARE) ? mem_alu_wide : wide;
     logic [1:0] mul_size; // 0 = byte, 1 = word, 2 = dword
