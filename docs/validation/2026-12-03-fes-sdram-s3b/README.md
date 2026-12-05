@@ -303,3 +303,12 @@ B6: `fes_sdram.v`, `fes_sdram_de10.v` and `parts.toml` are unchanged. None of
 the 21 files this branch changes under `sources/misteross` is under one of
 `build_fes_ramtest`'s 35 roots in `scripts/source_closures.json` (checked at
 `f38e6a01` against `origin/main`).
+
+### Main merged (5 December 2026)
+
+`origin/main` merged into `34fec72d`. The merge changes, among the shared DE25
+and SDRAM sources, only `boards/de25nano/pc386/build.py`, the machine and pc386
+producers and `scripts/yosys_netlist.py`, none of which the RAM tester
+producer reads, so the B2 to B4 packages stand. B6 is unchanged after the
+merge. At the merged head the unit tests (18), `sim_fes_sdram.py --tier full`
+(87 cases), `ramtest/sim.py --case sdram` and `ramtest_managed/sim.py` pass.
