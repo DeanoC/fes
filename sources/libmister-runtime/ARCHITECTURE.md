@@ -689,10 +689,10 @@ observability contract; they do not start Main processes.
 
 The pinned DE10 MiSTer GBA cartridge driver stages ROM data through reserved
 HPS DDR. A library-bound cartridge identifies its admitted save hardware from
-the ROM bytes. SRAM, 128 KiB Flash and EEPROM use distinct, digest-bound
-record layouts. EEPROM persists the stock core's 8 KiB backup window.
-The driver restores the full stock-core request range before release and
-reads the selected save size on Stop. RTC remains unsupported.
+the ROM bytes. SRAM, 128 KiB Flash, EEPROM, and Flash with RTC use
+distinct, digest-bound record layouts. EEPROM persists the stock core's
+8 KiB backup window. The driver restores the full stock-core request range
+before release and reads the selected save size on Stop.
 
 The production archive contains only the sources in the Makefile manifest.
 Archive regeneration removes obsolete members; archive and active-tree guards
@@ -1658,15 +1658,25 @@ core.
 ### DE10-Nano MiSTer Game Boy Advance
 
 The experimental `mister-gba-v1` profile admits the pinned upstream
-`GBA_20260530.rbf`, unbound 32 KiB diagnostics, and 8 MiB library cartridges
-with an SRAM signature and a valid GBA header checksum. The stock core's cartridge slot reads from the reserved HPS DDR
+`GBA_20260530.rbf`, unbound 32 KiB diagnostics, and supported library
+cartridges with a valid GBA header checksum. The stock core's cartridge
+slot reads from the reserved HPS DDR
 window at physical address `0x300c0000`. After MENU is retired, the runtime
 stages the exact ROM with a short window grant and revokes it to write back
 the CPU caches. Only then does the driver end the file transfer and release
 reset. One pad supplies the ten GBA inputs. The built-in BIOS is used.
-A bound SRAM cartridge checks the ROM digest and restores its 32 KiB save
-through the stock virtual SD commands while reset is held. The core asks
-for its entire 257-sector restore range, so the runtime pads the transfer
-with erased bytes beyond SRAM. Stop publishes the 64 SRAM sectors under
-the same game and ROM identity before replacing the core with MENU.
-External BIOS, Flash, EEPROM and RTC cartridges remain outside this profile.
+For bound cartridges the runtime checks the ROM digest and restores the
+save through stock virtual SD commands while reset is held. The core
+requests its entire 257-sector range, so the runtime pads shorter
+records with erased bytes. Stop publishes the cartridge's selected save
+size under the same game and ROM identity before replacing the core with
+MENU.
+
+For admitted 16 MiB Pokémon Ruby, Sapphire and Emerald cartridges with
+128 KiB Flash and the RTC signature, the Flash record includes the stock
+core's final 512-byte RTC sector. The runtime samples the kit wall clock
+before release and seeds the BCD calendar on a new save. On relaunch it
+supplies a new UTC timestamp while restoring the previous sector, so the
+core advances the saved calendar by elapsed seconds. The RTC layout is
+not interchangeable with a Flash-only record. Other RTC cartridge
+combinations and external BIOS are outside this profile.

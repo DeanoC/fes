@@ -1,7 +1,7 @@
 {
   "status": "passed",
   "kind": "actual-dual-client-combined-ZX81-PR-RTL",
-  "source_revision": "637458a097266f4e64e3db392ba4c63c3e74abb8",
+  "source_revision": "1f72c11876ec6c5e0574b707fccd7c17b80cd35b",
   "production_source_committed": true,
   "test_source_committed": true,
   "compiler_source_sha256": {
@@ -109,17 +109,17 @@
     "sources/libmister-runtime/src/native/video_recipe.hpp": "b471a537d3ed136028465f5dd11db0e7fe52f2534a9762a28f63c8f89583e8c0",
     "sources/libmister-runtime/src/native/video.hpp": "8fcfc89670ac03bc8f3f29718173c8d2767af0e3a75ad619d80eded73a8c874a",
     "sources/libmister-runtime/src/native/adv7513.hpp": "377562562bca4ef8fa5203870788d34c76d2480f7be40c954ca27289d38b58ae",
-    "sources/libmister-runtime/src/native/hardware.hpp": "8080365a75808b07828a0655409266846fe9763bd359d3b269ae4f5b42a523a6",
+    "sources/libmister-runtime/src/native/hardware.hpp": "a32a732a402f2e11ff64d299d8fdc7efb405f3bd9f99431343ecc21b3c09266c",
     "sources/libmister-runtime/src/native/core_package.hpp": "723dee801de2a3574927d24ef8e0a68b471f344f83cb94d3b09997ad3ac87949",
     "sources/libmister-runtime/src/native/platform.hpp": "2b49e4ee2cce88c0505a3e092f7100ad4d453f2167efbd17d1adabb6b574c359",
     "sources/libmister-runtime/src/native/features.hpp": "69919cde790bf10ec44cf78bc9b2e2e853949567be806e697766c8fe613a9605",
-    "sources/libmister-runtime/src/native/media_data.hpp": "298383946af7a9a399df7f3f7dcb1058cd96ae6e5775cc6ef7899eaea4f90e00",
+    "sources/libmister-runtime/src/native/media_data.hpp": "21d19b4337042045e5f2438a3210395f99a9f0343390494cc670ff9eee0c8869",
     "sources/libmister-runtime/src/native/artifacts.hpp": "1d1abad2c4bdbf02fe39e115b0b88cbc1c9ba7a66370d09a581d24955fcefeab",
     "sources/libmister-runtime/src/native/de25_ata_paged.hpp": "09969ced1b77a538eb85e29c919b4197f0c30075364ae05ea6a069c9642ad488",
     "sources/libmister-runtime/src/native/atari_st_geometry.hpp": "a00dedc42dd1bef6f9aeeeaf8557ddb6fd264e9a2670839c370d89a8c119c6cb",
     "sources/libmister-runtime/src/native/raw_cd_file.hpp": "6ed5e3fac1790a81d2f09feff0a19a11f8f602db95b78a9414a01338eb83a3ff",
     "sources/libmister-runtime/src/native/menu_underflow.hpp": "cc841db02aa3d5798e0a6470b6d23edcc4b2c0bc1ad9a9e4133ed7587b47cb1c",
-    "sources/libmister-runtime/src/native/mister_cartridge.hpp": "fa7bcb5ced05e0aaef20fcdd87f4b95096900b0dbcf473d998a895e6d9077b95",
+    "sources/libmister-runtime/src/native/mister_cartridge.hpp": "bcb58aecd496c5f148e71bed3e2ad9e2c3df12fb922682c24a9c8d8be93c61d6",
     "sources/libmister-runtime/src/native/de25_core_contract.hpp": "c70463c66663853686aa842559d3fd899e473cdea7c3a26e1465787c7b3d1c69",
     "sources/libmister-runtime/src/native/core_composition.hpp": "3f2df836517ed9cfdf2eaa484df3fba6fdabaf80212427b36e44ae4c0a6d8984",
     "sources/libmister-runtime/src/native/ata_disk.hpp": "30105690b55e9a26383a746dcdec3c126fd5391970de3fadbc23078cba6bcc1d",
@@ -360,9 +360,9 @@
   },
   "selected_build_id": "00112233445566778899aabbccddeeff",
   "binaries_sha256": {
-    "client-native": "f76a7dc3a56817aaf7c36c27be7b643572c37f6e79391227b017ba0136ba9656",
-    "Vfes_de25_combined_sim": "ef69b3b67be971ee9740319699d11b83a53c587bb2ce667e249e73dc4e77c640",
-    "client-aarch64": "160163909fb297e2a1ab2aafcb475e03388d4292964dbea510b5146a5a0c43f6"
+    "client-native": "cd110c1d00b69910b8bf96c6a0b914b1036bb791e17c577b9536ecf229ba351a",
+    "Vfes_de25_combined_sim": "00f4aad969524aa1e0ebc3e5dc093f19c4efd6ef32bfe6dcda121640dd7a1409",
+    "client-aarch64": "4f79a3698c986f1238fb866b81a46c54140e00fab895ddf12a42221ba4c3b56e"
   },
   "physical_PR": "selection-mux-model-only",
   "memory": "behavioral",
