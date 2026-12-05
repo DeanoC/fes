@@ -6,9 +6,13 @@
 module pcp5_at_cpu #(
     parameter bit EMS = 0,
 `ifdef PCP5_HIGH_CLOCK
-    parameter bit FETCH_PIPELINE = 1
+    parameter bit FETCH_PIPELINE = 1,
+    parameter bit STAGE_FP_CONVERSION = FETCH_PIPELINE,
+    parameter bit STAGE_X87_READ = 1
 `else
-    parameter bit FETCH_PIPELINE = 0
+    parameter bit FETCH_PIPELINE = 0,
+    parameter bit STAGE_FP_CONVERSION = 0,
+    parameter bit STAGE_X87_READ = 0
 `endif
 ) (
     input logic clk, reset, cpu_reset, hold, pair_enable, a20m, intr,
@@ -57,7 +61,8 @@ module pcp5_at_cpu #(
     logic [4:0] insn_held_count;
     logic fetch_mmio, fetch_page_fault, cpu_fault, cpu_valid, cpu_write, cpu_write_intent, cpu_ready, exec_stopped;
     logic fetch_class_ready, fetch_executable;
-    logic [31:0] cpu_addr, cpu_rdata, cpu_wdata;
+    logic [31:0] cpu_addr, cpu_rdata, cpu_wdata, cpu_x87_rdata;
+    logic cpu_final_x87_read;
     logic [31:0] cr3, cr4, fault_linear, fetch_base;
     logic [6:0] cpu_span;
     logic [3:0] cpu_be, fault_code;
@@ -103,7 +108,7 @@ module pcp5_at_cpu #(
     wire front_irq = FETCH_PIPELINE ? irq_eligible : irq_boundary;
     wire front_block = interrupt_stop || front_irq || inta_pending ||
                        (FETCH_PIPELINE && !fetch_executable);
-    pcp5_system_exec engine (
+    pcp5_system_exec #(.STAGE_X87_READ(STAGE_X87_READ), .STAGE_FP_CONVERSION(STAGE_FP_CONVERSION)) engine (
 `ifdef PCP5_HIGH_CLOCK
         .scalar_fetch_low,.scalar_meta_bytes,
 `endif
@@ -113,13 +118,14 @@ module pcp5_at_cpu #(
         .mem_write_intent(cpu_write_intent),
         .mem_addr(cpu_addr),.mem_wdata(cpu_wdata),.mem_be(cpu_be),.mem_span(cpu_span),.fetch_required,
         .mem_ready(cpu_ready),.mem_fault(cpu_fault),.mem_user(cpu_user),.mem_rdata(cpu_rdata),
+        .mem_final_x87_read(cpu_final_x87_read),.mem_x87_rdata(cpu_x87_rdata),
         .fetch_exception,.fault_linear,.fault_code,
         .io_valid,.io_write,.io_port,.io_size,.io_wdata,.io_ready,.io_rdata,
         .irq_enter(take_vector),.irq_vector(inta_vector),.irq_shadow,.protected_irq_enable,.x87_irq13,.last_vector,
         .stopped(exec_stopped),.flat_active,.boundary,.stop_reason(exec_reason),.retire_count,
         .debug_reg,.debug_data,.eflags,.cs,.cr0,.cr3,.cr4,.tlb_flush
     );
-    pcp5_at_memory #(.EMS(EMS),.FETCH_PIPELINE(FETCH_PIPELINE)) memory (
+    pcp5_at_memory #(.EMS(EMS),.FETCH_PIPELINE(FETCH_PIPELINE),.STAGE_X87_READ(STAGE_X87_READ)) memory (
 `ifdef PCP5_HIGH_CLOCK
         .scalar_fetch_low,.scalar_meta_bytes,
 `endif
@@ -131,6 +137,7 @@ module pcp5_at_cpu #(
         .fetch_page_fault,.cpu_fault,.fetch_invalidate,.fault_linear,.fault_code,
         .fetch_mmio,.fetch_class_ready,.fetch_executable,
         .cpu_valid,.cpu_write,.cpu_write_intent,.cpu_addr,.cpu_wdata,.cpu_be,.cpu_span,.cpu_ready,.cpu_rdata,
+        .cpu_final_x87_read,.cpu_x87_rdata,
         .dma_valid(dma_valid && !mem_lock),.dma_write,.dma_addr,.dma_wdata,.dma_done,.dma_rdata,
         .mmio_valid,.mmio_write,.mmio_addr,.mmio_wdata,.mmio_be,.mmio_ready,.mmio_rvalid,.mmio_rdata,
         .av_address,.av_read,.av_write,.av_be,.av_wdata,.av_wait,.av_rvalid,.av_rdata

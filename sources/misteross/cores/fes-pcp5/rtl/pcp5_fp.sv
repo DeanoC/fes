@@ -26,7 +26,7 @@ package pcp5_fp_format_pkg;
     endfunction
 endpackage
 
-module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
+module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0, STAGE_CONVERSION = 0) (
     input logic clk, reset,
     input logic [7:0] opcode, modrm,
     input logic [7:0] format_opcode, format_modrm,
@@ -38,7 +38,8 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
     input logic [2:0] env_index,
     input logic [31:0] instruction_offset, data_offset,
     input logic [15:0] code_selector, data_selector,
-    input logic issue, register_issue,
+    input logic issue, register_issue, conversion_capture,
+    output logic conversion_needed,
     output logic supported, ready, busy, error_pending, waits_for_error,
     output logic [3:0] mem_be,
     output logic [2:0] mem_extra_words,
@@ -424,14 +425,33 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
     // executors without registered geometry still derive it locally.
     wire qword_integer_store = PREDECODED_FORMAT ? predecoded_qword_store :
                                action == STORE_INT && format == INT64;
+    logic [79:0] convert_arg;
+    logic [1:0] convert_rc;
+    logic convert_valid, convert_qword;
+    assign conversion_needed = STAGE_CONVERSION && (action inside {STORE_INT, ROUND_INTEGER});
+    if (STAGE_CONVERSION) begin : convert_snapshot
+        // The executor gates all side effects until this packet is current.
+        // There is no combinational path from live ST0 into these converters.
+        always_ff @(posedge clk) if (conversion_capture) begin
+            convert_arg <= arg0;
+            convert_rc <= control_word[11:10];
+            convert_valid <= valid[src0];
+            convert_qword <= qword_integer_store;
+        end
+    end else begin : convert_live
+        assign convert_arg = arg0;
+        assign convert_rc = control_word[11:10];
+        assign convert_valid = valid[src0];
+        assign convert_qword = qword_integer_store;
+    end
     logic [63:0] integer_magnitude;
     logic [5:0] int_flags;
     logic [63:0] int_result;
     logic int_increment, round_increment, guard_bit, lower_bits;
     logic [6:0] distance;
-    assign distance = arg0[78:64] < 15'd16382 ? 7'd65 :
-                   arg0[78:64] >= 15'd16446 ? 7'd0 : 7'(15'd16446 - arg0[78:64]);
-    assign integer_magnitude = arg0[63:0] >> distance;
+    assign distance = convert_arg[78:64] < 15'd16382 ? 7'd65 :
+                   convert_arg[78:64] >= 15'd16446 ? 7'd0 : 7'(15'd16446 - convert_arg[78:64]);
+    assign integer_magnitude = convert_arg[63:0] >> distance;
 `ifdef PCP5_HIGH_CLOCK
     // Determine the guard at distance-1 and sticky below it without
     // building a shifter just to reduce its output. Split the discarded
@@ -449,8 +469,8 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
         wire here = discard_byte == 4'(n);
         wire below = discard_byte > 4'(n);
         wire next_byte = discard_byte == 4'(n+1);
-        wire boundary_msb = arg0[8*n+7];
-        wire [6:0] byte_low = arg0[8*n+:7];
+        wire boundary_msb = convert_arg[8*n+7];
+        wire [6:0] byte_low = convert_arg[8*n+:7];
         // At an exact byte boundary the preceding byte supplies its
         // top bit to guard. Beyond bit 63, all significand bits are sticky.
         assign byte_guard[n] = (here && |(byte_low & guard_pick)) ||
@@ -466,68 +486,68 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
 `endif
     always_comb begin
 `ifndef PCP5_HIGH_CLOCK
-        discarded = distance >= 64 ? arg0[63:0] : arg0[63:0] << (7'd64 - distance);
+        discarded = distance >= 64 ? convert_arg[63:0] : convert_arg[63:0] << (7'd64 - distance);
         guard_bit = distance <= 64 && discarded[63];
         lower_bits = distance > 64 ? |discarded : |discarded[62:0];
 `endif
-        case (control_word[11:10])
+        case (convert_rc)
             0: round_increment = guard_bit && (lower_bits || integer_magnitude[0]);
-            1: round_increment = arg0[79] && (guard_bit || lower_bits);
-            2: round_increment = !arg0[79] && (guard_bit || lower_bits);
+            1: round_increment = convert_arg[79] && (guard_bit || lower_bits);
+            2: round_increment = !convert_arg[79] && (guard_bit || lower_bits);
             default: round_increment = 0;
         endcase
     end
 
     wire [63:0] rounded_magnitude = integer_magnitude + 64'(round_increment);
-    wire invalid_integer_operand = !valid[src0] || is_unsupported(arg0);
+    wire invalid_integer_operand = !convert_valid || is_unsupported(convert_arg);
 `ifdef PCP5_HIGH_CLOCK
     // Test the signed bounds on the unshifted extended-real significand.
-    wire [14:0] int_exponent = arg0[78:64];
-    wire [63:0] int_significand = arg0[63:0];
-    wire [1:0] int_rc = control_word[11:10];
-    wire int_negative = arg0[79];
+    wire [14:0] int_exponent = convert_arg[78:64];
+    wire [63:0] int_significand = convert_arg[63:0];
+    wire [1:0] int_rc = convert_rc;
+    wire int_negative = convert_arg[79];
     // At -2^31, nearest-even accepts MIN-1/2, but round-down rejects any
     // fraction. At -2^63 the significand is already integral.
     wire upper_mag_nonzero = |int_significand[62:32];
     wire lower_tail_nonzero = |int_significand[30:0];
     wire low32_nonzero = int_significand[31] || lower_tail_nonzero;
     wire negative_limit_out = upper_mag_nonzero ||
-                             ((qword_integer_store || int_rc == 1) && low32_nonzero) ||
+                             ((convert_qword || int_rc == 1) && low32_nonzero) ||
                              (int_rc == 0 && int_significand[31] && lower_tail_nonzero);
     // The largest positive integer is odd, so nearest-even rejects the
     // half-way case. For m64 this is the only value below +2^63 that can
     // round out. For m32, round-up additionally rejects any fraction above MAX.
     wire positive_below_out = (&int_significand[63:33]) &&
-                             ((qword_integer_store && (int_rc == 0 || int_rc == 2) && (&int_significand[32:0])) ||
-                              (!qword_integer_store && (((int_rc == 0 || int_rc == 2) && int_significand[32]) ||
+                             ((convert_qword && (int_rc == 0 || int_rc == 2) && (&int_significand[32:0])) ||
+                              (!convert_qword && (((int_rc == 0 || int_rc == 2) && int_significand[32]) ||
                                                          (int_rc == 2 && low32_nonzero))));
     // Biased exponents at 2^31 and 2^63 are 401Eh and 403Eh. Bit 5 selects
     // the band. Within that band, low bits 11 are above the limit, 10 are
     // at it, and 01 is the only rounding-sensitive exponent below it.
     wire high_exp = |int_exponent[13:6];
-    wire mode_equal = int_exponent[5] == qword_integer_store;
+    wire mode_equal = int_exponent[5] == convert_qword;
     wire [2:0] at_band = {int_exponent[14], !high_exp, &int_exponent[4:2]};
     wire low_out = (&int_exponent[1:0]) ||
                    (int_exponent[1:0] == 2'b10 && (!int_negative || negative_limit_out)) ||
                    (int_exponent[1:0] == 2'b01 && !int_negative && positive_below_out);
     wire invalid_integer = invalid_integer_operand ||
-                           (int_exponent[14] && (high_exp || (int_exponent[5] && !qword_integer_store))) ||
+                           (int_exponent[14] && (high_exp || (int_exponent[5] && !convert_qword))) ||
                            ((&at_band) && mode_equal && low_out);
 `else
-    wire invalid_int32 = invalid_integer_operand || arg0[78:64] > 15'd16414 ||
+    wire invalid_int32 = invalid_integer_operand || convert_arg[78:64] > 15'd16414 ||
                          |rounded_magnitude[63:32] ||
-                         (rounded_magnitude[31] && (!arg0[79] || |rounded_magnitude[30:0]));
-    wire invalid_int64 = invalid_integer_operand || arg0[78:64] > 15'd16446 ||
-                         (rounded_magnitude[63] && (!arg0[79] || |rounded_magnitude[62:0]));
-    wire invalid_integer = qword_integer_store ? invalid_int64 : invalid_int32;
+                         (rounded_magnitude[31] && (!convert_arg[79] || |rounded_magnitude[30:0]));
+    wire invalid_int64 = invalid_integer_operand || convert_arg[78:64] > 15'd16446 ||
+                         (rounded_magnitude[63] && (!convert_arg[79] || |rounded_magnitude[62:0]));
+    wire invalid_integer = convert_qword ? invalid_int64 : invalid_int32;
 `endif
 
 `ifdef PCP5_HIGH_CLOCK
     // Form the incremented signed base in parallel with guard/sticky.
     // For a negative result, -(m+r) is ~m+1 when r=0 and ~m when r=1.
-    wire [63:0] signed_base = integer_magnitude ^ {64{arg0[79]}};
+    wire [63:0] signed_base = integer_magnitude ^ {64{convert_arg[79]}};
     wire [63:0] signed_plus_one = signed_base + 64'd1;
-    wire signed_increment = arg0[79] ^ round_increment;
+    wire signed_increment = convert_arg[79] ^ round_increment;
 `endif
     always_comb begin
         int_increment = round_increment;
@@ -535,10 +555,10 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
 `ifdef PCP5_HIGH_CLOCK
         int_result = signed_increment ? signed_plus_one : signed_base;
 `else
-        int_result = arg0[79] ? -rounded_magnitude : rounded_magnitude;
+        int_result = convert_arg[79] ? -rounded_magnitude : rounded_magnitude;
 `endif
         if (invalid_integer) begin
-            int_result = qword_integer_store ? 64'h8000000000000000 : 64'h80000000;
+            int_result = convert_qword ? 64'h8000000000000000 : 64'h80000000;
             int_flags = 6'd1;
             int_increment = 0;
         end
@@ -557,36 +577,36 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
         // Precompute the next integral significand before the guard/sticky
         // decision. Filling the low bits with ones makes +1 advance by unit.
         fraction_mask = unit - 1'b1;
-        increment_source = arg0[63:0] | fraction_mask;
+        increment_source = convert_arg[63:0] | fraction_mask;
         rounded_up = increment_source + 1'b1;
         use_rounded_up = round_increment && distance < 7'd64;
-        rounded_significand = use_rounded_up ? rounded_up : arg0[63:0] & ~fraction_mask;
+        rounded_significand = use_rounded_up ? rounded_up : convert_arg[63:0] & ~fraction_mask;
         // Exponent rollover does not have to wait for the increment carry.
         rounded_carry = use_rounded_up && (&increment_source);
 `else
         logic [64:0] rounded;
         unit = 64'd1 << distance;
-        rounded = {1'b0,arg0[63:0] & ~(unit - 1)} + (round_increment ? {1'b0,unit} : 65'd0);
+        rounded = {1'b0,convert_arg[63:0] & ~(unit - 1)} + (round_increment ? {1'b0,unit} : 65'd0);
         rounded_significand = rounded[63:0];
         rounded_carry = rounded[64];
 `endif
-        integral_value = arg0;
+        integral_value = convert_arg;
         integral_up = 0;
         integral_flags = 0;
-        if (!valid[src0] || is_unsupported(arg0)) begin
+        if (!convert_valid || is_unsupported(convert_arg)) begin
             integral_value = 80'hffffc000000000000000;
-            integral_flags = !valid[src0] ? 7'h41 : 7'h01;
-        end else if (is_snan(arg0)) begin
+            integral_flags = !convert_valid ? 7'h41 : 7'h01;
+        end else if (is_snan(convert_arg)) begin
             integral_value[62] = 1;
             integral_flags = 1;
-        end else if (arg0[78:64] < 15'd16446 && arg0[63:0] != 0) begin
+        end else if (convert_arg[78:64] < 15'd16446 && convert_arg[63:0] != 0) begin
             integral_up = round_increment;
             integral_flags[5] = guard_bit || lower_bits;
-            integral_flags[1] = arg0[78:64] == 0;
-            if (arg0[78:64] < 15'd16383)
-                integral_value = round_increment ? {arg0[79],15'h3fff,64'h8000000000000000} : {arg0[79],79'd0};
+            integral_flags[1] = convert_arg[78:64] == 0;
+            if (convert_arg[78:64] < 15'd16383)
+                integral_value = round_increment ? {convert_arg[79],15'h3fff,64'h8000000000000000} : {convert_arg[79],79'd0};
             else if (rounded_carry)
-                integral_value = {arg0[79],arg0[78:64] + 15'd1,64'h8000000000000000};
+                integral_value = {convert_arg[79],convert_arg[78:64] + 15'd1,64'h8000000000000000};
             else integral_value[63:0] = rounded_significand;
         end
     end
@@ -614,7 +634,7 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
     wire [79:0] raw_store = valid[src0] ? arg0 : 80'hffffc000000000000000;
     wire empty_extended_store = action == STORE_REAL80 && !valid[src0];
     wire dispatch_stack_fault = empty_compare || empty_copy || empty_extended_store ||
-                                (qword_integer_store && !valid[src0]);
+                                (qword_integer_store && !convert_valid);
     wire [6:0] nonreal_dispatch_flags = dispatch_stack_fault ? 7'h41 :
                                        action == ROUND_INTEGER ? integral_flags :
                                        {1'b0,action == STORE_INT ? int_flags :
@@ -627,8 +647,10 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
     // Dispatch only suppresses supported instructions for flags they can
     // unmask. Preserve all conversion flags independently for the ROB.
     wire converted_real_invalid = !valid[src0] || is_unsupported(arg0) || is_snan(arg0);
+    wire converted_round_invalid = !convert_valid || is_unsupported(convert_arg) || is_snan(convert_arg);
     wire dispatch_unmasked = action == STORE_INT ? invalid_integer && unmasked[0] :
-                             (action == STORE_REAL || action == ROUND_INTEGER) ? converted_real_invalid && unmasked[0] :
+                             action == STORE_REAL ? converted_real_invalid && unmasked[0] :
+                             action == ROUND_INTEGER ? converted_round_invalid && unmasked[0] :
                              dispatch_stack_fault ? unmasked[0] :
                              action == LOAD && memory && (|(operand_flags & unmasked));
 `else

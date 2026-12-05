@@ -15,8 +15,9 @@ package pcp5_fp_geometry_pkg;
 endpackage
 
 module pcp5_exec #(
+    parameter bit STAGE_X87_READ = 0,
     parameter bit REGISTERED_U_LENGTH = 0, REGISTERED_DECODE = 0, LATE_FP_ADMISSION = 0,
-    parameter bit REGISTERED_FP_GEOMETRY = 0
+    parameter bit REGISTERED_FP_GEOMETRY = 0, STAGE_FP_CONVERSION = 0
 ) (
     input logic clk, reset, pair_enable,
     input logic cancel_packet,
@@ -44,7 +45,8 @@ module pcp5_exec #(
     output logic [3:0] mem_be,
     output logic [6:0] mem_span,
     input logic mem_ready, mem_fault,
-    input logic [31:0] mem_rdata,
+    input logic [31:0] mem_rdata, mem_x87_rdata,
+    output logic mem_final_x87_read,
     output logic stopped,
     output logic [1:0] stop_reason, retire_count,
     output logic [31:0] retire_pc0, retire_pc1, eflags,
@@ -133,8 +135,11 @@ module pcp5_exec #(
     logic [31:0] fp_low, fp_middle;
     logic [191:0] fp_env_read;
     wire fp_final_word = fp_word == fp_extra_words;
-    wire [31:0] fp_operand_low = fp_word == 0 ? mem_rdata : fp_low;
-    wire [47:0] fp_operand_upper = fp_word == 2 ? {mem_rdata[15:0],fp_middle} : {16'd0,mem_rdata};
+    // Intermediate data still enters the existing beat registers. On the
+    // issuing edge the last beat comes directly from the AT response register.
+    wire [31:0] fp_final_rdata = STAGE_X87_READ ? mem_x87_rdata : mem_rdata;
+    wire [31:0] fp_operand_low = fp_word == 0 ? fp_final_rdata : fp_low;
+    wire [47:0] fp_operand_upper = fp_word == 2 ? {fp_final_rdata[15:0],fp_middle} : {16'd0,fp_final_rdata};
     wire [31:0] fp_operand_address = wide_operand_active ? fp_latched_address : addr;
     wire fp_uses_ss = !no_base && (base == 4 || base == 5);
     wire [15:0] fp_operand_selector = wide_operand_active ? fp_latched_selector :
@@ -171,11 +176,46 @@ module pcp5_exec #(
     wire fp_active = fp_boundary && !fp_unavailable;
     logic fp_waits_for_error;
     assign fp_error_wait = fp_active && !fp_busy && fp_waits_for_error;
-    wire fp_request = fp_active && supported && ready;
+    wire fp_resource_ready = fp_active && supported && ready;
+    wire fp_request, conversion_capture, conversion_needed;
+    wire conversion_valid, conversion_owned;
     wire fp_wants_memory = fp_request && fp_be != 0;
     wire prepare_operand = bounded_x87 && !wide_operand_active && fp_wants_memory;
     wire fp_mem_success = fp_mem_valid && mem_ready && !mem_fault;
     wire fp_handshake = fp_request && (fp_be == 0 || (fp_mem_success && fp_final_word));
+    if (STAGE_FP_CONVERSION) begin : staged_conversion
+        logic saved_valid, saved_owned;
+        logic [31:0] saved_pc;
+        logic [15:0] saved_opcode;
+        wire same_head = saved_pc == pc && saved_opcode == {opcode,modrm};
+        wire usable = saved_valid && (saved_owned || (!cancel_packet && same_head));
+        assign conversion_valid = saved_valid;
+        assign conversion_owned = saved_owned;
+        assign conversion_capture = fp_resource_ready && conversion_needed && !saved_valid && !cancel_packet;
+        assign fp_request = fp_resource_ready && (!conversion_needed || usable);
+        // Capturing the converter does not claim fetch or memory. Only the
+        // existing bounded prep or an actual operand request can retain it.
+        always_ff @(posedge clk) begin
+            if (reset || redirect_valid || scalar_active || fp_handshake || (fp_mem_valid && mem_ready && mem_fault)) begin
+                saved_valid <= 0;
+                saved_owned <= 0;
+            end else if (saved_valid && !saved_owned && (cancel_packet || !same_head || !fp_active || !conversion_needed)) begin
+                saved_valid <= 0;
+            end else if (conversion_capture) begin
+                saved_valid <= 1;
+                saved_pc <= pc;
+                saved_opcode <= {opcode,modrm};
+            end else if (conversion_needed && (prepare_operand ||
+                         (fp_mem_valid && (!mem_ready || (fp_mem_success && !fp_final_word))))) begin
+                saved_owned <= 1;
+            end
+        end
+    end else begin : live_conversion
+        assign fp_request = fp_resource_ready;
+        assign conversion_capture = 0;
+        assign conversion_valid = 0;
+        assign conversion_owned = 0;
+    end
     // DF E0 reads EAX on the existing base port (ModR/M r/m=0). The
     // x87 unit drains older status updates before accepting FNSTSW AX.
     wire store_ax = fp_request && opcode == 8'hdf && modrm == 8'he0;
@@ -184,6 +224,7 @@ module pcp5_exec #(
 
     assign fp_mem_valid = fp_wants_memory && (!bounded_x87 || wide_operand_active);
     assign mem_valid = fp_head ? fp_mem_valid : uv_mem_valid;
+    assign mem_final_x87_read = STAGE_X87_READ && fp_head && fp_final_word && !fp_write;
     assign mem_write = fp_head ? fp_write : uv_mem_write;
     assign mem_addr = fp_head ? fp_beat_addr : uv_addr;
     assign mem_wdata = !fp_head ? uv_data : fp_env ? fp_data :
@@ -258,12 +299,13 @@ module pcp5_exec #(
         .ea_base_data(base_value), .ea_index_data(index_value), .eflags
     );
 
-    pcp5_fp #(.PREDECODED_FORMAT(REGISTERED_FP_GEOMETRY)) floats (
+    pcp5_fp #(.PREDECODED_FORMAT(REGISTERED_FP_GEOMETRY), .STAGE_CONVERSION(STAGE_FP_CONVERSION)) floats (
         .clk, .reset, .opcode, .modrm, .format_opcode, .format_modrm,
         .predecoded_format(fp_selected_format),.predecoded_qword_store(fp_selected_qword_store),
         .mem_rdata(fp_operand_low), .mem_upper(fp_operand_upper), .issue(fp_handshake),
+        .conversion_capture,.conversion_needed,
         .register_issue(fp_request && !has_operand),
-        .env_read({fp_env_read,mem_rdata}),.env_index(fp_word),.instruction_offset(pc),.data_offset(fp_operand_address),
+        .env_read({fp_env_read,fp_final_rdata}),.env_index(fp_word),.instruction_offset(pc),.data_offset(fp_operand_address),
         .code_selector(fp_cs),.data_selector(fp_operand_selector),
         .supported, .ready, .busy(fp_busy), .mem_be(fp_be), .mem_extra_words(fp_extra_words), .mem_store(fp_write),
         .error_pending(fp_error_pending),.waits_for_error(fp_waits_for_error),
