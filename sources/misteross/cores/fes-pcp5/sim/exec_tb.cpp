@@ -138,6 +138,36 @@ static void check_frndint() {
     }
 }
 
+static void check_trig_snapshot() {
+    unsigned clocks=0;
+    for (bool reset_first : {false,true}) {
+        Machine m;
+        if (reset_first) {
+            m.bytes({0xd9,0xe8,0xd9,0xff,0x0f,0x0b}); // Start FCOS(1), then reset while busy.
+            for (unsigned i=0; i<16 && !(m.rtl.pc==4 && m.rtl.fp_busy); ++i) m.step();
+            check(m.rtl.pc==4 && m.rtl.fp_busy,"trig reset did not interrupt a running operation");
+            m.rtl.reset=1; m.step(); m.rtl.reset=0;
+            check(!m.rtl.fp_busy,"trig reset left an outstanding operation");
+            m.cursor=0;
+        }
+        m.bytes({0xd9,0xe8,0xd9,0xfe}); // FLD1; FSIN
+        m.bytes({0xdb,0x3d}); m.imm(0x800); // FSTP m80
+        m.bytes({0xd9,0xe8,0xd9,0xe0,0xd9,0xfe}); // FLD1; FCHS; FSIN
+        m.bytes({0xdb,0x3d}); m.imm(0x810);
+        m.bytes({0xd9,0xee,0xd9,0xff,0x0f,0x0b}); // FLDZ; FCOS takes the zero shortcut.
+        const unsigned start=m.cycles;
+        m.run();
+        check(m.word(0x804)==0xd76aa478 && (m.word(0x808)&0xffff)==0x3ffe &&
+              m.word(0x810)==m.word(0x800) && m.word(0x814)==m.word(0x804) &&
+              (m.word(0x818)&0xffff)==0xbffe,"successive FSIN did not use each operation's operand");
+        check(m.rtl.fp_st0_valid && m.rtl.fp_st0[0]==0 && m.rtl.fp_st0[1]==0x80000000 &&
+              m.rtl.fp_st0[2]==0x3fff && m.rtl.pc==m.cursor-2,"FCOS zero shortcut after successive FSIN");
+        if (reset_first) check(m.cycles-start==clocks,"trig reset altered the next program's cadence");
+        else clocks=m.cycles-start;
+    }
+    std::cout<<"x87 trig snapshot sequence: "<<clocks<<" clocks\n";
+}
+
 static void check_store_forwarding() {
     for (bool serial : {false,true}) {
         Machine m;
@@ -285,6 +315,7 @@ int main(int argc, char** argv) {
         check_real_store_admission();
         check_rounding();
         check_frndint();
+        check_trig_snapshot();
         check_store_forwarding();
         check_compare_and_stack();
         if (argc==2) benchmark<Machine>(argv[1]);

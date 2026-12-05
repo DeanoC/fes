@@ -302,8 +302,17 @@ module pcp5_fp (
     wire trig_start = issue && trig_calculate;
     wire [3:0] trig_instruction = modrm == 8'hf2 ? TR_FPTAN : modrm == 8'hfb ? TR_FSINCOS :
                                   modrm == 8'hfe ? TR_FSIN : TR_FCOS;
-    wire [5:0] trig_shift = normalization_shift(arg0[63:0]);
-    wire signed [17:0] trig_input_exp = (arg0[78:64] == 0 ? 18'sd1 : $signed({3'd0,arg0[78:64]}))
+    logic [79:0] trig_operand;
+`ifdef PCP5_HIGH_CLOCK
+    // The microsequencer samples only the instruction on start. Its first
+    // operand read is in S_INIT, after this snapshot, and x87 issue stays
+    // busy until the microsequence and its final rounding complete.
+    always_ff @(posedge clk) if (trig_start) trig_operand <= arg0;
+`else
+    assign trig_operand = arg0;
+`endif
+    wire [5:0] trig_shift = normalization_shift(trig_operand[63:0]);
+    wire signed [17:0] trig_input_exp = (trig_operand[78:64] == 0 ? 18'sd1 : $signed({3'd0,trig_operand[78:64]}))
                                         - 18'sd16383 - $signed({12'd0,trig_shift});
     localparam logic [79:0] ONE = 80'h3fff8000000000000000;
 
@@ -311,7 +320,7 @@ module pcp5_fp (
     // Their internal operations are private to the microsequence.
     fes_x87_trans trig (
         .clk,.reset,.cancel(1'b0),.start(trig_start),.instruction(trig_instruction),.rc(control_word[11:10]),
-        .xs(arg0[79]),.xe(trig_input_exp),.xm(arg0[63:0] << trig_shift),
+        .xs(trig_operand[79]),.xe(trig_input_exp),.xm(trig_operand[63:0] << trig_shift),
         .ys(1'b0),.ye(18'sd0),.ym(64'd0),.bcd(72'd0),
         .req_valid(trig_req),.req_ready(arith_ready),.req_op(trig_backend_op),.req_a(trig_left),.req_b(trig_right),
         .raw_valid(raw_valid && trig_active),.raw,.busy(),.done(trig_done),.fin_zero(trig_zero),.fin_sign(trig_sign),
