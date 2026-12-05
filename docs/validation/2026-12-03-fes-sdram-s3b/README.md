@@ -265,3 +265,41 @@ findings (RDC-50003, TMC-20011, TMC-20012); none is unreviewed. Peak RSS
 
 R52 passes B2 and B3. R100c3 passes B2 and B3, the first row above the
 shipped rate to do so.
+
+### B4: Kit D25
+
+Both packages on J8G in one run of main's `scripts/powerboat/hil-de25-core.sh`
+at `f38e6a01` (this branch's head then; the commits after `4668cc6f` change
+only this record). It was run by hand, because HILQ skips `lane:deano` PRs; the
+ledger's "owner HILQ" is that script's fixed text. Each package's install,
+launch, session, video, stop and idle checks pass. J8G was restored and
+released FREE (baseline verified) at 2026-12-05T11:42:59+02:00
+([b4/ledger.txt](b4/ledger.txt), [b4/restore-verification.json](b4/restore-verification.json)).
+A first attempt stopped before claiming the kit, because the runner refuses a
+package slug that does not start with `fes.`.
+
+| Row | Package | `ramtest_sdram` |
+| --- | --- | --- |
+| R52 | `aa796dc2…` | **pass.** RUNNING in the first frames, then two PASS frames, bound to the launched session (`b4/ramtest-screen-sdram.json`). |
+| R100c3 | `1f5ef1b7…` | **fail.** Every frame from the first, about 37 s after launch, shows "SDRAM 128 MiB pass", and no RUNNING frame was seen before the 15-minute deadline, so the check found no bound RUNNING to PASS transition (`b4/ramtest-screen-sdram100c3.json`). |
+
+R100c3's pass screen appeared before the runner's first frame. R52's pass
+takes about 34 s from launch, and R100c3 runs at almost twice its clock, so its
+pass most likely ended before that frame. The capture cannot show it, though:
+the screen is not tied to the launched session, so B4 as written fails for
+R100c3. It has not been rerun.
+
+## Outcome
+
+| Row | B1 | B2 | B3 | B4 |
+| --- | --- | --- | --- | --- |
+| R52 | pass | pass | pass | pass |
+| R100c2 | pass | not built | **fail** (empty window) | not run |
+| R100c3 | pass | pass | pass | **fail** (no RUNNING frame captured) |
+| R133c3 | pass | not built | **fail** (empty window) | not run |
+
+B5: R52 passes B1 to B4, and the managed tester's default build stays R52.
+B6: `fes_sdram.v`, `fes_sdram_de10.v` and `parts.toml` are unchanged. None of
+the 21 files this branch changes under `sources/misteross` is under one of
+`build_fes_ramtest`'s 35 roots in `scripts/source_closures.json` (checked at
+`f38e6a01` against `origin/main`).
