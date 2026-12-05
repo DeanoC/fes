@@ -8,7 +8,11 @@ model_clock(): the number of clocks, output 0's and 1's frequencies, and
 output 2, the read-capture clock, at the machine clock's frequency and the
 model's capture phase in ps. The module stays machine_pll, which the board top
 instantiates. OUT/<pll_ip> is written per model, with ip-deploy's log beside it.
+Each IP is also printed base64-encoded between IP BEGIN and IP END lines, with
+its sha256, since a build host may slim the run directory once the job ends.
 """
+import base64
+import hashlib
 import importlib.util
 import re
 import shutil
@@ -54,7 +58,10 @@ def main():
         if result.returncode:
             raise SystemExit(f'{model}: ip-deploy failed ({log})')
         shutil.copyfile(work / 'machine_pll.ip', out / Path(clock['pll_ip']).name)
-        print(model, out / Path(clock['pll_ip']).name, flush=True)
+        data = (out / Path(clock['pll_ip']).name).read_bytes()
+        print('IP BEGIN', Path(clock['pll_ip']).name, hashlib.sha256(data).hexdigest(), flush=True)
+        print(base64.encodebytes(data).decode(), end='', flush=True)
+        print('IP END', flush=True)
 
 
 if __name__ == '__main__':

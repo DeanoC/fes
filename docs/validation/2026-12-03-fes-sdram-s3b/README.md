@@ -182,4 +182,64 @@ production build.
 
 ## Results
 
-Not run yet.
+### Check fits and the capture phase rule
+
+Every check fit compiled (`build_ramtest_package --compile-only`, exit 0). The
+read-window report needed two script fixes before it produced a result, and
+neither changes what it measures:
+
+- `ef46d838`: Quartus Pro refuses a port as `-through`, so the first reports
+  stopped at `DRAM_DQ[0]`. Each path now starts at its `DRAM_DQ` port, and the
+  script refuses a path that `DRAM_CLK` does not launch.
+- `c13c14b0`: a build host slims a finished run's directory, which deleted two
+  reports before they could be fetched. `check_fit.py` now also prints the
+  report into the job log.
+
+R100c2, R100c3 and R52 were then fitted again at `c13c14b0`; that commit and
+`351ef41f` differ only in these two scripts. R133c3's report is from its
+`351ef41f` fit, analysed by `ef46d838`'s script.
+
+Each IOPLL put the capture clock on the requested phase except R133c3's, whose
+4250 ps is not on its grid; its fit implemented 95 steps, 4241.07 ps, and the
+window is measured there. The grid is one eighth of the VCO period in each
+fit's PLL report. [rows.json](rows.json) holds every value below, and
+[check-fits/](check-fits/) the four reports.
+
+| Row | VCO (M/N) | Grid | Least setup slack S | Least hold slack H | Window after the launching edge | Chosen |
+| --- | --- | --- | --- | --- | --- | --- |
+| R52 | 3133.333 MHz (188/3) | 39.894 ps | +1924 ps (DQ10, slow 100C) | +5958 ps (DQ8, fast 0C) | 17224 to 25106 ps | sample 21183 ps, capture 11609 ps |
+| R100c2 | 3000 MHz (60/1) | 41.667 ps | −2492 ps (DQ2, slow 0C) | −89 ps (DQ9, fast 0C) | empty (−2581 ps) | **B3 fail** |
+| R100c3 | 3000 MHz (60/1) | 41.667 ps | +341 ps (DQ1, slow 100C) | +500 ps (DQ8, fast 0C) | 15159 to 16000 ps | sample 15583 ps, capture 583 ps |
+| R133c3 | 2800 MHz (56/1) | 44.643 ps | +342 ps (DQ6, slow 100C) | −2029 ps (DQ8, fast 0C) | empty (−1687 ps) | **B3 fail** |
+
+R100c2 and R133c3 fail B3 by the rule and get no production build; their
+models keep the provisional values their check fits used.
+
+A read word is valid at the chip for one period plus tOH less tAC. The window
+is that less the spread between the latest arrival (slow corners) and the
+earliest (fast corner) over the clock's path out and the word's path back:
+
+| Row | Valid at the chip | Window | Spread |
+| --- | --- | --- | --- |
+| R52 | 13.248 ns | 7.882 ns | 5.366 ns |
+| R100c2 | 4.100 ns | −2.581 ns | 6.681 ns |
+| R100c3 | 6.100 ns | 0.841 ns | 5.259 ns |
+| R133c3 | 3.600 ns | −1.687 ns | 5.287 ns |
+
+Either failed row's valid time is below every spread measured here. R100c3's window leaves about 420 ps each side of
+the chosen phase for the production build.
+
+### B1 at the chosen phases
+
+`model_clocks.py` holds the chosen values for R52 and R100c3.
+
+- `scripts/sim_fes_sdram.py --tier full`: 87 cases pass, including each
+  model's four DE25 PHY cases, and each model's checker case
+  (`checker-de25-phy-depth-<model>`), which takes the word a clock late, fails
+  as required.
+- `boards/de25nano/ramtest/sim.py --case sdram`: passes for the old controller
+  and `fes_sdram_de25_avalon`. The bench had not driven the PHY's new
+  `cap_clk`, so the new controller never captured a word; it now drives it as
+  the inverted machine clock, the PHY's default phase and the falling edge this
+  pin model answers on.
+- `boards/de25nano/ramtest_managed/sim.py`: passes.
