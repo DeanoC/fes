@@ -108,6 +108,36 @@ static void check_rounding() {
     }
 }
 
+static void check_frndint() {
+    struct Case {
+        uint64_t before, after;
+        uint16_t before_exp, after_exp, control, status;
+    };
+    constexpr Case cases[] = {
+        {0xa000000000000000,0x8000000000000000,0x4000,0x4000,0x037f,0x020}, // nearest-even 2.5 -> 2
+        {0xa000000000000000,0xc000000000000000,0xc000,0xc000,0x077f,0x220}, // round down -2.5 -> -3
+        {0xffffffffffffffff,0x8000000000000000,0x3fff,0x4000,0x037f,0x220}, // exponent carry
+        {0x8000000000000000,0,0xbffe,0x8000,0x037f,0x020}, // tie at distance 64 makes negative zero
+        {1,0x8000000000000000,0x0000,0x3fff,0x0b7f,0x222}, // round up a denormal at distance 65
+        {0x8000000000000001,0x8000000000000001,0x7fff,0x7fff,0x037e,0x001}, // suppress and defer IE
+    };
+    for (const auto& test : cases) {
+        Machine m;
+        m.word(0x800,uint32_t(test.before)); m.word(0x804,uint32_t(test.before >> 32));
+        m.word(0x808,test.before_exp); m.word(0x810,test.control);
+        m.bytes({0xdb,0x2d}); m.imm(0x800); // FLD m80
+        m.bytes({0xd9,0x2d}); m.imm(0x810); // FLDCW
+        m.bytes({0xd9,0xfc}); // FRNDINT
+        unsigned wait=m.cursor;
+        m.bytes({0x9b,0x0f,0x0b});
+        m.run();
+        check(m.rtl.fp_st0_valid && m.rtl.fp_st0[0]==uint32_t(test.after) &&
+              m.rtl.fp_st0[1]==uint32_t(test.after >> 32) && m.rtl.fp_st0[2]==test.after_exp &&
+              (m.rtl.fp_status&0x023f)==test.status && m.rtl.pc==wait+(test.control&1),
+              "FRNDINT value, C1, floating status or WAIT boundary");
+    }
+}
+
 static void check_store_forwarding() {
     for (bool serial : {false,true}) {
         Machine m;
@@ -254,6 +284,7 @@ int main(int argc, char** argv) {
         check_store_fault();
         check_real_store_admission();
         check_rounding();
+        check_frndint();
         check_store_forwarding();
         check_compare_and_stack();
         if (argc==2) benchmark<Machine>(argv[1]);

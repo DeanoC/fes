@@ -423,10 +423,28 @@ module pcp5_fp (
     logic [6:0] integral_flags;
     logic integral_up;
     always_comb begin
-        logic [63:0] unit;
+        logic [63:0] unit, rounded_significand;
+        logic rounded_carry;
+`ifdef PCP5_HIGH_CLOCK
+        logic [63:0] fraction_mask, increment_source, rounded_up;
+        logic use_rounded_up;
+        unit = 64'd1 << distance;
+        // Precompute the next integral significand before the guard/sticky
+        // decision. Filling the low bits with ones makes +1 advance by unit.
+        fraction_mask = unit - 1'b1;
+        increment_source = arg0[63:0] | fraction_mask;
+        rounded_up = increment_source + 1'b1;
+        use_rounded_up = round_increment && distance < 7'd64;
+        rounded_significand = use_rounded_up ? rounded_up : arg0[63:0] & ~fraction_mask;
+        // Exponent rollover does not have to wait for the increment carry.
+        rounded_carry = use_rounded_up && (&increment_source);
+`else
         logic [64:0] rounded;
         unit = 64'd1 << distance;
         rounded = {1'b0,arg0[63:0] & ~(unit - 1)} + (round_increment ? {1'b0,unit} : 65'd0);
+        rounded_significand = rounded[63:0];
+        rounded_carry = rounded[64];
+`endif
         integral_value = arg0;
         integral_up = 0;
         integral_flags = 0;
@@ -442,9 +460,9 @@ module pcp5_fp (
             integral_flags[1] = arg0[78:64] == 0;
             if (arg0[78:64] < 15'd16383)
                 integral_value = round_increment ? {arg0[79],15'h3fff,64'h8000000000000000} : {arg0[79],79'd0};
-            else if (rounded[64])
+            else if (rounded_carry)
                 integral_value = {arg0[79],arg0[78:64] + 15'd1,64'h8000000000000000};
-            else integral_value[63:0] = rounded[63:0];
+            else integral_value[63:0] = rounded_significand;
         end
     end
 
