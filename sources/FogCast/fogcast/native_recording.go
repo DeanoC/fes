@@ -10,22 +10,27 @@ import (
 // RecordingControl addresses the already-held kit that owns a single play.
 type RecordingControl func(context.Context, protocol.NativeCaptureRequest) (protocol.NativeCaptureResult, error)
 
-// NativeRecordingTarget returns the actual connected agent host (which may
-// have moved through discovery), with control bound to this exact kit grant.
-func (s *Service) NativeRecordingTarget(ctx context.Context, b protocol.DevelopmentMediaBinding) (string, RecordingControl, error) {
+type RecordingSource struct {
+	Address     string
+	SourceClock string
+}
+
+// NativeRecordingTarget returns the actual connected agent host and the clock
+// of the identified package, with control bound to this exact kit grant.
+func (s *Service) NativeRecordingTarget(ctx context.Context, b protocol.DevelopmentMediaBinding) (RecordingSource, RecordingControl, error) {
 	stale := &protocol.APIError{Code: protocol.CodeBusy, Message: "recording requires the current host-owned pc386 play"}
 	if !b.Valid() || b.Target == "" {
-		return "", nil, stale
+		return RecordingSource{}, nil, stale
 	}
 	s.targetMu.RLock()
 	defer s.targetMu.RUnlock()
 	client, ok := s.targetClients[b.Target].(*targetclient.Client)
 	if !ok || client.KitLease() == nil {
-		return "", nil, stale
+		return RecordingSource{}, nil, stale
 	}
 	owned, grant := client.KitLease().Ownership()
 	if !owned {
-		return "", nil, stale
+		return RecordingSource{}, nil, stale
 	}
 	endpoint := client.EndpointURL().String()
 	valid := func() bool { // caller holds targetMu
@@ -42,16 +47,16 @@ func (s *Service) NativeRecordingTarget(ctx context.Context, b protocol.Developm
 			play.packageID == b.PackageID && play.packageGeneration == b.Generation
 	}
 	if !valid() {
-		return "", nil, stale
+		return RecordingSource{}, nil, stale
 	}
 	status, err := client.Status(ctx)
 	if err != nil {
-		return "", nil, preserveCorePackageError(err)
+		return RecordingSource{}, nil, preserveCorePackageError(err)
 	}
 	if status.State != protocol.StateActive || status.Recovery != "" || status.LastError != nil ||
 		!protocol.NativeCaptureCapable(status.CorePackage) || status.CorePackage.PackageID != b.PackageID ||
 		status.CorePackage.Generation != b.Generation || !valid() {
-		return "", nil, stale
+		return RecordingSource{}, nil, stale
 	}
 	control := func(ctx context.Context, req protocol.NativeCaptureRequest) (protocol.NativeCaptureResult, error) {
 		s.targetMu.RLock()
@@ -61,5 +66,9 @@ func (s *Service) NativeRecordingTarget(ctx context.Context, b protocol.Developm
 		}
 		return client.NativeCapture(ctx, req)
 	}
-	return client.EndpointURL().Hostname(), control, nil
+	clock := "de10"
+	if status.CorePackage.ProgrammingProfile == "de25-linux-computer-v1" {
+		clock = "de25-486sx"
+	}
+	return RecordingSource{Address: client.EndpointURL().Hostname(), SourceClock: clock}, control, nil
 }

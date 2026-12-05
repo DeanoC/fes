@@ -98,6 +98,7 @@ public:
 	}
 	void SetFaultSink(HardwareFaultSink*) override {}
 	HardwareResult LoadIdle() override { return {reason_, false, ""}; }
+	Error DuplicateNativeCaptureWindow(int*) override { return reason_; }
 	Error AdmitCorePackage(const std::string&, const std::string&,
 		std::unique_ptr<AdmittedCorePackage>*) override { return reason_; }
 	Error InspectCorePackage(const std::string&, const std::string&,
@@ -217,6 +218,7 @@ public:
  bool IdleDisplayHealthDue() const override {return hardware_->IdleDisplayHealthDue();}
  Error SetSessionDisplay(bool visible,bool launcher_focus) override {return hardware_->SetSessionDisplay(visible,launcher_focus);}
  Error ShareMenuWindow(int* fd) override {return hardware_->ShareMenuWindow(fd);}
+ Error DuplicateNativeCaptureWindow(int* fd) override {return hardware_->DuplicateNativeCaptureWindow(fd);}
  Error MenuBackSlot(std::uint8_t* slot) const override {return hardware_->MenuBackSlot(slot);}
  Error PresentMenuSlot(std::uint8_t slot,const MenuDraw& draw,MenuDisplayInfo* info) override {return hardware_->PresentMenuSlot(slot,draw,info);}
 	Error FlushSave() override { return hardware_->FlushSave(); }
