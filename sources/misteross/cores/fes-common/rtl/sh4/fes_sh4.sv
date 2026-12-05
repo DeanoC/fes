@@ -104,6 +104,7 @@ module fes_sh4 #(
     mac_commit_decode_t mac_commit_decode;
     logic [4:0] system_source;
     logic dec_fp_mem, dec_fp_pair, fp_mem, fp_pair, fp_second, fp_commit_register;
+    logic [1:0] fp_write_intent;
     logic fp_opcode, fp_instruction, fp_system, fp_format_error, fp_write_register, fp_write_fpul, fp_write_fpscr;
     logic [3:0] fp_decode_register, fp_lhs_register, fp_read_number, fp_write_number;
     logic [63:0] fp_read_value, fp_source, fp_result;
@@ -944,6 +945,26 @@ module fes_sh4 #(
             default: return BAD;
         endcase
     endfunction
+    // Resolve the static destination permission for both PR settings
+    // beside IR. Select the live FPSCR value in DECODE, after any older
+    // instruction has retired. Fault and retirement authority is unchanged.
+    function automatic logic [1:0] decode_fp_write_intent(input logic [15:0] opcode);
+        casez (opcode)
+            // FMOV loads/register moves and FSTS.
+            16'hf??6, 16'hf??8, 16'hf??9, 16'hf??c, 16'hf?0d: return 2'b11;
+            // FADD/FSUB/FMUL/FDIV require even operands in paired mode.
+            16'hf??0, 16'hf??1, 16'hf??2, 16'hf??3: return {!opcode[8] && !opcode[4], 1'b1};
+            // FMAC, FSRRA, FLDI0/1 and FSCA are single precision.
+            16'hf??e, 16'hf?7d, 16'hf?8d, 16'hf?9d,
+            16'hf0fd, 16'hf2fd, 16'hf4fd, 16'hf6fd,
+            16'hf8fd, 16'hfafd, 16'hfcfd, 16'hfefd: return 2'b01;
+            // FLOAT, FNEG/FABS and FSQRT need an even pair only for PR=1.
+            16'hf?2d, 16'hf?4d, 16'hf?5d, 16'hf?6d: return {!opcode[8], 1'b1};
+            16'hf?ad: return {!opcode[8], 1'b0}; // FCNVSD
+            default: return 2'b00;
+        endcase
+    endfunction
+
     assign fp_decoded = ir[15:12] == 4'hf ? fp_opcode_tail : BAD;
     assign dec_fp_pair = fp_decoded == FLOAT_TRIG ? 1'b1 :
                          fp_decoded == FLOAT_ARITH ? fpscr[19] :
@@ -967,10 +988,7 @@ module fes_sh4 #(
             fp_pair <= dec_fp_pair;
             fp_transfer <= dec_fp_transfer;
             fp_mem <= dec_fp_mem;
-            fp_commit_register <= !fp_format_error &&
-                ((decoded == LOAD && dec_fp_mem) || decoded == FLOAT_TRIG ||
-                 (decoded == FLOAT_ARITH && !(dec_fp_transfer inside {3'd1, 3'd2, 3'd4, 3'd6})) ||
-                 (decoded == FLOAT_OP && !(ir[3:0] == 4'hd && (ir[7:4] inside {4'h1, 4'hf}))));
+            fp_commit_register <= fp_write_intent[fpscr[19]];
         end
     end
     // Capture transient FPU operands from their own stage. The FPU start
@@ -1698,6 +1716,7 @@ module fes_sh4 #(
             direct_b_decode <= decode_direct_b(fetch_instruction);
             direct_offset_decode <= decode_offset(fetch_instruction);
             fp_opcode_tail <= decode_fp_tail(fetch_instruction[11:0]);
+            fp_write_intent <= decode_fp_write_intent(fetch_instruction);
             fp_decode_register <= fetch_instruction[3:0] == 4'hd ?
                                   fetch_instruction[11:8] : fetch_instruction[7:4];
             fp_lhs_register <= fetch_instruction[3:0] == 4'he ? 4'b0 : fetch_instruction[11:8];
