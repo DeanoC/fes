@@ -65,6 +65,20 @@ def boot_netlist(sources, files, model, unused_cpu, *, connect, bus, core, lean_
     return netlist, evidence
 
 
+def verify_staged_display_reply(output, name, source, derived):
+    """Verify prepare wrote and recorded the exact private display derivative."""
+    relative = "fes_mailbox/" + name
+    expected = {"upstream_sha256": fit.sha(source), "sha256": fit.sha(derived)}
+    hps = output / "combined/hps"
+    if fit.sha((hps / "project" / relative).read_bytes()) != expected["sha256"]:
+        raise ValueError("prepared board staged the wrong display reply RTL")
+    for path in (hps / "inputs.json", output / "snapshot.json"):
+        board = json.loads(path.read_bytes())[pc.board.RECORD]
+        if (board["staged_source_sha256"].get(relative) != expected["sha256"]
+                or board["derivations"].get(name) != expected):
+            raise ValueError("prepared board recorded the wrong display reply RTL in " + path.name)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--revision", required=True, help="commit containing the boot engine, board connection and adapter")
@@ -155,7 +169,10 @@ def stage(args, profile, replay):
     pc.authenticate_front_end(cache_root=args.cache_root)
     elaborate = pc.machine_netlist
     standard = pc.component_files
-    standard_board = pc.board.component_files
+    # RegisteredBoard delegates prepare to the machine module. The function
+    # resolves component_files in that module, not on the registered wrapper.
+    board = pc.board.delegate
+    standard_board = board.component_files
 
     def component(sources, model):
         files, derived = standard(sources, model)
@@ -183,9 +200,11 @@ def stage(args, profile, replay):
             pc, "machine_netlist", lambda *a: boot_netlist(*a, connect=connect, bus=bus, core=core,
                                                           lean_configure=lean_configure, elaborate=elaborate,
                                                           derivations=derivations, mailboxes=mailboxes)), patch.object(
-            pc.board, "component_files", board_component):
-        output, *_ = pc.board.prepare(pc, args.vendor_archive, args.output, revision, fit.MODEL,
-                                      package_build_id=build_id, seed=args.seed)
+            board, "component_files", board_component):
+        output, *_ = board.prepare(pc, args.vendor_archive, args.output, revision, fit.MODEL,
+                                  package_build_id=build_id, seed=args.seed)
+    if display_reply is not None:
+        verify_staged_display_reply(output, mailboxes.DISPLAY_CDC, display_source, display_reply)
     netlist = output / "combined/hps/project/fes_mailbox/pc386_system.v"
     record.update(build_id=build_id, derived_motherboard_sha256=derivations, machine_netlist_sha256=fit.sha(netlist.read_bytes()))
     if replay and (replay["machine_netlist_sha256"] != record["machine_netlist_sha256"]

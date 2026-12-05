@@ -2,6 +2,7 @@
 from fractions import Fraction
 from hashlib import sha256
 import importlib.util
+import json
 from pathlib import Path
 import tempfile
 from types import SimpleNamespace
@@ -12,6 +13,33 @@ from boards.de25nano.pcp5 import clocks, fit_boot as boot, fit_shell as fit, lea
 
 
 class BootTests(unittest.TestCase):
+    def test_staged_display_reply_requires_derived_hardware_and_both_records(self):
+        source, derived = b"shared display crossing", b"private dual-clock RAM crossing"
+        name = "fes_display_cdc.v"
+        relative = "fes_mailbox/" + name
+        record = {"staged_source_sha256": {relative: fit.sha(derived)},
+                  "derivations": {name: {"upstream_sha256": fit.sha(source), "sha256": fit.sha(derived)}}}
+        with tempfile.TemporaryDirectory() as temp:
+            output = Path(temp)
+            hps = output / "combined/hps"
+            staged = hps / "project" / relative
+            staged.parent.mkdir(parents=True)
+            staged.write_bytes(derived)
+            documents = hps / "inputs.json", output / "snapshot.json"
+            for path in documents:
+                path.write_text(json.dumps({boot.pc.board.RECORD: record}))
+            boot.verify_staged_display_reply(output, name, source, derived)
+            staged.write_bytes(source)
+            with self.assertRaisesRegex(ValueError, "staged the wrong display reply"):
+                boot.verify_staged_display_reply(output, name, source, derived)
+            staged.write_bytes(derived)
+            for path in documents:
+                original = path.read_text()
+                path.write_text(original.replace(fit.sha(derived), fit.sha(source), 1))
+                with self.assertRaisesRegex(ValueError, "recorded the wrong display reply RTL in " + path.name):
+                    boot.verify_staged_display_reply(output, name, source, derived)
+                path.write_text(original)
+
     def test_bringup_uses_the_reviewed_pll_and_real_time_at_rates(self):
         pc = boot.pc
         perf = pc.model_clock(boot.fit.MODEL)
