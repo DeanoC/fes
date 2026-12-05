@@ -26,6 +26,20 @@ PVR_TABLES = "fes_dreamcast_pvr_tables"
 GDROM = "fes_dreamcast_gdrom"
 AICA_TRACE = "fes_dreamcast_aica_trace"
 AICA_RTL = ("fes_aica_boot", "fes_aica_boot_io", "fes_aica_arm_boot")
+WAVE = "fes_dreamcast_wave_sdram"
+SDRAM_RTL = ("fes_sdram.v", "fes_sdram_de25.v")
+SDRAM_PHY = {
+    "phy_initialized": ("input", ""), "req_valid": ("output", ""), "req_write": ("output", ""),
+    "req_addr": ("output", "[22:0]"), "req_wdata": ("output", "[127:0]"), "req_be": ("output", "[15:0]"),
+    "req_ready": ("input", ""), "rd_valid": ("input", ""), "wr_ack": ("input", ""),
+    "phy_busy": ("input", ""), "rd_data": ("input", "[127:0]"),
+}
+SDRAM_PINS = {
+    "DRAM_CLK": ("output", ""), "DRAM_CKE": ("output", ""), "DRAM_ADDR": ("output", "[12:0]"),
+    "DRAM_BA": ("output", "[1:0]"), "DRAM_CS_n": ("output", "[1:0]"), "DRAM_RAS_n": ("output", ""),
+    "DRAM_CAS_n": ("output", ""), "DRAM_WE_n": ("output", ""), "DRAM_DQ": ("inout", "[15:0]"),
+    "DRAM_UDQM": ("output", ""), "DRAM_LDQM": ("output", ""),
+}
 MENU_CONTROLLER = "fes_dreamcast_menu_controller"
 SCANOUT = "fes_dreamcast_scanout"
 VIDEO_READ = "fes_dreamcast_video_read"
@@ -85,9 +99,11 @@ def instance(module, name, connections, parameters=""):
 
 
 def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, board_gdrom=False,
-                   menu_controller=False, native_aica=False):
+                   menu_controller=False, native_aica=False, aica_sdram=False):
     if native_aica and not board_gdrom:
         raise ValueError("The fabric AICA diagnostic needs the board GD-ROM endpoint")
+    if aica_sdram and not native_aica:
+        raise ValueError("The board SDRAM route needs fabric AICA")
     core = ports(RTL / "sh4" / (CORE + ".sv"))
     adapter = ports(HERE / (AXI + ".sv"))
     exposed_axi = {name: spec for name, spec in adapter.items() if name.startswith("axi_")}
@@ -96,6 +112,9 @@ def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, boa
     extras = {"memory_ready": ("input", ""), "vram_fault": ("output", ""), **exposed_axi}
     if board_loader:
         extras["memory_reset"] = ("input", "")
+    if aica_sdram:
+        extras.update(sdram_clk=("input", ""), sdram_reset=("input", ""))
+        extras.update({"sdram_" + name: spec for name, spec in SDRAM_PHY.items()})
     gdrom = ports(HERE / (GDROM + ".sv")) if board_gdrom else {}
     media = {"gdrom_" + name.removeprefix("host_"): spec
              for name, spec in gdrom.items() if name.startswith("host_")}
@@ -162,13 +181,18 @@ def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, boa
 """
     wave_ports = {name: "'0" for name in adapter if name.startswith("wave_") and adapter[name][0] == "input"}
     for name in ("wave_ready", "wave_rdata"):
-        wave_ports[name] = name if native_aica else "unused_" + name
+        wave_ports[name] = name if native_aica and not aica_sdram else "unused_" + name
         text += wire(wave_ports[name], adapter[name])
-    if native_aica:
+    if native_aica and not aica_sdram:
         for name, spec in adapter.items():
             if name in wave_ports and spec[0] == "input":
                 text += wire(name, spec)
                 wave_ports[name] = name
+    aica_ports = wave_ports
+    if aica_sdram:
+        aica_ports = {name: name for name in wave_ports}
+        for name in aica_ports:
+            text += wire(name, adapter[name])
     if board_gdrom:
         text = text.replace("""    assign ext_mem_valid = core_ext_mem_valid && !select_system && !select_disabled_ocr;
     assign core_ext_mem_ready = select_system ? system_ready : external_ready;
@@ -208,12 +232,50 @@ def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, boa
             text += wire(name, adapter[name])
         text += "    wire running;\n"
         machine_ports["reset"] = "reset || memory_reset || !memory_ready || !running"
+        loader_ready, loader_data = "memory_ready", "vram_rdata"
+        if aica_sdram:
+            # The loader's wave-clear token shares a logical namespace with
+            # the old adapter, not its physical Bank B backing. Keep the
+            # selected target through completion, after Avalon drops valid.
+            text += """
+    wire loader_sdram = loader_word[24:21] == 4'b0110;
+    wire sdram_initialized, sdram_idle, sdram_started, sdram_done;
+    wire [31:0] sdram_rdata;
+    wire select_sdram_loader = loader_valid && loader_sdram;
+    reg sdram_loader_owner;
+    always @(posedge clk)
+        if (reset) sdram_loader_owner <= 0;
+        else if (sdram_started) sdram_loader_owner <= select_sdram_loader;
+    assign wave_ready = sdram_done && !sdram_loader_owner;
+    assign wave_rdata = sdram_rdata;
+    wire boot_memory_ready = memory_ready && sdram_initialized;
+"""
+            text += instance(WAVE, "wave_memory", {
+                "clk": "clk", "reset": "reset", "sdram_clk": "sdram_clk", "sdram_reset": "sdram_reset",
+                "valid": "select_sdram_loader || wave_valid",
+                "write": "select_sdram_loader ? loader_write : wave_write",
+                "word_address": "select_sdram_loader ? loader_word[20:2] : wave_word",
+                "mask": "select_sdram_loader ? loader_mask : wave_mask",
+                "wdata": "select_sdram_loader ? loader_wdata : wave_wdata",
+                "started": "sdram_started", "done": "sdram_done", "idle": "sdram_idle",
+                "initialized": "sdram_initialized", "rdata": "sdram_rdata",
+                **{name: "sdram_" + name for name in SDRAM_PHY},
+            })
+            loader_ports["loader_valid"] = "loader_valid && !loader_sdram"
+            loader_memory.update(
+                memory_started="loader_started || (sdram_started && select_sdram_loader)",
+                memory_done="loader_ready || (sdram_done && sdram_loader_owner)",
+                memory_idle="idle && sdram_idle",
+            )
+            loader_ready = "boot_memory_ready"
+            loader_data = "sdram_loader_owner && sdram_done ? sdram_rdata : vram_rdata"
+            machine_ports["reset"] = "reset || memory_reset || !boot_memory_ready || !running"
         text += instance(LOADER, "boot_loader", {
             "clk": "clk", "reset": "reset", "memory_reset": "memory_reset",
-            "memory_ready": "memory_ready", "memory_fault": "vram_fault",
+            "memory_ready": loader_ready, "memory_fault": "vram_fault",
             "fb_control": "pvr_fb_read_control", "fb_size": "pvr_fb_read_size",
             "fb_address": "pvr_fb_read_address", "fb_field": "pvr_field_number",
-            "running": "running", "memory_rdata": "vram_rdata", **loader_memory,
+            "running": "running", "memory_rdata": loader_data, **loader_memory,
             **{name: name for name in host},
         }, " #(.CLEAR_WAVE(1))" if native_aica else "")
     else:
@@ -266,7 +328,7 @@ def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, boa
                 "g2_selected": "aica_selected", "g2_ready": "aica_ready", "g2_rdata": "aica_rdata",
                 "main_irq": "aica_main_irq", "arm_reset": "aica_reset",
                 "arm_fault": "aica_fault", "arm_pc": "aica_pc", "arm_mailbox": "aica_mailbox",
-                "arm_fault_op": "aica_fault_op", **wave_ports,
+                "arm_fault_op": "aica_fault_op", **aica_ports,
             })
             machine_ports["holly_external_level"] = "holly_external_level | {2'b0, aica_main_irq, gd_irq[0]}"
             text += "    wire unused_aica_mailbox_irq = gd_irq[1];\n"
@@ -321,13 +383,15 @@ def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, boa
     return exposed_core, {**extras, **host, **media}
 
 
-def board_top(directory, core, extras, vendor, *, managed=False, live_video=False):
+def board_top(directory, core, extras, vendor, *, managed=False, live_video=False, aica_sdram=False):
     emif = ports(vendor["EMIF_Qsys/EMIF_Qsys_bb.v"])
     lpddr = dict(re.findall(r"\.(" + PREFIX + r"(?:mem|oct|ref_clk)\w*)\s*\(\s*(LPDDR4B_\w+)\s*\)",
                             vendor["golden_top.v"]))
     if len(lpddr) != 12:
         raise ValueError("FPGA LPDDR4 port map changed")
     physical = {"CLOCK0_50": ("input", ""), **{pin: emif[name] for name, pin in lpddr.items()}}
+    if aica_sdram:
+        physical.update(SDRAM_PINS)
     outputs = {name: spec for name, spec in core.items() if spec[0] == "output"}
     outputs["vram_fault"] = ("output", "")
     virtual = {} if managed else outputs
@@ -393,6 +457,26 @@ def board_top(directory, core, extras, vendor, *, managed=False, live_video=Fals
         end
     end
 """
+    if aica_sdram:
+        text += """
+    wire wave_reset_n, dram_dq_oe;
+    wire [15:0] dram_dq_o;
+    assign DRAM_DQ = dram_dq_oe ? dram_dq_o : 16'bz;
+    fes_de25_top_reset wave_reset (
+        .clk(CLOCK0_50), .ninit_done(ninit_done), .pll_locked(pll_locked), .reset_n(wave_reset_n)
+    );
+"""
+        for name, spec in SDRAM_PHY.items():
+            text += wire("sdram_" + name, spec)
+        text += instance("fes_sdram_de25", "wave_phy", {
+            "clk": "CLOCK0_50", "reset": "!wave_reset_n", "ready": "sdram_phy_initialized",
+            **{name: "sdram_" + name for name in SDRAM_PHY if name not in ("phy_initialized", "phy_busy")},
+            "stop": "1'b0", "busy": "sdram_phy_busy",
+            **{role: "DRAM_" + pin for role, pin in (
+                ("dram_clk", "CLK"), ("dram_cke", "CKE"), ("dram_addr", "ADDR"), ("dram_ba", "BA"),
+                ("dram_cs_n", "CS_n"), ("dram_ras_n", "RAS_n"), ("dram_cas_n", "CAS_n"), ("dram_we_n", "WE_n"))},
+            "dram_dqm": "{DRAM_UDQM, DRAM_LDQM}", "dq_i": "DRAM_DQ", "dq_o": "dram_dq_o", "dq_oe": "dram_dq_oe",
+        }, " #(.CLK_PS(20000), .BURST(8))")
     for name, spec in extras.items():
         if name.startswith(("axi_", "host_")):
             text += wire(name, spec)
@@ -419,6 +503,8 @@ def board_top(directory, core, extras, vendor, *, managed=False, live_video=Fals
         "peripheral_tick": "peripheral_tick", "watchdog_tick": "peripheral_tick",
         "reset": "!fabric_reset_n",
         "memory_ready": "memory_ready", "memory_reset": "!controller_sync[1]",
+        **({"sdram_clk": "CLOCK0_50", "sdram_reset": "!wave_reset_n",
+            **{"sdram_" + name: "sdram_" + name for name in SDRAM_PHY}} if aica_sdram else {}),
         **{name: name for name in virtual},
         **{name: name for name in extras if name.startswith(("axi_", "host_", "gdrom_"))},
     })
@@ -500,7 +586,8 @@ def field_for_lite(name, prefix):
     return name.removeprefix(prefix) not in {"clock_clk", "reset_n_reset_n"}
 
 
-def prepare(directory, archive, *, managed=False, board_gdrom=False, live_video=False, native_aica=False):
+def prepare(directory, archive, *, managed=False, board_gdrom=False, live_video=False, native_aica=False,
+            aica_sdram=False):
     ramtest = load(HERE.parent / "ramtest/build.py", "de25_ramtest_tools")
     hps = load(HERE.parent / "hps/build.py", "de25_hps_tools")
     display = load(HERE.parent / "display/build.py", "de25_display_tools")
@@ -508,7 +595,7 @@ def prepare(directory, archive, *, managed=False, board_gdrom=False, live_video=
         raise ValueError("Vendor archive differs from the locked DE25 reference")
     core, extras = prepare_system(directory, GDROM_RTC if board_gdrom else 0,
                                   board_loader=True, board_gdrom=board_gdrom, menu_controller=board_gdrom,
-                                  native_aica=native_aica)
+                                  native_aica=native_aica, aica_sdram=aica_sdram)
     with ZipFile(archive) as source:
         vendor_bytes = {name: source.read(ramtest.VENDOR_PREFIX + name) for name in (
             *ramtest.VENDOR_FILES, "golden_top.qsf", "EMIF_Qsys/EMIF_Qsys_bb.v", "agilex_reset_release.ip")}
@@ -548,7 +635,7 @@ def prepare(directory, archive, *, managed=False, board_gdrom=False, live_video=
     (directory / "prepare-emif.tcl").write_text(script)
     shutil.copyfile(HERE / "loader-jtag.tcl", directory / "loader-jtag.tcl")
     physical, virtual, media = board_top(directory, core, extras, {key: data.decode() for key, data in vendor_bytes.items()},
-                                  managed=managed, live_video=live_video)
+                                  managed=managed, live_video=live_video, aica_sdram=aica_sdram)
     files = [PROJECT + ".sv", SYSTEM + ".sv", AXI + ".sv", LOADER + ".sv", PVR_TABLES + ".sv",
              "fes_dreamcast_flash.sv", "fes_de25_top_reset.v", "axil_driver_calibration.sv"]
     if board_gdrom:
@@ -566,6 +653,12 @@ def prepare(directory, archive, *, managed=False, board_gdrom=False, live_video=
             name = module + ".sv"
             files.append(name)
             shutil.copyfile(RTL / "sh4" / name, directory / name)
+    if aica_sdram:
+        name = WAVE + ".sv"
+        files.extend((name, *SDRAM_RTL))
+        shutil.copyfile(HERE / name, directory / name)
+        for name in SDRAM_RTL:
+            shutil.copyfile(RTL / "sdram" / name, directory / name)
     shutil.copyfile(HERE / "fes_dreamcast_flash.sv", directory / "fes_dreamcast_flash.sv")
     shutil.copyfile(HERE / (AXI + ".sv"), directory / (AXI + ".sv"))
     shutil.copyfile(HERE / (LOADER + ".sv"), directory / (LOADER + ".sv"))
@@ -627,19 +720,23 @@ def main():
     parser.add_argument("--board-loader", action="store_true", help="Include the board loader in simulation")
     parser.add_argument("--board-gdrom", action="store_true", help="Simulate the board GD-ROM mailbox and boot loader")
     parser.add_argument("--native-aica", action="store_true", help="Simulate the fabric AICA boot endpoint")
+    parser.add_argument("--aica-sdram", action="store_true", help="Use the board SDRAM wave-memory route in simulation")
     parser.add_argument("--menu-controller", action="store_true", help="Use the physical shell's Maple endpoint in simulation")
     args = parser.parse_args()
     if args.menu_controller and (args.action != "sim" or not args.board_gdrom):
         parser.error("--menu-controller requires sim --board-gdrom")
     if args.native_aica and (args.action != "sim" or not args.board_gdrom):
         parser.error("--native-aica requires sim --board-gdrom")
+    if args.aica_sdram and not args.native_aica:
+        parser.error("--aica-sdram requires --native-aica")
     if not 0 <= args.rtc_power_on_seconds <= 0xffffffff:
         parser.error("--rtc-power-on-seconds must fit in 32 unsigned bits")
     output = args.output.resolve()
     if args.action == "sim":
         output.mkdir(parents=True, exist_ok=True)
         prepare_system(output, args.rtc_power_on_seconds, board_loader=args.board_loader or args.board_gdrom,
-                       board_gdrom=args.board_gdrom, menu_controller=args.menu_controller, native_aica=args.native_aica)
+                       board_gdrom=args.board_gdrom, menu_controller=args.menu_controller, native_aica=args.native_aica,
+                       aica_sdram=args.aica_sdram)
         return
     if args.board_gdrom:
         parser.error("--board-gdrom is only supported in simulation")

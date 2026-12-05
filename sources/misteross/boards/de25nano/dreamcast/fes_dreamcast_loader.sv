@@ -68,7 +68,8 @@ module fes_dreamcast_loader #(
             clear_status <= CLEAR_FAILED;
         end else if (clear_active) begin
             // Count successful responses. The optional wave clear follows
-            // main RAM but uses its separate physical region in bank B.
+            // main RAM. The board routes its separate aperture to the
+            // selected wave-memory controller.
             if (transfer == TRANSFER && memory_done) begin
                 if (clear_last) clear_status <= CLEARED;
                 else clear_offset <= clear_offset + 1'b1;

@@ -6,6 +6,7 @@ MANAGED_PACKAGE ?= 0
 MANAGED_SEED ?= 1
 MANAGED_GDROM ?= 0
 MANAGED_NATIVE_AICA ?= 0
+MANAGED_AICA_SDRAM ?= 0
 MANAGED_LIVE_VIDEO ?= 0
 HPS_CXX ?= aarch64-linux-g++
 VERILATOR ?= verilator
@@ -15,7 +16,7 @@ JOBS := ../../../scripts/quartus_jobs.py
 SH4 := ../../../cores/fes-common/rtl/sh4
 RUNTIME := $(abspath ../../../../libmister-runtime)
 
-.PHONY: project fit fit-managed sim readback-images test-readback test-loader test-wram-clear test-gdrom-mailbox test-aica-boot-io test-aica-boot test-live-video test-frameburst gdrom-hps
+.PHONY: project fit fit-managed sim readback-images test-readback test-loader test-wram-clear test-gdrom-mailbox test-aica-boot-io test-aica-boot test-aica-sdram test-live-video test-frameburst gdrom-hps
 project:
 	$(PYTHON) build.py project --output "$(BUILD)/project" --vendor-archive "$(VENDOR_ARCHIVE)"
 
@@ -35,6 +36,7 @@ fit-managed:
 		--vendor-archive "$(VENDOR_ARCHIVE)" --quartus-root "$(QUARTUS_ROOTDIR)" --seed "$(MANAGED_SEED)" \
 		$(if $(filter 1,$(MANAGED_PACKAGE)),--package) $(if $(filter 1,$(MANAGED_GDROM)),--gdrom) \
 		$(if $(filter 1,$(MANAGED_NATIVE_AICA)),--native-aica) \
+		$(if $(filter 1,$(MANAGED_AICA_SDRAM)),--aica-sdram) \
 		$(if $(filter 1,$(MANAGED_LIVE_VIDEO)),--live-video)
 
 test-frameburst:
@@ -76,6 +78,17 @@ test-aica-boot:
 		"$(SH4)/fes_aica_boot_io.sv" "$(SH4)/fes_aica_arm_boot.sv" "$(SH4)/fes_aica_boot.sv" \
 		"$(abspath aica_boot_test.cpp)"
 	"$(BUILD)/aica-boot/Vfes_aica_boot" $(if $(AICA_WAVE_IMAGE),"$(AICA_WAVE_IMAGE)")
+
+SDRAM := $(SH4)/../sdram
+SDRAM_SIM := $(SH4)/../../sim/sdram
+test-aica-sdram:
+	mkdir -p "$(BUILD)/aica-sdram"
+	$(VERILATOR) --binary --timing --timescale 1ps/1ps --assert -Wall -Wno-PINCONNECTEMPTY -Wno-BLKSEQ \
+		-Wno-WIDTHEXPAND -Wno-WIDTHTRUNC -Wno-UNUSEDSIGNAL --top-module fes_dreamcast_wave_sdram_tb \
+		--Mdir "$(BUILD)/aica-sdram" "$(SDRAM)/fes_sdram.v" "$(SDRAM)/fes_sdram_de25.v" \
+		"$(SDRAM_SIM)/fes_sdram_chip.v" "$(SDRAM_SIM)/fes_sdram_bench.v" \
+		fes_dreamcast_wave_sdram.sv fes_dreamcast_wave_sdram_tb.sv
+	"$(BUILD)/aica-sdram/Vfes_dreamcast_wave_sdram_tb"
 
 gdrom-hps:
 	mkdir -p "$(BUILD)"

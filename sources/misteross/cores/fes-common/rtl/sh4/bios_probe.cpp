@@ -125,6 +125,46 @@ class AxiMemory {
     std::vector<uint8_t>& flash_;
     std::vector<uint8_t>& ram_;
     std::vector<uint8_t> wave_ = std::vector<uint8_t>(FES_BIOS_NATIVE_AICA ? wave_size : 0);
+#if FES_BIOS_AICA_SDRAM
+    // Model the common controller's command/response port, not SDRAM pins.
+    // The focused board test uses the real controller and timing-checking chips.
+    bool sdram_clock_ = false, sdram_write_ = false;
+    unsigned sdram_edges_ = 0, sdram_left_ = 0;
+    std::array<uint32_t, 4> sdram_reply_{};
+
+    bool tick_sdram(BiosSystem& cpu) {
+        sdram_clock_ = !sdram_clock_;
+        if (sdram_clock_) {
+            ++sdram_edges_;
+            const bool busy = sdram_left_ != 0;
+            cpu.sdram_phy_initialized = sdram_edges_ >= 16;
+            cpu.sdram_req_ready = cpu.sdram_phy_initialized && !busy && sdram_edges_ % 5 != 0;
+            cpu.sdram_rd_valid = sdram_left_ == 1 && !sdram_write_;
+            cpu.sdram_wr_ack = sdram_left_ == 4 && sdram_write_;
+            cpu.sdram_phy_busy = busy;
+            for (unsigned i = 0; i < sdram_reply_.size(); ++i)
+                cpu.sdram_rd_data[i] = sdram_reply_[i];
+            cpu.eval();
+            if (busy) {
+                --sdram_left_;
+            } else if (cpu.sdram_req_ready && cpu.sdram_req_valid) {
+                const uint32_t offset = cpu.sdram_req_addr * 16;
+                if (offset > wave_size - 16) return false;
+                sdram_write_ = cpu.sdram_req_write;
+                sdram_left_ = 6;
+                sdram_reply_.fill(0);
+                for (unsigned i = 0; i < 16; ++i) {
+                    if (sdram_write_ && (cpu.sdram_req_be & (1u << i)))
+                        wave_[offset + i] = cpu.sdram_req_wdata[i / 4] >> (8 * (i % 4));
+                    sdram_reply_[i / 4] |= uint32_t(wave_[offset + i]) << (8 * (i % 4));
+                }
+            }
+        }
+        cpu.sdram_clk = sdram_clock_;
+        cpu.eval();
+        return true;
+    }
+#endif
     bool have_address_ = false, have_data_ = false;
     bool read_reply_ = false, write_reply_ = false;
     bool read_visible_ = false, write_visible_ = false;
@@ -142,6 +182,9 @@ public:
         a(have_address_, have_data_, read_reply_, write_reply_, read_visible_, write_visible_,
           write_beats_left_, write_last_, write_base_, write_mask_, write_line_, read_line_, bios_reads, flash_reads,
           ram_writes, highest_rom_word, payload_marker, wave_);
+#if FES_BIOS_AICA_SDRAM
+        a(sdram_clock_, sdram_write_, sdram_edges_, sdram_left_, sdram_reply_);
+#endif
     }
     AxiMemory(std::vector<uint8_t>& rom, std::vector<uint8_t>& flash, std::vector<uint8_t>& ram)
         : rom_(rom), flash_(flash), ram_(ram) {}
@@ -180,10 +223,13 @@ public:
             cpu.axi_rdata[word] = read_line_[word];
     }
 
-    bool accept(const BiosSystem& cpu, PvrMemory& vram) {
+    bool accept(BiosSystem& cpu, PvrMemory& vram) {
+#if FES_BIOS_AICA_SDRAM
+        if (!tick_sdram(cpu)) return false;
+#endif
         constexpr uint32_t aperture = 0x04000000, vram_size = 8 * 1024 * 1024;
         const auto wave_address = [](uint32_t base) {
-            return FES_BIOS_NATIVE_AICA && base >= wave_offset && base < wave_offset + wave_size;
+            return FES_BIOS_NATIVE_AICA && !FES_BIOS_AICA_SDRAM && base >= wave_offset && base < wave_offset + wave_size;
         };
         const auto valid_line = [&](uint32_t base) {
             return (base & 31) == 0 && (base < flash_offset + flash_size ||
@@ -347,7 +393,9 @@ bool test_board_loader(BiosSystem& cpu, AxiMemory& memory, uint64_t limit, uint6
 
     if (!matches(0, 0x44434c31) || !write(8, 0x52554e21) || !matches(4, 0))
         return false;
-    for (unsigned wait = 0; wait < 16; ++wait)
+    // Board SDRAM's initialization is independently synchronized into the
+    // loader clock. The model announces it after sixteen SDRAM edges.
+    for (unsigned wait = 0; wait < (FES_BIOS_AICA_SDRAM ? 40u : 16u); ++wait)
         if (!tick())
             return false;
     if (!matches(4, 1) || !write(scratch + 4, second_word))
@@ -649,6 +697,13 @@ int main(int argc, char** argv) {
     cpu.ext_mem_rvalid = 0;
     cpu.ext_mem_rdata = 0;
     cpu.eval();
+#if FES_BIOS_AICA_SDRAM
+    cpu.sdram_reset = 1;
+    cpu.sdram_clk = 1;
+    cpu.eval();
+    cpu.sdram_clk = 0;
+    cpu.sdram_reset = 0;
+#endif
     cpu.cpu_clk = 1;
     cpu.clk = 1;
     cpu.eval();

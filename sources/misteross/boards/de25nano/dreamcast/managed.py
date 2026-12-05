@@ -31,7 +31,8 @@ RESET_SDCS = (
 )
 
 
-def build_record(scanout, repository, revision, tools, execution, seed, gdrom=False, live_video=False, native_aica=False):
+def build_record(scanout, repository, revision, tools, execution, seed, gdrom=False, live_video=False,
+                 native_aica=False, aica_sdram=False):
     captured = scanout.capture(revision)
     fields = json.loads(menu.create_build_record(ROOT, repository, revision, tools, execution, captured))
     sh4 = dreamcast.RTL / "sh4"
@@ -43,6 +44,8 @@ def build_record(scanout, repository, revision, tools, execution, seed, gdrom=Fa
                     *(str(path.relative_to(ROOT)) for path in (*rtl_paths, core_qsf, sh4 / "fes_sh4_fsca.hex"))]
     if native_aica:
         source_roots.extend(str((sh4 / (name + ".sv")).relative_to(ROOT)) for name in dreamcast.AICA_RTL)
+    if aica_sdram:
+        source_roots.extend("cores/fes-common/rtl/sdram/" + name for name in dreamcast.SDRAM_RTL)
     roots, closure = menu.captured_source_closure(ROOT, source_roots, captured, RECIPE, menu.REVIEW_INPUTS)
     fields.update(recipe=RECIPE, recipe_sha256=closure[RECIPE], source_roots=roots, source_inputs=closure)
     fields["parameters"].update(diagnostic="dreamcast-lpddr4-readback", cpu_clock_hz=200000000,
@@ -52,7 +55,8 @@ def build_record(scanout, repository, revision, tools, execution, seed, gdrom=Fa
     if live_video:
         fields["parameters"]["dreamcast_video"] = "bank-b-rgb565-xrgb8888-720p-v2"
     if native_aica:
-        fields["parameters"]["dreamcast_aica"] = "fabric-arm-boot-bank-b-v1"
+        fields["parameters"]["dreamcast_aica"] = ("fabric-arm-boot-board-sdram-v1" if aica_sdram
+                                                 else "fabric-arm-boot-bank-b-v1")
     return encode_build_record(with_identities(fields, root=ROOT))
 
 
@@ -124,12 +128,12 @@ def verify_gdrom_route(project, hps):
 
 
 def prepare(scanout, output, archive, revision, seed, package_build_id=None, gdrom=False, live_video=False,
-            native_aica=False):
+            native_aica=False, aica_sdram=False):
     output.mkdir(parents=True, exist_ok=False)
     staging = output / "board-inputs"
     staging.mkdir()
     _, ports, media = dreamcast.prepare(staging, archive, managed=True, board_gdrom=gdrom, live_video=live_video,
-                                       native_aica=native_aica)
+                                       native_aica=native_aica, aica_sdram=aica_sdram)
     inputs = (staging / "inputs.json").read_bytes()
     build_id = package_build_id or hashlib.sha256(revision.encode() + inputs + str(seed).encode()).hexdigest()[:32]
     selected, combined, hps, display = scanout.prepare(
@@ -193,6 +197,9 @@ def prepare(scanout, output, archive, revision, seed, package_build_id=None, gdr
     if live_video:
         shutil.copyfile(dreamcast.HERE / "live-video.sdc", local / "live-video.sdc")
         assignments.append("set_global_assignment -name SDC_FILE dreamcast/live-video.sdc")
+    if aica_sdram:
+        shutil.copyfile(dreamcast.HERE / "aica-sdram.sdc", local / "aica-sdram.sdc")
+        assignments.append("set_global_assignment -name SDC_FILE dreamcast/aica-sdram.sdc")
     assignments.append("set_global_assignment -name SDC_FILE jtag.sdc")
     qsf_path.write_text(qsf + "\n" + "\n".join(assignments) + "\n")
     shutil.copyfile(local / "fes_sh4_fsca.hex", project / "fes_sh4_fsca.hex")
@@ -206,6 +213,8 @@ def prepare(scanout, output, archive, revision, seed, package_build_id=None, gdr
                             "host_access": "separate JTAG loader; managed HPS initiators unchanged"}
     if gdrom:
         receipt["dreamcast"]["gdrom_integration_sha256"] = hps.digest(project / "integrate-mailbox.tcl")
+    if aica_sdram:
+        receipt["dreamcast"]["aica_wave_memory"] = "2 MiB board SDRAM, 50 MHz, shared DE25 PHY"
     receipt_path.write_text(json.dumps(receipt, indent=2, sort_keys=True) + "\n")
     return scanout, selected, combined, hps, display, local
 
@@ -220,16 +229,16 @@ def build(args, scanout, archive, output):
         env = menu.execution_environment(Path(home), tools, license_file=args.license_file)
         execution = menu.execution_inputs(tools, env)
         record = build_record(scanout, repository, revision, identities, execution, args.seed, args.gdrom, args.live_video,
-                              args.native_aica)
+                              args.native_aica, args.aica_sdram)
         with menu.controlled_environment(env):
             scanout, selected, combined, hps, display, local = prepare(
                 scanout, output, archive, revision, args.seed, package_build_id=build_identity(record),
-                gdrom=args.gdrom, live_video=args.live_video, native_aica=args.native_aica)
+                gdrom=args.gdrom, live_video=args.live_video, native_aica=args.native_aica, aica_sdram=args.aica_sdram)
             if args.package:
                 # Reject stale exact wrapper bindings before spending a Pro slot
                 # on fitting. The fitted database is still checked at signoff.
                 signoff.verify_wrappers(local.parent, gdrom=args.gdrom, live_video=args.live_video,
-                                        native_aica=args.native_aica)
+                                        native_aica=args.native_aica, aica_sdram=args.aica_sdram)
             (output / "build-inputs.json").write_bytes(record)
             (output / "execution.json").write_text(json.dumps(execution, indent=2, sort_keys=True) + "\n")
             version = identities["quartus"].split(" sha256:")[0]
@@ -245,6 +254,8 @@ def build(args, scanout, archive, output):
             timing = menu.timing_evidence(selected)
             timing_path.write_text(json.dumps(timing, indent=2, sort_keys=True) + "\n")
             dreamcast_clocks = {f"dreamcast_guest|fabric_pll|machine_pll_outclk{index}" for index in (0, 1)}
+            if args.aica_sdram:
+                dreamcast_clocks.add("DRAM_CLK")
             measured = {(check["clock"], check["type"]) for check in timing["timing_checks"]}
             if not {(clock, kind) for clock in dreamcast_clocks for kind in ("Setup", "Hold")} <= measured:
                 raise ValueError("missing setup or hold for a Dreamcast clock; retained timing.json")
@@ -260,7 +271,7 @@ def build(args, scanout, archive, output):
             raise ValueError("managed Dreamcast timing/signoff did not admit a package; retained timing.json")
         if (menu.require_clean_source(ROOT, pinned_inputs=(RECIPE, menu.ABI)) != (repository, revision) or
                 build_record(scanout, repository, revision, identities, execution, args.seed, args.gdrom, args.live_video,
-                             args.native_aica) != record):
+                             args.native_aica, args.aica_sdram) != record):
             raise ValueError("Dreamcast build source changed during fitting")
         payload = output / "core.rbf"
         shutil.copyfile(selected / "combined/hps/linux-boot.core.rbf", payload)
@@ -282,12 +293,15 @@ def main():
     parser.add_argument("--package", action="store_true", help="Export a private volatile-load package after signoff")
     parser.add_argument("--gdrom", action="store_true", help="Add the private HPS read-only GD-ROM transport")
     parser.add_argument("--native-aica", action="store_true", help="Enable the fabric ARM/AICA boot endpoint")
+    parser.add_argument("--aica-sdram", action="store_true", help="Route the fabric AICA wave memory to board SDRAM")
     parser.add_argument("--live-video", action="store_true", help="Enable Bank B RGB565 live HDMI scanout")
     args = parser.parse_args()
     if args.live_video and not args.gdrom:
         parser.error("--live-video requires --gdrom for the guest display timing")
     if args.native_aica and not args.gdrom:
         parser.error("--native-aica requires --gdrom for the remaining G2 host devices")
+    if args.aica_sdram and not args.native_aica:
+        parser.error("--aica-sdram requires --native-aica")
     if not 1 <= args.seed < 2**31:
         parser.error("the fitter seed must be a positive 32-bit signed integer")
     scanout = menu.scanout(ROOT)
@@ -297,7 +311,7 @@ def main():
     else:
         revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=dreamcast.HERE, text=True).strip()
         prepare(scanout, output, archive, revision, args.seed, gdrom=args.gdrom, live_video=args.live_video,
-                native_aica=args.native_aica)
+                native_aica=args.native_aica, aica_sdram=args.aica_sdram)
 
 
 if __name__ == "__main__":

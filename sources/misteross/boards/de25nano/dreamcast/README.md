@@ -208,6 +208,23 @@ devices, but its AICA interpreter and timer loop are disabled in this mode.
 This path does not implement Thumb, synthesis, mixing or the AICA effects DSP.
 `--boot-trace` reads the fabric ARM PC, fault and wave mailbox for this profile.
 
+For the separate board-SDRAM comparison, add `MANAGED_AICA_SDRAM=1`, or
+`--aica-sdram` to the managed producer with `--native-aica`. Only the 2 MiB
+AICA wave aperture moves. SH-4 main RAM, firmware and Holly VRAM remain on
+FPGA LPDDR4 Bank B. AICA and G2 still share one ordered wave-memory port.
+The loader clears main RAM and then clears wave RAM on its new bus before
+releasing the guest. The SDRAM path retains the same 16-line wave read cache.
+Each miss fills one line in two BL8 commands using the shared DE25 PHY at
+50 MHz. Word writes carry four byte strobes and acknowledge after the
+controller drains the burst. The request, response, and output-pin timing
+remain checked at all fitted corners.
+
+`make test-aica-sdram` drives that path through the real shared controller
+and SDRAM pin models. `BIOS_AICA_SDRAM=1` selects the same bridge with the
+controller's command port modeled in the complete DE25 BIOS simulation.
+This option is a private comparison build, not a catalog or compatibility
+change.
+
 `make test-aica-boot-io` checks timer counts and both interrupt interfaces
 against the corrected headless model, including reset, IRQ latch/acknowledge
 and a host-service gap. `make test-aica-boot` runs a synthetic ARM driver
