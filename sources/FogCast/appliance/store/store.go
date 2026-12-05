@@ -25,7 +25,16 @@ const DefaultRoot = "/media/fat/fogcast/releases"
 // BootFallbackFilename names the optional fallback record beside boot.json.
 const BootFallbackFilename = "boot-fallback.json"
 
+// KeptImagesFilename names the checksummed sidecar listing pinned release hashes.
+const KeptImagesFilename = "kept.json"
+
 var ErrCorruptState = errors.New("release selection state is corrupt; factory fallback only")
+
+var ErrCorruptKeptImages = errors.New("kept release list is corrupt")
+
+var ErrImageNotFound = errors.New("release image not found")
+
+var ErrImageProtected = errors.New("release image is protected")
 
 var ErrBusy = errors.New("release trial or pending activation already exists")
 
@@ -85,14 +94,16 @@ type Store struct {
 }
 
 type Status struct {
-	ConfirmedBootID string `json:"confirmed_boot_id,omitempty"`
-	ConfirmedImage  string `json:"confirmed_image,omitempty"`
-	Good            string `json:"good"`
-	Previous        string `json:"previous,omitempty"`
-	Pending         string `json:"pending,omitempty"`
-	TrialBootID     string `json:"trial_boot_id,omitempty"`
-	TrialImage      string `json:"trial_image,omitempty"`
-	Corrupt         bool   `json:"corrupt"`
+	ConfirmedBootID   string   `json:"confirmed_boot_id,omitempty"`
+	ConfirmedImage    string   `json:"confirmed_image,omitempty"`
+	Good              string   `json:"good"`
+	Previous          string   `json:"previous,omitempty"`
+	Pending           string   `json:"pending,omitempty"`
+	TrialBootID       string   `json:"trial_boot_id,omitempty"`
+	TrialImage        string   `json:"trial_image,omitempty"`
+	Corrupt           bool     `json:"corrupt"`
+	KeptImages        []string `json:"kept_images,omitempty"`
+	KeptImagesCorrupt bool     `json:"kept_images_corrupt,omitempty"`
 }
 
 type Selection struct {
@@ -384,7 +395,23 @@ func (s *Store) StatusContext(ctx context.Context) (Status, error) {
 	if st.ConfirmedImage != "" {
 		confirmedBootID = st.BootID
 	}
-	return Status{ConfirmedBootID: confirmedBootID, ConfirmedImage: st.ConfirmedImage, Good: st.Good, Previous: st.Previous, Pending: st.Pending, TrialBootID: trialBootID(st), TrialImage: st.TrialImage, Corrupt: corrupt}, e
+	kept, keptCorrupt, keptErr := s.readKeptImages()
+	if keptErr != nil || keptCorrupt {
+		kept = nil
+		keptCorrupt = true
+	}
+	return Status{
+		ConfirmedBootID:   confirmedBootID,
+		ConfirmedImage:    st.ConfirmedImage,
+		Good:              st.Good,
+		Previous:          st.Previous,
+		Pending:           st.Pending,
+		TrialBootID:       trialBootID(st),
+		TrialImage:        st.TrialImage,
+		Corrupt:           corrupt,
+		KeptImages:        kept,
+		KeptImagesCorrupt: keptCorrupt,
+	}, e
 }
 
 func trialBootID(st diskState) string {

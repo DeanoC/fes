@@ -728,6 +728,11 @@ compiled-in absolute prefix and is consumed in place; its ready manifest
 authenticates the complete install/support-file closure, internal links, and
 evidence before any tool path is used.
 
+The registered DE25 pc386 Quartus producer uses the pc386 lock's GPU-off
+(`OFF`) slot because it runs only locked Yosys before Quartus place and route.
+HIP and CUDA remain explicit slot choices for pc386 netlist and nextpnr users;
+the DE25 seal wrapper does not infer a GPU backend from the host.
+
 For a direct `toolchain_cache.request_from_environment` request, the GPU
 router is chosen from the explicit `gpu_router` argument, then
 `FES_TOOLCHAIN_GPU_ROUTER`, then `OFF`. Core producers can pass their chosen

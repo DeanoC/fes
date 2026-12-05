@@ -17,20 +17,22 @@ import (
 )
 
 type ApplianceStatus struct {
-	Board         string `json:"board,omitempty"`
-	BootID        string `json:"boot_id"`
-	ImageSHA256   string `json:"image_sha256"`
-	Trial         bool   `json:"trial"`
-	RawIdleReady  bool   `json:"raw_idle_ready"`
-	Good          string `json:"good"`
-	Previous      string `json:"previous"`
-	Pending       string `json:"pending"`
-	TrialBootID   string `json:"trial_boot_id"`
-	TrialImage    string `json:"trial_image"`
-	Corrupt       bool   `json:"corrupt"`
-	FatIdleSHA256 string `json:"fat_idle_sha256,omitempty"`
-	IdleSHA256    string `json:"idle_sha256,omitempty"`
-	SplashWarning string `json:"splash_warning,omitempty"`
+	Board             string   `json:"board,omitempty"`
+	BootID            string   `json:"boot_id"`
+	ImageSHA256       string   `json:"image_sha256"`
+	Trial             bool     `json:"trial"`
+	RawIdleReady      bool     `json:"raw_idle_ready"`
+	Good              string   `json:"good"`
+	Previous          string   `json:"previous"`
+	Pending           string   `json:"pending"`
+	TrialBootID       string   `json:"trial_boot_id"`
+	TrialImage        string   `json:"trial_image"`
+	Corrupt           bool     `json:"corrupt"`
+	KeptImages        []string `json:"kept_images,omitempty"`
+	KeptImagesCorrupt bool     `json:"kept_images_corrupt,omitempty"`
+	FatIdleSHA256     string   `json:"fat_idle_sha256,omitempty"`
+	IdleSHA256        string   `json:"idle_sha256,omitempty"`
+	SplashWarning     string   `json:"splash_warning,omitempty"`
 }
 
 const (
@@ -50,6 +52,13 @@ func (c *Client) ApplianceCapacity(ctx context.Context, m appliance.Manifest) (a
 	return c.applianceCapacityForBoard(ctx, m, appliance.Board)
 }
 
+func isHTTPNotFound(err error) bool {
+	var apiErr *protocol.APIError
+	var statusErr *httpStatusError
+	return errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusNotFound ||
+		errors.As(err, &statusErr) && statusErr.status == http.StatusNotFound
+}
+
 func (c *Client) applianceCapacityForBoard(ctx context.Context, m appliance.Manifest, board string) (appliance.Capacity, error) {
 	if err := m.ValidateForBoard(board); err != nil {
 		return appliance.Capacity{}, err
@@ -57,10 +66,7 @@ func (c *Client) applianceCapacityForBoard(ctx context.Context, m appliance.Mani
 	q := url.Values{"image_sha256": {m.ImageSHA256}, "image_size": {fmt.Sprint(m.ImageSize)}}
 	var capacity appliance.Capacity
 	if err := c.doJSONQuery(ctx, http.MethodGet, "/v1/update/capacity", q, nil, &capacity); err != nil {
-		var apiErr *protocol.APIError
-		var statusErr *httpStatusError
-		if errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusNotFound ||
-			errors.As(err, &statusErr) && statusErr.status == http.StatusNotFound {
+		if isHTTPNotFound(err) {
 			return capacity, fmt.Errorf("kit software does not provide release capacity; update the kit software first: %w", err)
 		}
 		return capacity, fmt.Errorf("check release capacity: %w", err)
@@ -70,6 +76,66 @@ func (c *Client) applianceCapacityForBoard(ctx context.Context, m appliance.Mani
 		return appliance.Capacity{}, errors.New("invalid release capacity response")
 	}
 	return capacity, nil
+}
+
+// ApplianceImages lists published images in the kit release store.
+func (c *Client) ApplianceImages(ctx context.Context) (appliance.StoredImages, error) {
+	var images appliance.StoredImages
+	if err := c.doJSON(ctx, http.MethodGet, "/v1/update/images", nil, &images); err != nil {
+		if isHTTPNotFound(err) {
+			return images, fmt.Errorf("kit software does not provide release image listing; update the kit software first: %w", err)
+		}
+		return images, err
+	}
+	if images.Images == nil {
+		images.Images = []appliance.StoredImage{}
+	}
+	return images, nil
+}
+
+// InspectApplianceImages resolves the target endpoint and lists stored images.
+func (c *Client) InspectApplianceImages(ctx context.Context, targetID string, resolve ResolveAppliance) (appliance.StoredImages, error) {
+	if _, err := c.InspectAppliance(ctx, targetID, resolve); err != nil {
+		return appliance.StoredImages{}, err
+	}
+	return c.ApplianceImages(ctx)
+}
+
+func (c *Client) mutateApplianceImage(ctx context.Context, targetID, path, actionName, image string, resolve ResolveAppliance) (ApplianceStatus, error) {
+	if !appliance.ValidHash(image) {
+		return ApplianceStatus{}, errors.New("image must be a 64-character lowercase SHA-256")
+	}
+	before, err := c.applianceBefore(ctx, targetID, resolve)
+	if err != nil {
+		return before, err
+	}
+	var updated ApplianceStatus
+	if err = c.doJSON(ctx, http.MethodPost, path, map[string]string{"image_sha256": image}, &updated); err != nil {
+		if isHTTPNotFound(err) {
+			var apiErr *protocol.APIError
+			if errors.As(err, &apiErr) && apiErr.Code == "UPDATE_NOT_FOUND" {
+				return before, err
+			}
+			return before, fmt.Errorf("kit software does not provide release %s; update the kit software first: %w", actionName, err)
+		}
+		return before, err
+	}
+	return updated, nil
+}
+
+// KeepApplianceImage pins an existing image in the kit release store.
+func (c *Client) KeepApplianceImage(ctx context.Context, targetID, image string, resolve ResolveAppliance) (ApplianceStatus, error) {
+	return c.mutateApplianceImage(ctx, targetID, "/v1/update/keep", "keep", image, resolve)
+}
+
+// UnkeepApplianceImage removes an image pin from the kit release store.
+func (c *Client) UnkeepApplianceImage(ctx context.Context, targetID, image string, resolve ResolveAppliance) (ApplianceStatus, error) {
+	return c.mutateApplianceImage(ctx, targetID, "/v1/update/unkeep", "unkeep", image, resolve)
+}
+
+// DeleteApplianceImage deletes an unprotected image from the kit release store.
+func (c *Client) DeleteApplianceImage(ctx context.Context, targetID, image string, resolve ResolveAppliance) (ApplianceStatus, error) {
+	return c.mutateApplianceImage(ctx, targetID, "/v1/update/delete", "delete", image, resolve)
 }
 func (c *Client) StageAppliance(ctx context.Context, m appliance.Manifest, content io.Reader) error {
 	return c.StageApplianceForBoard(ctx, m, content, appliance.Board)

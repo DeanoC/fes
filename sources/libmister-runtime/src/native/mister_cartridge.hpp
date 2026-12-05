@@ -38,6 +38,7 @@ constexpr std::size_t kGbaRetailRomBytes = 8u << 20;
 constexpr std::size_t kGbaFlashRomBytes = 16u << 20;
 constexpr std::size_t kGbaBackupBytes = 32u << 10;
 constexpr std::size_t kGbaFlashBytes = 128u << 10;
+constexpr std::size_t kGbaEepromBytes = 8u << 10;
 std::size_t GbaBackupSize(const std::vector<std::uint8_t>& rom);
 
 class MisterCartridgeDriver final : public CoreDriver {
