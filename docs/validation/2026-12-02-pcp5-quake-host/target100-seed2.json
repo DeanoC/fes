@@ -14,7 +14,14 @@
   "resources": {
     "alms": {
       "used": 43333.7,
-      "available": 46800
+      "available": 46800,
+      "inclusive_hierarchy_estimates": {
+        "pc386_system": 36387.1,
+        "pcp5_at_cpu": 27847.6,
+        "pcp5_boot16": 10062.8,
+        "pcp5_fp": 8093.3,
+        "pcp5_uv": 3422.5
+      }
     },
     "m20ks": {
       "used": 130,
@@ -60,6 +67,7 @@
   "retained_evidence": {
     "directory": "/home/deano/fes/out/cache/pcp5-100/cloud-seed2-166d2f9b0cdd",
     "sha256": {
+      "golden_top.fit.rpt": "a24b64c8335a1018b3337a02e18681625b589b77efdb4aa527720f76ba333912",
       "golden_top.fit.summary": "1cb051699465060f23f3802c39c941f4984c95b3ba0dd52309072f445c0c88db",
       "golden_top.sta.rpt": "0ee1003a01dd2641d13d8f571e7fff68299dad8df65f3becb589a702abdfa064",
       "golden_top.sta.summary": "3c0f5abf608953c165399a45a566e7fa90520e66f5115dabedd0bfd5b38da607",
