@@ -48,13 +48,14 @@ local C = M.colors
 local GROUNDS = { "#7097A8", "#9690B5", "#E08A63", "#8DB07A", "#D9B45A", "#6E8F80" }
 M.grounds = GROUNDS
 
--- The default families, in order, with their placeholder marks (#1351 replaces
--- them with icons). Family ids are systems.lua's.
+-- The default families, in order. The four v1 families use original hardware
+-- icons embedded under stdlib/icons (#1351); other families use a fallback mark.
+-- Family ids are systems.lua's.
 local DEFAULTS = {
-  { id = "zx81", mark = "ZX81", short = "ZX81", ground = "#7097A8" },
-  { id = "spectrum", mark = "ZX", short = "Spectrum", ground = "#9690B5" },
-  { id = "fes.atari-st", mark = "ST", short = "Atari ST", ground = "#8DB07A" },
-  { id = "fes.c64", mark = "64", short = "C64", ground = "#E08A63" },
+  { id = "zx81", mark = "ZX81", short = "ZX81", ground = "#7097A8", icon = "icons/zx81.png" },
+  { id = "spectrum", mark = "ZX", short = "Spectrum", ground = "#9690B5", icon = "icons/spectrum.png" },
+  { id = "fes.atari-st", mark = "ST", short = "Atari ST", ground = "#8DB07A", icon = "icons/atari-st.png" },
+  { id = "fes.c64", mark = "64", short = "C64", ground = "#E08A63", icon = "icons/c64.png" },
   { id = "fes.pcxt-dos", mark = "XT", short = "PC/XT", ground = "#D9B45A" },
   { id = "fes.pc386", mark = "386", short = "PC 386", ground = "#6E8F80" },
 }
@@ -250,6 +251,22 @@ function M.details(f)
   return lines
 end
 
+local function blocked_copy(reason)
+  if reason == "Needs a video part" then
+    return "Display setup incomplete", "Check the video setup in Details."
+  end
+  if reason == "Can't check this kit" then
+    return "Can't check this kit", "Wait for the kit to answer, or check Settings."
+  end
+  if reason == "Too many systems to check" then
+    return "Too many systems to check", "The library returned too many entries to check here."
+  end
+  if reason == "In use" then
+    return "In use", "Someone else is playing on this machine."
+  end
+  return reason or "Can't start here", "Open it or view Details for more."
+end
+
 -- The tile's shared state chip and its detail line.
 function M.tile(f)
   local state, reason = M.state(f)
@@ -257,7 +274,8 @@ function M.tile(f)
   if state == "ready" then return "Ready", M.games(f) or "" end
   if state == "firmware" then return "Unavailable", "Add your ROM files" end
   if state == "missing" then return "Unavailable", "Not on this kit" end
-  return "Unavailable", reason or "Can't start here"
+  local line = blocked_copy(reason)
+  return "Unavailable", line
 end
 
 -- Publishes the family as Home's hero destination.
@@ -266,20 +284,24 @@ function M.publish(f)
   local availability, headline, explain, needs = "unavailable", "", "", ""
   if state == "checking" then
     availability = "checking"
+    headline = "Checking what's on this kit…"
   elseif state == "ready" then
     availability = "ready"
     headline = M.games(f) or "Ready to open"
-    explain = headline == "No games yet" and "Open it to choose a model." or "Open it to choose a model and a game."
+    if headline == "No games yet" then
+      explain = #f.variants == 1 and "Open it to start, or add games in Settings." or "Open it to choose a model, or add games in Settings."
+    else
+      explain = "Open it to choose a model and a game."
+    end
   elseif state == "firmware" then
     headline = "Add your " .. f.label .. " ROM files to play"
-    explain = "Open it to set up its firmware."
+    explain = "Open it to see which ROM files to add and where they go."
     needs = "firmware"
   elseif state == "missing" then
     headline = "Not installed on this kit"
     explain = "This kit's software doesn't include it."
   else
-    headline = reason or "Can't start here"
-    explain = "Open it for details."
+    headline, explain = blocked_copy(reason)
   end
   local machine = machines and machines[core_id]
   destination.set{
@@ -656,15 +678,62 @@ function M.keyboard(x, y, w, h, key, ground)
   gfx.rect(bar[1], bar[2], bar[3], bar[4], ground)
 end
 
--- A family's placeholder mark: its ground, its short mark and a keyboard.
--- The name is always text outside the mark.
+local loaded_icons = {}
+local function icon_handle(path)
+  if not path or path == "" or not image or not image.stdlib then return nil end
+  local cached = loaded_icons[path]
+  if cached == nil then
+    local handle = image.stdlib(path)
+    loaded_icons[path] = handle or false
+    cached = loaded_icons[path]
+  end
+  if not cached or not cached.ready or cached.err then return nil end
+  return cached
+end
+
+function M.icon(f)
+  return icon_handle(f and f.art and f.art.icon)
+end
+
+function M.icon_for(core_id)
+  local family = systems.family_by_core[core_id or ""]
+  if not family then return nil end
+  for _, f in ipairs(list) do
+    if f.id == family.id then return M.icon(f) end
+  end
+  return nil
+end
+
+local function draw_icon(f, im, x, y, w, h, pad_frac)
+  gfx.rect(x, y, w, h, f.art.ground)
+  local pad_x = w * pad_frac
+  local pad_y = h * pad_frac
+  local bw = math.max(1, w - pad_x * 2)
+  local bh = math.max(1, h - pad_y * 2)
+  local iw, ih = im.w, im.h
+  if iw <= 0 or ih <= 0 then return end
+  local s = math.min(bw / iw, bh / ih)
+  local dw, dh = iw * s, ih * s
+  gfx.image(im, x + (w - dw) / 2, y + (h - dh) / 2, dw, dh)
+end
+
+-- High-contrast dark ink for fallback monograms across light motif grounds.
+local FALLBACK_INK = "#141918"
+
+-- A family's mark: its original hardware icon when present, or its ground,
+-- high-contrast short mark, and keyboard motif for fallback families.
 function M.mark(f, x, y, w, h)
+  local im = M.icon(f)
+  if im then
+    draw_icon(f, im, x, y, w, h, 0.08)
+    return
+  end
   local art = f.art
   gfx.rect(x, y, w, h, art.ground)
   local size = math.max(14, math.min(math.floor(h * 0.30), math.floor(w / (#art.mark * 0.62 + 0.5))))
   local tw, th = M.measure(art.mark, size, true)
   local ty = y + h * 0.06
-  M.text(art.mark, x + (w - tw) / 2, ty, size, true, C.on_accent)
+  M.text(art.mark, x + (w - tw) / 2, ty, size, true, FALLBACK_INK)
   local ky = ty + th + h * 0.06
   local kh = math.min(h * 0.32, y + h - ky - h * 0.08)
   if kh < 8 then return end
@@ -672,16 +741,19 @@ function M.mark(f, x, y, w, h)
   M.keyboard(x + (w - kw) / 2, ky, kw, kh, C.surface, art.ground)
 end
 
--- A family's mark without the keyboard: its ground and its short mark,
--- no smaller than min_size (20 when omitted). Welcome's overview and Home's
--- compact tiles use it: the keyboard is many tiny rects, which makes a first
--- uncached frame expensive on the kit's Cortex-A9 and is unreadable small.
+-- A family's mark for smaller cards and compact rows: its original hardware
+-- icon when present, or high-contrast short mark on the family ground.
 function M.plain_mark(f, x, y, w, h, min_size)
+  local im = M.icon(f)
+  if im then
+    draw_icon(f, im, x, y, w, h, 0.06)
+    return
+  end
   local art = f.art
   gfx.rect(x, y, w, h, art.ground)
   local size = math.max(min_size or 20, math.min(math.floor(h * 0.55), math.floor(w / (#art.mark * 0.62 + 0.5))))
   local tw, th = M.measure(art.mark, size, true)
-  M.text(art.mark, x + (w - tw) / 2, y + (h - th) / 2, size, true, C.on_accent)
+  M.text(art.mark, x + (w - tw) / 2, y + (h - th) / 2, size, true, FALLBACK_INK)
 end
 
 -- The shared state chip: Ready filled, Unavailable a raised plate with a
