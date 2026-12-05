@@ -1488,7 +1488,7 @@ Altera and sold by Altera or its authorized distributors.-->
         <ipxact:parameter parameterId="gui_phase_shift2" type="real">
           <ipxact:name>gui_phase_shift2</ipxact:name>
           <ipxact:displayName>Desired Phase Shift</ipxact:displayName>
-          <ipxact:value>9574.0</ipxact:value>
+          <ipxact:value>11609.0</ipxact:value>
         </ipxact:parameter>
         <ipxact:parameter parameterId="gui_phase_shift3" type="real">
           <ipxact:name>gui_phase_shift3</ipxact:name>
@@ -1912,7 +1912,7 @@ Altera and sold by Altera or its authorized distributors.-->
         <altera:port_mapping altera:name="rst" altera:internal="rst"></altera:port_mapping>
       </altera:interface_mapping>
     </altera:altera_interface_boundary>
-    <altera:altera_has_warnings>true</altera:altera_has_warnings>
+    <altera:altera_has_warnings>false</altera:altera_has_warnings>
     <altera:altera_has_errors>false</altera:altera_has_errors>
   </ipxact:vendorExtensions>
 </ipxact:component>

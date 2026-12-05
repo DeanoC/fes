@@ -46,7 +46,7 @@ MODEL_CLOCKS = {
               "read_sample_ps": 21183, "capture_ps": 11609,
               "audio_mhz": "12.287582",
               "pll_ip": "machine_pll_sdram.ip",
-              "pll_ip_sha256": "4f4f6a747e4d81e2a93be96687ec149e1e6d08d2d90be0857f11cd665ea2b159",
+              "pll_ip_sha256": "3b72fec2707112bba1cac94ffe00704c9eae524906d1466e7d4a1607f72c4771",
               "pll_outputs": PLL_OUTPUTS, "parent_sha256": PARENT_SHA256},
     # R100c2, with the PC/XT's audio master.
     "sdram100c2": {"hz": 100000000, "mhz": "100.0", "clk_ps": 10000, "cas": 2,
@@ -60,7 +60,7 @@ MODEL_CLOCKS = {
                    "read_sample_ps": 15583, "capture_ps": 583,
                    "audio_mhz": "12.295082",
                    "pll_ip": "machine_pll_sdram100c3.ip",
-                   "pll_ip_sha256": "361f37ec7a7a6adb880a8c1add6460a570599b7c371a907abf85b246177b4c2c",
+                   "pll_ip_sha256": "ff639724484290617b3369a6cab7fab3b93da216f6d4ca9411cba022dac4b475",
                    "pll_outputs": PLL_OUTPUTS, "parent_sha256": PARENT_SHA256},
     # R133c3.
     "sdram133c3": {"hz": 133333333, "mhz": "133.333333", "clk_ps": 7500, "cas": 3,
