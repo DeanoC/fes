@@ -671,12 +671,13 @@ def run_machine(testbench: Path, suite: str, arguments: list[str], images: dict,
     directory = OUTPUT / suite
     directory.mkdir(parents=True, exist_ok=True)
     command = [str(testbench), '--bios', str(images['bios']), '--vgabios', str(images['vgabios']), *arguments]
+    # machine_tb prints guest text cells in the PC's CP437 code page.
     if watch is None:
-        result = subprocess.run(command, cwd=directory, capture_output=True, text=True)
+        result = subprocess.run(command, cwd=directory, capture_output=True, text=True, encoding='cp437')
     else:
         out, err = directory / 'machine.stdout', directory / 'machine.stderr'
-        with out.open('w') as stdout, err.open('w') as stderr:
-            process = subprocess.Popen(command, cwd=directory, stdout=stdout, stderr=stderr, text=True)
+        with out.open('w', encoding='cp437') as stdout, err.open('w', encoding='cp437') as stderr:
+            process = subprocess.Popen(command, cwd=directory, stdout=stdout, stderr=stderr, text=True, encoding='cp437')
             try:
                 while process.poll() is None:
                     watch()
@@ -689,7 +690,8 @@ def run_machine(testbench: Path, suite: str, arguments: list[str], images: dict,
                 if process.poll() is None:
                     process.kill()
                     process.wait()
-        result = subprocess.CompletedProcess(command, process.returncode, out.read_text(), err.read_text())
+        result = subprocess.CompletedProcess(command, process.returncode,
+                                              out.read_text(encoding='cp437'), err.read_text(encoding='cp437'))
         out.unlink()
         err.unlink()
     (directory / 'machine.log').write_text(result.stdout + result.stderr)

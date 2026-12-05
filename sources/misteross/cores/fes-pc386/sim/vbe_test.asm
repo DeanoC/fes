@@ -13,8 +13,8 @@
 ;   vbe-info      (a check) 4F00h: VESA 2.0, 32 x 64 KiB, modes 101h and 103h
 ;                 listed and 105h (1024 x 768) not; 4F01h on 103h: LFB at
 ;                 03E00000h, a 64 KiB window at A000h
-;   vbe-caps      (a check) DISPI's capabilities: 800 x 600 x 8; 4F02h refuses
-;                 105h and leaves DISPI off
+;   vbe-caps      (a check) DISPI's capabilities: 800 x 600 x 8; unsupported
+;                 BPP writes leave 8 read back; 4F02h refuses 105h and leaves DISPI off
 ;   vbe-banked    mode 101h (640 x 480) through 4F05h windows: five banks of
 ;                 dword writes, then reads back
 ;   vbe-lfb       mode 4103h (800 x 600, linear): dword and byte writes through
@@ -157,6 +157,32 @@ program:
     mov ax, 4
     xor bx, bx
     call dispi_write
+    mov ax, 3
+    xor bx, bx
+    call dispi_write                    ; Bochs's zero alias selects 8 bpp
+    mov ax, 3
+    call dispi_read
+    cmp bx, 8
+    jne .caps_fail
+    mov si, unsupported_bpp
+    mov cx, 6
+.reject_bpp:
+    lodsw
+    mov bx, ax
+    mov ax, 3
+    call dispi_write
+    mov ax, 3
+    call dispi_read
+    cmp bx, 8
+    jne .caps_fail
+    loop .reject_bpp
+    mov ax, 3
+    mov bx, 8
+    call dispi_write
+    mov ax, 3
+    call dispi_read
+    cmp bx, 8
+    jne .caps_fail
     mov ax, 0x4f02                      ; 105h (1024 x 768) is in the BIOS's table
     mov bx, 0x0105                      ; but past DISPI's limits: refused,
     int 0x10
@@ -166,6 +192,7 @@ program:
     call dispi_read
     test bl, 1
     jnz .caps_fail
+    mov si, name_caps
     call check_ok
     jmp banked
 .caps_fail:
@@ -646,6 +673,7 @@ name_400:       db "vbe-400", 0
 name_virtual:   db "vbe-virtual", 0
 name_state:     db "vbe-state", 0
 name_final:     db "final", 0
+unsupported_bpp: dw 4, 9, 15, 16, 24, 32
 align 4
 info:           times 512 db 0
 mode_info:      times 256 db 0

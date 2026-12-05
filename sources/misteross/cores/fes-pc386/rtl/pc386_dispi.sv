@@ -169,11 +169,8 @@ module pc386_dispi #(
                     {12'd0, INDEX_YRES}:
                         if (!enabled && wdata >= 16'd200 && wdata <= 16'(MAX_YRES)) yres <= wdata[11:0];
                     {12'd0, INDEX_BPP}:
-                        if (!enabled) case (wdata)
-                            16'd0: bpp <= 6'd8;
-                            16'd4, 16'd8, 16'd15, 16'd16, 16'd24, 16'd32: bpp <= wdata[5:0];
-                            default: ;
-                        endcase
+                        if (!enabled && MAX_BPP >= 8 && (wdata == 16'd0 || wdata == 16'd8))
+                            bpp <= 6'd8;   // this scanout supports only 8 bpp; Bochs maps 0 to 8
                     {12'd0, INDEX_BANK}: begin
                         // Bochs: banks = memory / granularity (a quarter at 4 bits); bits 15:14 pick
                         // the write and read banks, both when neither is set.

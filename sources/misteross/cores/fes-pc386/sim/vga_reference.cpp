@@ -361,7 +361,11 @@ public:
     }
     ~VbeReference() override { theVga = nullptr; }
 
-    void dispi_out(uint16_t port, uint16_t value) override { vbe_write_handler(this, port, value, 2); }
+    void dispi_out(uint16_t port, uint16_t value) override {
+        // The FES VBE scanout accepts only 8 bpp; keep unsupported probes in step with it.
+        if (port == 0x1cf && vbe.curindex == 3 && value != 0 && value != 8) return;
+        vbe_write_handler(this, port, value, 2);
+    }
     uint16_t dispi_in(uint16_t port) override { return uint16_t(vbe_read_handler(this, port, 2)); }
     void mem_write(uint32_t address, uint8_t value) override { bx_vga_c::mem_write(bochs_address(address), value); }
     uint8_t mem_read(uint32_t address) override { return bx_vga_c::mem_read(bochs_address(address)); }
