@@ -4,7 +4,7 @@
 
 Never rebase, force-push, or amend pushed commits on any PR branch or main. Update a PR branch by merging main into it. Don't push to a PR branch you weren't asked to work on.
 
-All GPU work goes through the `gpu-run` wrapper. Never pin a GPU vendor. Every Quartus run holds the Quartus lease (`python3 scripts/quartus_jobs.py run --edition lite|pro -- ...` from `sources/misteross` for shell scripts/manual runs; see [Quartus hosts](docs/design/quartus-hosts.md)).
+All GPU work goes through the `gpu-run` wrapper. Never pin a GPU vendor. Every Quartus run holds the Quartus lease (`python3 scripts/quartus_jobs.py run --edition lite|pro -- ...` from `sources/misteross` for shell scripts/manual runs; see [Quartus hosts](docs/design/quartus-hosts.md)). The pool is the host file (`$FES_QUARTUS_POOL_FILE`, else `~/.config/fes/quartus-pool.toml`, else `/etc/fes/quartus-pool.toml`); the in-repo table is only the fallback, and an unlisted host is refused.
 
 Nobody kills a GPU job, and nobody touches Deano's harness (~/harnesses on Powerboat) or its processes.
 

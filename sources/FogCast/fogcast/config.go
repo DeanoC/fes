@@ -169,6 +169,7 @@ type RemoteInputConfig struct {
 type FirmwareConfig struct {
 	BundledDir      string
 	PceCDSystemCard string
+	MegaCDBIOS      string
 }
 
 // FolderWatchConfig is [library] folder_watch_seconds. Off stops the watch:
@@ -237,6 +238,7 @@ type fileConfig struct {
 type fileFirmware struct {
 	BundledDir      string `toml:"bundled_dir"`
 	PceCDSystemCard string `toml:"pce_cd_system_card"`
+	MegaCDBIOS      string `toml:"mega_cd_bios"`
 }
 
 type fileCorePackages struct {

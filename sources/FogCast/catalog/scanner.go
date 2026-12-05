@@ -37,16 +37,34 @@ const (
 
 var errRemoteRootUnmounted = errors.New("catalog root is a remote UNC path; mount an absolute local path")
 
+// ScanProgress describes incremental traversal and completion state for one
+// library root during Scanner.ScanWithProgress.
+type ScanProgress struct {
+	RootID       string
+	System       protocol.System
+	State        string
+	Checked      int
+	Unrecognised int
+	Report       *RootReport
+}
+
 type Scanner struct {
 	Store         *Store
 	Platforms     PlatformRegistry
 	MaxZIPEntries int
 	Debug         func(string)
+	OnProgress    func(ScanProgress)
 	admit         func(context.Context) (func(), error)
 
 	walkDir  func(fs.FS, string, fs.WalkDirFunc) error
 	lstat    func(string) (fs.FileInfo, error)
 	openFile func(*os.Root, string) (scannerSourceFile, error)
+}
+
+// ScanWithProgress runs Scan while streaming ScanProgress events to onProgress.
+func (s Scanner) ScanWithProgress(ctx context.Context, roots []Root, onProgress func(ScanProgress)) (ScanReport, error) {
+	s.OnProgress = onProgress
+	return s.Scan(ctx, roots)
 }
 
 // SetAdmissionGate conditions catalog mutation without holding the gate while
@@ -191,6 +209,9 @@ func (s Scanner) Scan(ctx context.Context, roots []Root) (ScanReport, error) {
 		if err != nil {
 			return report, err
 		}
+		if s.OnProgress != nil {
+			s.OnProgress(ScanProgress{RootID: root.ID, System: root.System, State: "scanning"})
+		}
 		heldRoot, err := openScannerRoot(root.Path)
 		if err != nil {
 			rootReport, scanErr := s.Store.MarkRootOffline(ctx, root, reasonRootOffline)
@@ -200,12 +221,16 @@ func (s Scanner) Scan(ctx context.Context, roots []Root) (ScanReport, error) {
 				return report, err
 			}
 			report.Roots = append(report.Roots, rootReport)
+			if s.OnProgress != nil {
+				copyReport := rootReport
+				s.OnProgress(ScanProgress{RootID: root.ID, System: root.System, State: "offline", Report: &copyReport})
+			}
 			if s.Debug != nil {
 				s.Debug(fmt.Sprintf("scan root offline: %s", root.ID))
 			}
 			continue
 		}
-		rootReport, scanErr := s.scanRoot(ctx, root, heldRoot, extensions, maximumZIPEntries)
+		rootReport, checked, scanErr := s.scanRoot(ctx, root, heldRoot, extensions, maximumZIPEntries)
 		closeErr := heldRoot.directory.Close()
 		leaseErr := releaseLease()
 		if scanErr != nil || closeErr != nil || leaseErr != nil {
@@ -213,8 +238,19 @@ func (s Scanner) Scan(ctx context.Context, roots []Root) (ScanReport, error) {
 			return report, err
 		}
 		report.Roots = append(report.Roots, rootReport)
+		if s.OnProgress != nil {
+			state := "done"
+			if rootReport.Offline {
+				state = "offline"
+			}
+			copyReport := rootReport
+			s.OnProgress(ScanProgress{
+				RootID: root.ID, System: root.System, State: state,
+				Checked: checked, Unrecognised: rootReport.Unrecognised, Report: &copyReport,
+			})
+		}
 		if s.Debug != nil {
-			s.Debug(fmt.Sprintf("scan root complete: %s added=%d updated=%d unchanged=%d invalid=%d missing=%d", root.ID, rootReport.Added, rootReport.Updated, rootReport.Unchanged, rootReport.Invalid, rootReport.Missing))
+			s.Debug(fmt.Sprintf("scan root complete: %s added=%d updated=%d unchanged=%d invalid=%d missing=%d unrecognised=%d", root.ID, rootReport.Added, rootReport.Updated, rootReport.Unchanged, rootReport.Invalid, rootReport.Missing, rootReport.Unrecognised))
 		}
 	}
 	return report, nil
@@ -304,7 +340,7 @@ func openScannerRoot(path string) (*scannerRoot, error) {
 	return &scannerRoot{directory: directory, info: openedInfo}, nil
 }
 
-func (s Scanner) scanRoot(ctx context.Context, root Root, heldRoot *scannerRoot, extensions map[string]struct{}, maximumZIPEntries int) (RootReport, error) {
+func (s Scanner) scanRoot(ctx context.Context, root Root, heldRoot *scannerRoot, extensions map[string]struct{}, maximumZIPEntries int) (RootReport, int, error) {
 	walk := s.walkDir
 	if walk == nil {
 		walk = fs.WalkDir
@@ -320,43 +356,59 @@ func (s Scanner) scanRoot(ctx context.Context, root Root, heldRoot *scannerRoot,
 
 	previous, err := s.Store.sourceIndexForRoot(ctx, root.ID)
 	if err != nil {
-		return RootReport{}, err
+		return RootReport{}, 0, err
 	}
 	traversal := newScannerTraversalFS(heldRoot.directory)
 	skipped, err := s.collectSkippedCompanions(ctx, walk, traversal, heldRoot, extensions)
 	if err != nil {
-		return RootReport{}, err
+		return RootReport{}, 0, err
 	}
-	candidates, err := s.collectRootCandidates(ctx, walk, lstat, openFile, traversal, heldRoot, root, extensions, maximumZIPEntries, skipped, previous)
+	var progressFn func(checked, unrecognised int)
+	if s.OnProgress != nil {
+		progressFn = func(checked, unrecognised int) {
+			s.OnProgress(ScanProgress{
+				RootID: root.ID, System: root.System, State: "scanning",
+				Checked: checked, Unrecognised: unrecognised,
+			})
+		}
+	}
+	candidates, checked, unrecognised, err := s.collectRootCandidates(ctx, walk, lstat, openFile, traversal, heldRoot, root, extensions, maximumZIPEntries, skipped, previous, progressFn)
 	if err != nil {
 		if !heldRoot.matchesConfiguredPath(root.Path) {
-			return s.Store.MarkRootOffline(ctx, root, reasonRootOffline)
+			offlineReport, offlineErr := s.Store.MarkRootOffline(ctx, root, reasonRootOffline)
+			return offlineReport, checked, offlineErr
 		}
-		return RootReport{}, fmt.Errorf("scan root %q: %w", root.ID, err)
+		return RootReport{}, 0, fmt.Errorf("scan root %q: %w", root.ID, err)
 	}
 	if !heldRoot.matchesConfiguredPath(root.Path) {
-		return s.Store.MarkRootOffline(ctx, root, reasonRootOffline)
+		offlineReport, offlineErr := s.Store.MarkRootOffline(ctx, root, reasonRootOffline)
+		return offlineReport, checked, offlineErr
 	}
 	release := func() {}
 	if s.admit != nil {
 		release, err = s.admit(ctx)
 		if err != nil {
-			return RootReport{}, err
+			return RootReport{}, 0, err
 		}
 	}
 	defer release()
 
 	session, err := s.beginRootScanAfterContention(ctx, root)
 	if err != nil {
-		return RootReport{}, err
+		return RootReport{}, 0, err
 	}
 	defer session.Rollback()
 	for _, candidate := range candidates {
 		if _, err := session.Observe(ctx, candidate); err != nil {
-			return RootReport{}, err
+			return RootReport{}, 0, err
 		}
 	}
-	return session.Complete(ctx)
+	report, err := session.Complete(ctx)
+	if err != nil {
+		return RootReport{}, 0, err
+	}
+	report.Unrecognised = unrecognised
+	return report, checked, nil
 }
 
 func (s Scanner) collectRootCandidates(
@@ -371,8 +423,15 @@ func (s Scanner) collectRootCandidates(
 	maximumZIPEntries int,
 	skipped skippedCompanions,
 	previous map[string]sourceIndex,
-) ([]Candidate, error) {
+	onProgress func(checked, unrecognised int),
+) ([]Candidate, int, int, error) {
 	var candidates []Candidate
+	var checked, unrecognised int
+	emitProgress := func() {
+		if onProgress != nil && (checked == 1 || checked%16 == 0) {
+			onProgress(checked, unrecognised)
+		}
+	}
 	err := walk(traversal, ".", func(fsPath string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
@@ -395,10 +454,11 @@ func (s Scanner) collectRootCandidates(
 		}
 		extension := strings.ToLower(filepath.Ext(name))
 		kind := SourceKindRaw
+		recognised := true
 		if extension == ".zip" {
 			kind = SourceKindZIP
 		} else if _, ok := extensions[extension]; !ok {
-			return nil
+			recognised = false
 		}
 
 		relativePath, err := NormalizeRelativePath(fsPath)
@@ -406,6 +466,19 @@ func (s Scanner) collectRootCandidates(
 			return fmt.Errorf("normalize candidate in root %q: %w", root.ID, err)
 		}
 		sourcePath := filepath.Join(root.Path, filepath.FromSlash(relativePath))
+		if !recognised {
+			if isHiddenRelativePath(relativePath) || skipped.contains(relativePath, nil) {
+				return nil
+			}
+			info, err := lstat(sourcePath)
+			if err != nil || info.Mode()&fs.ModeSymlink != 0 || !info.Mode().IsRegular() || skipped.contains(relativePath, info) {
+				return nil
+			}
+			unrecognised++
+			checked++
+			emitProgress()
+			return nil
+		}
 		title := strings.TrimSuffix(name, filepath.Ext(name))
 		candidate := Candidate{
 			ID: GameID(root.System, root.ID, relativePath, title), Title: title,
@@ -417,6 +490,8 @@ func (s Scanner) collectRootCandidates(
 			if skipped.contains(relativePath, nil) {
 				return nil
 			}
+			checked++
+			emitProgress()
 			candidate.State = SourceStateInvalid
 			candidate.Reason = sourceFailureReason(err)
 			candidates = append(candidates, candidate)
@@ -428,6 +503,8 @@ func (s Scanner) collectRootCandidates(
 		if skipped.contains(relativePath, info) {
 			return nil
 		}
+		checked++
+		emitProgress()
 		if reuseUnchangedSource(previous, kind, relativePath, info, &candidate) {
 			candidates = append(candidates, candidate)
 			return nil
@@ -454,7 +531,11 @@ func (s Scanner) collectRootCandidates(
 		candidates = append(candidates, candidate)
 		return nil
 	})
-	return candidates, err
+	return candidates, checked, unrecognised, err
+}
+
+func isHiddenRelativePath(relativePath string) bool {
+	return strings.HasPrefix(relativePath, ".") || strings.Contains(relativePath, "/.")
 }
 
 type skippedCompanions struct {

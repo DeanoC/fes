@@ -41,13 +41,17 @@ def lint(name, driver_pattern, qualifier):
             'match': {0: S + driver_pattern}}
 
 TABLE = 'boards/de25nano/pc386/signoff_bases.py'
+# Both DE25 models disable NATIVE_CAPTURE. The scanout's state transitions
+# and frame publication match the reviewed implementation in that configuration.
+# pc386_machine retains the same pixel reset synchronizer. Each fit checks its
+# own reported crossings against the constraints and bases below.
 SOURCES = {
-    'cores/fes-common/rtl/i386/fes_i386_cpu.sv': '4c6fa52c6d0750b5560b265e0afaa6e277d74d196668acf06f5bcb9bc5660dd6',
-    'cores/fes-pc386/rtl/pc386_at_core.sv': 'edaac1a1b28cc9b82a1462ea62a2fd2c3960507a4f4e34a7f00a56e26cb2ac72',
+    'cores/fes-common/rtl/i386/fes_i386_cpu.sv': 'e3fc5ea3d20a2318e41739d7e2aed132303d8b82299f4b2a1f35813355ab0328',
+    'cores/fes-pc386/rtl/pc386_at_core.sv': '0241952770f36193c71ba1af4c5674a947793b0eba1f2d006ef95ddcc1791999',
     'cores/fes-pc386/rtl/pc386_presenter.sv': 'aed6df2bcb71cf1d975d5591d20d3c35258a25839743f088f9a29bc028a251b3',
-    'cores/fes-pc386/rtl/pc386_vga_scanout.sv': '03d194d816290a6f6977cc84dfe5c64be374f1ca4eb3a297b1562495b0186fec',
+    'cores/fes-pc386/rtl/pc386_vga_scanout.sv': '03dab9f10e05320e36114d7e024e0b26b36290c1b6d236864e42aa5ca6970162',
     'cores/fes-pc386/rtl/pc386_snapshot.sv': '795254ffa671badf5c158abdc4b660461ad239683030546f4c5a9fd7bc5237c4',
-    'cores/fes-pc386/rtl/pc386_machine.sv': '235bb3ff34852fd72c0e8538b6dd0c10ea8681f3f0b6cab6419a54b927438541',
+    'cores/fes-pc386/rtl/pc386_machine.sv': 'eedaf743652a705478df5abb3ae2aab5b659928e8ec616407f578bb2ce57555d',
     'cores/fes-pc386/rtl/pc386_io.sv': '4ae84cced9c83f8e13b8811a6fcd43130f23f10e38931214d9505b4f19296ece',
     'cores/fes-pc386/rtl/pc386_audio.sv': '3e3d1f4f7e872b9c8e99356099ed110f7040928c32c5ba91a981276cc2a4993a',
     'boards/de25nano/pc386/fes_de25_hps_window_control.v':
@@ -257,11 +261,16 @@ WINDOW_FAULT = ('Machine to peripheral: the fault record (port bits and reason).
 BIU_RESET = ('fes_i386_cpu\'s BIU reset, a machine-clock register: it drives synchronous clears, and the '
              'synthesis netlist also uses it in clock enables (fetch prediction). It is not an '
              'asynchronous reset; its paths are timed in the machine clock. In the post-fit atom database '
-             'for 486DX seed 1 at b840b088, cpu_biu_reset~_Duplicate_2.comb is a bypassed FF. Its '
+             'for 486DX seed 1 at b840b088, cpu_biu_reset~_Duplicate_2.comb is a bypassed FF whose '
              'non-inverting input comes from a copy of the BIU reset register with the same data and clock '
-             'as the original. Its output drives the reported cache clear and fetch-prediction enable.')
-# Only this measured passthrough spelling is covered. Other .comb nodes may be actual logic.
-BIU_RESET_DRIVER = r'cpu_biu_reset(?:' + COPY + r'|~_Duplicate_2\.comb)'
+             'as the original, and whose output drives the reported cache-clear and fetch-prediction loads. '
+             'That measurement does not establish other fitted spellings: either .comb alias below is '
+             'admitted only after the registered producer proves that exact fitted node as a unique '
+             'machine-clock register with the live retimed-topology and timing checks.')
+# Only these observed passthrough spellings are candidates. Each must also pass the live fitted proof;
+# other .comb nodes may be actual logic.
+BIU_RESET_FIT_PROOF = r'cpu_biu_reset~_Duplicate(?:_2)?\.comb'
+BIU_RESET_DRIVER = r'cpu_biu_reset(?:' + COPY + r'|~_Duplicate\.comb|~_Duplicate_2\.comb)'
 MACHINE_RESET = ('pc386_system\'s machine reset, a machine-clock register fed by the board\'s reset '
                  'synchroniser: it drives asynchronous clears (8259 masks), synchronous clears and, '
                  'through the netlist, RTC clock enables. Its recovery and removal are timed in the '
@@ -308,7 +317,8 @@ BASES = (
      # window_fault_record's SDC collects fault_launch[*] alone, so no copy is admitted.
      'match': {0: nodes(WINDOW + r'fault_launch\[\d+\]'), 1: nodes(WINDOW + r'machine_fault\[\d+\]'),
                2: re.escape(MACHINE), 3: re.escape(SYS)}},
-    lint('biu-reset', BIU_RESET_DRIVER, BIU_RESET),
+    {**lint('biu-reset', BIU_RESET_DRIVER, BIU_RESET),
+     'fit_proof': S + BIU_RESET_FIT_PROOF},
     lint('machine-reset', 'reset' + COPY, MACHINE_RESET),
     advisory('FLP-10000', 'small-rams', 3, nodes(
         '(?:' + S + r'[^|]+|' + E + r'window\|port[0-2]\|command_[a-z]+_rtl_\d+|' + E + r'arbiter\|unpack[12]\|[^ ]+|'

@@ -251,22 +251,21 @@ module pc386_at_core #(
     assign speaker = pit_out2 && speaker_enable;
 
     // ---- DMA: controller 1 with a data path, controller 2 registers only ---
+    // Controller 2 is pc386_dma2_registers: it reads back as an 8237 does and
+    // runs no transfer, so a software request on channels 4-7 is not served.
     // AT page registers 81h-8Fh are all readable; 87h, 83h, 81h and 82h page
-    // channels 0-3 and 8Fh, 8Bh, 89h and 8Ah channels 4-7.
+    // channels 0-3. The channel 4-7 pages (8Fh, 8Bh, 89h, 8Ah) are stored
+    // only.
     reg [7:0] pages [1:15];
     reg [1:0] page_channel;
-    reg page_first, page_second;
+    reg page_first;
     always @* begin
-        page_first = 1; page_second = 0; page_channel = 0;
+        page_first = 1; page_channel = 0;
         case (port[3:0])
             4'h7: page_channel = 0;
             4'h3: page_channel = 1;
             4'h1: page_channel = 2;
             4'h2: page_channel = 3;
-            4'hf: begin page_first = 0; page_second = 1; page_channel = 0; end
-            4'hb: begin page_first = 0; page_second = 1; page_channel = 1; end
-            4'h9: begin page_first = 0; page_second = 1; page_channel = 2; end
-            4'ha: begin page_first = 0; page_second = 1; page_channel = 3; end
             default: page_first = 0;
         endcase
     end
@@ -280,11 +279,11 @@ module pc386_at_core #(
     wire dma_tick;
     pc386_rate #(.N(DMA_N), .D(DMA_D)) dma_rate (.clk(clk), .reset(reset), .tick(dma_tick));
     wire [7:0] dma1_data, dma2_data;
-    wire dma1_valid, dma1_write, dma1_tc, dma2_valid, dma1_hold, dma2_hold;
+    wire dma1_valid, dma1_write, dma1_tc, dma1_hold;
     wire [23:0] dma1_address;
     wire [7:0] dma1_wdata;
     wire [1:0] dma1_kind, dma1_channel;
-    reg dma1_ready, dma1_done, dma2_done;
+    reg dma1_ready, dma1_done;
     reg [7:0] dma1_rdata;
     /* verilator lint_off PINCONNECTEMPTY */
     fes_dma8237 #(.ADDRESS_BITS(24), .AT_PAGES(1), .REFRESH(0)) dma1 (
@@ -301,29 +300,20 @@ module pc386_at_core #(
         .cycle_channel(dma1_channel), .cycle_write(dma1_write), .cycle_tc(dma1_tc),
         .cycle_rdata(dma1_rdata), .cycle_fault(2'b00), .fault(), .refresh_done()
     );
-    fes_dma8237 #(.ADDRESS_BITS(24), .AT_PAGES(1), .REFRESH(0), .WORD_ADDRESS(1)) dma2 (
-        .clk(clk), .reset(reset), .guest_ce(dma_tick),
-        .reg_read(access && !cycle_write && select_dma2), .reg_write(access && cycle_write && select_dma2),
-        .page_write(page_write && page_second),
-        .reg_address(select_page ? {2'b00, page_channel} : port[4:1]), .reg_wdata(cycle_wdata[7:0]),
-        .reg_rdata(dma2_data),
-        .drq(3'b000), .refresh_clock(1'b0), .hold_request(dma2_hold), .granted(dma2_hold),
-        .cpu_waiting(1'b0), .cpu_done(1'b0),
-        .cycle_valid(dma2_valid), .cycle_ready(1'b1), .cycle_done(dma2_done),
-        .cycle_address(), .cycle_wdata(), .cycle_kind(), .cycle_channel(), .cycle_write(), .cycle_tc(),
-        .cycle_rdata(8'hff), .cycle_fault(2'b00), .fault(), .refresh_done()
-    );
     /* verilator lint_on PINCONNECTEMPTY */
+    pc386_dma2_registers dma2 (
+        .clk(clk), .reset(reset),
+        .reg_read(access && !cycle_write && select_dma2), .reg_write(access && cycle_write && select_dma2),
+        .reg_address(port[4:1]), .reg_wdata(cycle_wdata[7:0]), .reg_rdata(dma2_data)
+    );
 
     // Controller 1's memory cycles go to the CPU's DMA port, its device cycles
     // to the on-board device's DACK: channel 2 to the floppy controller, the
-    // others out to the shell. Controller 2 has no data path: a cycle it
-    // starts (only a software request can) completes with no transfer.
+    // others out to the shell. Controller 2 runs no cycle at all.
     reg dma1_busy;
     always @(posedge clk) begin
         dma1_ready <= 0;
         dma1_done <= 0;
-        dma2_done <= dma2_valid;
         if (reset) begin
             dma1_busy <= 0; dma1_rdata <= 8'hff;
             dma_valid <= 0; dma_write <= 0; dma_address <= 0; dma_wdata <= 0;
@@ -455,5 +445,5 @@ module pc386_at_core #(
             end
         end
     end
-    wire unused = ^{dma1_hold, dma2_hold, dma2_valid, cycle_word};
+    wire unused = ^{dma1_hold, cycle_word};
 endmodule

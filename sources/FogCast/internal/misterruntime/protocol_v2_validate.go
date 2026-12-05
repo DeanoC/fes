@@ -170,6 +170,9 @@ func validMediaUnits(response Protocol2Response) bool {
 		if unit.Interface == protocol.Zx81TapeInterface() && int64(unit.MaxBytes) != protocol.Zx81TapeMaxBytesFor(active.Descriptor) {
 			return false
 		}
+		if unit.Interface == protocol.AtaDiskInterface() && int64(unit.MaxBytes) != protocol.AtaDiskMaxBytesFor(active.Descriptor) {
+			return false
+		}
 		if unit.Interface == protocol.PcxtFloppyInterface() && active.Descriptor.ABI.Minor < protocol.ComputerExtendedMinor {
 			return false
 		}
@@ -333,6 +336,14 @@ func validActivePackage(active Protocol2ActivePackage, capabilities Protocol2Cap
 		return false
 	}
 	switch active.Descriptor.Target.ProgrammingProfile {
+	case "mister-gba-v1":
+		return active.Observed.ABI == nil && active.Descriptor.Target.Platform == "de10_nano" &&
+			active.Descriptor.Core.ID == "mister.gba" && active.Descriptor.Payload.Size == 4283264 &&
+			active.Descriptor.Payload.SHA256 == "401d070cc9c0076998fbc66acd5cb7b0c1178ded573bc44b4c35b76a00181820"
+	case protocol.MegaCDProfile:
+		return active.Observed.ABI == nil && active.Descriptor.Target.Platform == "de10_nano" &&
+			active.Descriptor.Core.ID == "mister.megacd" && active.Descriptor.Payload.Size == 4185148 &&
+			active.Descriptor.Payload.SHA256 == "520967fd70297bc05a440e82ef2fbe5e079ba4be7a69aae109e9e72e0029d15c"
 	case "mister-pce-v1":
 		return active.Observed.ABI == nil && active.Descriptor.Target.Platform == "de10_nano" &&
 			active.Descriptor.Core.ID == "mister.pce" && active.Descriptor.Payload.Size == 4226552 &&

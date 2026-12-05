@@ -19,6 +19,16 @@ struct fes_window_grant {
 	__u32 reserved; /* must be 0 */
 };
 
+/* Read grants map FPGA-produced data, exclusively of other grants. */
+#define FES_WINDOW_READ_NC     1 /* Normal non-cacheable ARM memory */
+#define FES_WINDOW_READ_CACHED 2 /* invalidate each span before reading it */
+struct fes_window_read_grant {
+	__u64 offset;
+	__u64 length;
+	__s32 fd;
+	__u32 mode;
+};
+
 /*
  * FES_WINDOW_CLEAN on a grant file: write back height rows of width bytes,
  * stride bytes apart, from the CPU caches to DDR.
@@ -40,5 +50,10 @@ struct fes_window_clean {
  * faults and cleans. Accesses through an old mapping raise SIGBUS.
  */
 #define FES_WINDOW_REVOKE _IO(FES_WINDOW_IOC_MAGIC, 0x03)
+#define FES_WINDOW_GRANT_READ _IOWR(FES_WINDOW_IOC_MAGIC, 0x04, struct fes_window_read_grant)
+/* On a cached read grant, sync the given rows for CPU reads. Each row is
+ * expanded to whole cache lines inside this grant. Use the grant's kernel
+ * mapping; userspace supplies offsets only. */
+#define FES_WINDOW_INVALIDATE _IOW(FES_WINDOW_IOC_MAGIC, 0x05, struct fes_window_clean)
 
 #endif

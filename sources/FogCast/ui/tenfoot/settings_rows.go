@@ -74,6 +74,8 @@ func (a *App) settingsRowsLocked() []SettingsRow {
 		return a.settingsNetworkRowsLocked()
 	case settingsSectionUpdates:
 		return a.settingsUpdatesRowsLocked()
+	case settingsSectionCatalogSources:
+		return a.settingsCatalogSourcesRowsLocked()
 	case settingsSectionAbout:
 		return a.settingsAboutRowsLocked()
 	case settingsSectionDiagnostics:
@@ -147,7 +149,7 @@ func (a *App) settingsSectionSummaryLocked(id string) string {
 		}
 		return "1 kit"
 	case settingsSectionUpdates:
-		return "Get More, cores, channel"
+		return a.settingsUpdatesSectionSummaryLocked()
 	case settingsSectionAbout:
 		return "Version, setup, diagnostics, reset"
 	case settingsSectionBrowse:
@@ -168,6 +170,7 @@ func (a *App) settingsFolderRowsLocked() []SettingsRow {
 	if !a.settingsHostRowsLocked() {
 		return rows
 	}
+	rows = append(rows, a.settingsFamilyFolderRowsLocked()...)
 	for i, library := range a.settingsDraftLibraries {
 		root := strings.TrimSpace(library.Root)
 		if root == "" {
@@ -347,22 +350,33 @@ func (a *App) settingsBrowseRowsLocked() []SettingsRow {
 }
 
 func (a *App) settingsUpdatesRowsLocked() []SettingsRow {
-	rows := []SettingsRow{
-		{ID: "get-more", Label: "Get More", Value: "Browse cores, rooms and themes"},
-		{ID: "systems", Label: "Installed cores", Value: "Install cores and add games"},
-		{ID: "update-channel", Label: "Update channel", Value: a.settingsUpdateChannelValueLocked()},
+	var rows []SettingsRow
+	if a.catalogSvc != nil {
+		rows = append(rows, SettingsRow{ID: "update-all", Label: "Update all compatible", Value: a.settingsUpdateAllValueLocked()})
 	}
+	rows = append(rows,
+		SettingsRow{ID: "get-more", Label: "Get More", Value: "Browse cores, rooms and themes"},
+		SettingsRow{ID: "systems", Label: "Installed cores", Value: a.settingsUpdatesSystemsValueLocked()},
+		SettingsRow{ID: "update-channel", Label: "Update channel", Value: a.settingsUpdateChannelValueLocked()},
+	)
 	if v := settingsVersionsValue(); v != "" {
 		rows = append(rows, SettingsRow{ID: "update-versions", Label: "System & software", Value: v})
 	}
 	rows = append(rows,
-		SettingsRow{ID: "rooms-installed", Label: "Rooms", Value: fmt.Sprintf("%d installed", a.publicRoomCountLocked())},
-		SettingsRow{ID: "themes-installed", Label: "Themes", Value: a.settingsThemesSummaryLocked()},
+		SettingsRow{ID: "rooms-installed", Label: "Rooms", Value: a.settingsUpdatesRoomsValueLocked()},
+		SettingsRow{ID: "themes-installed", Label: "Themes", Value: a.settingsUpdatesThemesValueLocked()},
 	)
+	if a.catalogSourcesSvc != nil {
+		rows = append(rows, SettingsRow{
+			ID:    settingsSectionRowPrefix + settingsSectionCatalogSources,
+			Label: "Catalog sources",
+			Value: a.settingsCatalogSourcesSummaryLocked(),
+		})
+	}
 	return rows
 }
 
-func (a *App) settingsThemeValueLocked() string {
+func (a *App) settingsThemeBaseNameLocked() string {
 	if label := strings.TrimSpace(a.theme.Name); label != "" {
 		return label
 	}
@@ -372,12 +386,21 @@ func (a *App) settingsThemeValueLocked() string {
 	return theme.NameDefault
 }
 
+func (a *App) settingsThemeValueLocked() string {
+	base := a.settingsThemeBaseNameLocked()
+	if a.themeRevertActive {
+		secs := a.themeRevertRemainingSecondsLocked(a.clockNowLocked())
+		return fmt.Sprintf("%s  ·  A keep / B revert (%ds)", base, secs)
+	}
+	return base
+}
+
 func (a *App) settingsThemesSummaryLocked() string {
 	count := 4 // built-in: default, paper, arcade, night
 	if installed, err := theme.ListInstalled(a.themesDir); err == nil {
 		count += len(installed)
 	}
-	return fmt.Sprintf("%s  ·  %d available", a.settingsThemeValueLocked(), count)
+	return fmt.Sprintf("%s  ·  %d available", a.settingsThemeBaseNameLocked(), count)
 }
 
 func (a *App) settingsUpdateChannelValueLocked() string {
@@ -533,6 +556,15 @@ func (a *App) settingsRowHintLocked(kind InputKind) string {
 			return settingsRemoveHint(kind, "set agent", "Left/Right clear", leave)
 		}
 	}
+	if sysID, ok := parseSettingsFamilyFolderRowID(id); ok {
+		if len(a.familyRootsLocked(sysID)) > 0 {
+			return settingsRemoveHint(kind, "edit path", "", leave)
+		}
+		if _, hasSug := a.familySuggestionLocked(sysID); hasSug {
+			return settingsActionHint(kind, "accept suggestion", "", leave)
+		}
+		return settingsActionHint(kind, "choose path", "", leave)
+	}
 	if _, ok := parseSettingsLibraryRowID(id); ok {
 		return settingsRemoveHint(kind, "path", "Left/Right system", leave)
 	}
@@ -545,7 +577,26 @@ func (a *App) settingsRowHintLocked(kind InputKind) string {
 		}
 		return settingsActionHint(kind, "forget", "", leave)
 	}
+	if sourceID, ok := parseCatalogSourceRowID(id); ok {
+		src, found := a.findCatalogSourceLocked(sourceID)
+		if found && src.Official {
+			return settingsActionHint(kind, "toggle", "Left/Right · official source", leave)
+		}
+		if a.settingsConfirm == id {
+			return settingsActionHint(kind, "remove source", "Up/Down cancel", leave)
+		}
+		return settingsActionHint(kind, "toggle", detailsWord(kind)+" remove", leave)
+	}
 	switch id {
+	case "theme":
+		if a.themeRevertActive {
+			return settingsActionHint(kind, "keep theme", "Left/Right preview · "+backWord(kind)+" revert", leave)
+		}
+		return settingsActionHint(kind, "cycle theme", "Left/Right", leave)
+	case "update-all":
+		return settingsActionHint(kind, "update all compatible", "", leave)
+	case "add-catalog-source":
+		return settingsActionHint(kind, "add catalog source", "", leave)
 	case "home":
 		return settingsActionHint(kind, "go home", "Left/Right start screen", leave)
 	case "reduced-motion", "surround", "all-cores":
@@ -581,6 +632,8 @@ func (a *App) settingsRowHintLocked(kind InputKind) string {
 		return settingsActionHint(kind, "add library", "", leave)
 	case "save-libraries":
 		return settingsActionHint(kind, "save libraries", "", leave)
+	case "rescan-folders":
+		return settingsActionHint(kind, "rescan all folders", "", leave)
 	case "development-rbf":
 		return settingsActionHint(kind, "type path", "", leave) + " · not a game session · HDMI/input may be down"
 	case "release-kit":

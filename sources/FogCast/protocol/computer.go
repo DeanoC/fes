@@ -344,7 +344,7 @@ func (u MediaUnitStatus) Valid() bool {
 	maxBytes := MaxComputerMediaBytes
 	chunkBytes := ComputerMediaChunkBytes
 	if u.Interface.ID == AtaDiskInterface().ID {
-		maxBytes = AtaDiskMaxBytes
+		maxBytes = AtaDiskPagedMaxBytes
 		chunkBytes = AtaDiskChunkBytes
 	}
 	if u.Unit >= uint8(generated.FesComputerMediaUnitCount) || u.MinBytes < generated.FesComputerMediaMinBytes ||
@@ -377,7 +377,8 @@ func (u MediaUnitStatus) Valid() bool {
 			(u.Persistence == nil || u.State == MediaUnitReady)
 	case AtaDiskInterface().ID:
 		return u.Interface == AtaDiskInterface() && u.Unit == AtaDiskUnit &&
-			int64(u.MinBytes) == AtaDiskMinBytes && int64(u.MaxBytes) == AtaDiskMaxBytes &&
+			int64(u.MinBytes) == AtaDiskMinBytes &&
+			(int64(u.MaxBytes) == AtaDiskMaxBytes || int64(u.MaxBytes) == AtaDiskPagedMaxBytes) &&
 			u.ChunkBytes == AtaDiskChunkBytes &&
 			((u.State == MediaUnitReady && u.Persistence != nil) ||
 				(u.Persistence == nil && (u.State == MediaUnitEmpty || u.State == MediaUnitLoading)))
@@ -409,8 +410,17 @@ func MediaUnit(p *CorePackageStatus, unit uint8) (MediaUnitStatus, bool) {
 			if u.Interface == PcxtFloppyInterface() && uint32(p.ABI.Minor) < generated.FesComputerExtendedAbiMinor {
 				continue
 			}
-			if u.Interface == AtaDiskInterface() && !ComputerAtaDiskABI(p.ABI.ID, int64(p.ABI.Major), int64(p.ABI.Minor)) {
-				continue
+			if u.Interface == AtaDiskInterface() {
+				if !ComputerAtaDiskABI(p.ABI.ID, int64(p.ABI.Major), int64(p.ABI.Minor)) {
+					continue
+				}
+				wantMax := AtaDiskMaxBytes
+				if activeInterface(p, De25AtaPagedInterface()) {
+					wantMax = AtaDiskPagedMaxBytes
+				}
+				if int64(u.MaxBytes) != wantMax {
+					continue
+				}
 			}
 			if u.Interface == AtariStFloppyInterface() && int64(u.MaxBytes) != AtariStFloppyBytes && !AtariStFloppyGeometryCapable(p) {
 				continue
@@ -432,9 +442,13 @@ func declaredComputerMedia(descriptor corepackage.Descriptor) []CoreMediaCapabil
 	}
 	if DeclaresAtaDisk(descriptor) {
 		unit := AtaDiskUnit
+		transport := AtaDiskTransport
+		if DeclaresDe25AtaPaged(descriptor) {
+			transport = AtaDiskPagedTransport
+		}
 		result = append(result, CoreMediaCapability{Role: HardDiskRole, Format: "ata-disk-raw",
-			MinBytes: AtaDiskMinBytes, MaxBytes: AtaDiskMaxBytes, Interface: AtaDiskInterface(),
-			Transport: AtaDiskTransport, Unit: &unit, Extensions: []string{".img"}})
+			MinBytes: AtaDiskMinBytes, MaxBytes: AtaDiskMaxBytesFor(descriptor), Interface: AtaDiskInterface(),
+			Transport: transport, Unit: &unit, Extensions: []string{".img"}})
 	}
 	if DeclaresPcFloppy(descriptor) {
 		// A: by default; the image's size picks the drive it goes in.

@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 """Integrate the standard ZX Spectrum into the managed DE25 GHRD (see ../machine/board.py)."""
+
+QUARTUS_NEEDS_VENDOR = "de25"
 from pathlib import Path
 import importlib.util
 import json

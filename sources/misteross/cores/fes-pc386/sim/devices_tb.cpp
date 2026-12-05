@@ -455,6 +455,22 @@ void dma(Bench &b) {
     b.out(0xc4, 0x78); b.out(0xc4, 0x56);  // controller 2 channel 5 address
     b.out(0xd8, 0);
     check("DMA controller 2 registers read back at C0h + 2n", b.in(0xc4) == 0x78 && b.in(0xc4) == 0x56);
+    // Controller 2 is its registers only: a block-mode software request on an
+    // unmasked channel 5 (which an 8237 would run to terminal count) is latched
+    // and readable, and nothing serves it.
+    b.out(0xc6, 0x03); b.out(0xc6, 0x00);  // channel 5 count: four words
+    b.out(0xd6, 0x81);                     // channel 5: block mode, verify
+    b.out(0xd4, 0x01);                     // unmask channel 5
+    b.out(0xd2, 0x05);
+    b.run(20000);
+    status = b.in(0xd0);
+    check("DMA controller 2 holds a channel 5 software request without serving it", status == 0x20, hex(status));
+    b.out(0xd8, 0);
+    check("DMA controller 2 address and count do not move under a software request",
+          b.in(0xc4) == 0x78 && b.in(0xc4) == 0x56 && b.in(0xc6) == 0x03 && b.in(0xc6) == 0x00);
+    b.out(0xda, 0);
+    status = b.in(0xd0);
+    check("DMA controller 2 master clear drops the request", status == 0x00, hex(status));
 }
 
 void kbc(Bench &b) {

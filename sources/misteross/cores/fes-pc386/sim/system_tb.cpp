@@ -306,6 +306,11 @@ private:
     pc386::Port ddr1;
     pc386::Port ddr2;
     std::vector<uint8_t> image;
+#ifdef FES_PC386_DE25
+    std::vector<uint8_t> paged_image;
+    std::vector<uint8_t> paged_dirty;
+    uint32_t paged_last_seq = 0;
+#endif
     uint32_t clock_hz;
     std::string prompt, reason, debug_line;
     uint16_t settings[8];
@@ -400,6 +405,9 @@ private:
         top.clk = 0;
         top.eval();
         ++cycles;
+#ifdef FES_PC386_DE25
+        service_paged_ata();
+#endif
         if (cycles % 32768 == 0) check_ring();
         now_ps += sys_ps;
         while (pixel_ps <= now_ps) {
@@ -538,6 +546,22 @@ private:
         for (uint8_t n = 0; n < 4; ++n) exchange(OP_WALL_CLOCK, n, clock_words[n]);
         std::printf("CLOCK %llu\n", (unsigned long long)cycles);
         exchange(OP_DISK_CONTROL, 0, PREPARE);
+#ifdef FES_PC386_DE25
+        // DE25 demand-paged ATA (fes.fabric.de25-ata-paged 1.0): zero the 8 KiB
+        // control/data region and serve sectors out of paged_image on demand.
+        paged_image = image;
+        paged_dirty.assign((image.size() + CHUNK - 1) / CHUNK, 0);
+        paged_last_seq = 0;
+        std::memset(window.at(IMAGE), 0, 0x2000u);
+        uint32_t max_bytes = uint32_t(exchange(OP_DISK_INFO, 2, 0)) | (uint32_t(exchange(OP_DISK_INFO, 3, 0)) << 16);
+        if (max_bytes != 0x80000000u)
+            throw MailboxError("DE25 paged ATA DiskInfo max_bytes is not 2 GiB");
+        commit_disk(0);
+        uint64_t took = 0;
+        if (poll_disk(&took) != READY) throw MailboxError("DE25 paged ATA Commit did not reach ready");
+        std::printf("DISK %llu sectors=%zu verify_cycles=%llu\n", (unsigned long long)cycles, image.size() / 512,
+                    (unsigned long long)took);
+#else
         for (size_t at = 0; at < image.size(); at += 1u << 20) {
             size_t length = std::min<size_t>(1u << 20, image.size() - at);
             std::memcpy(window.at(IMAGE + uint32_t(at)), image.data() + at, length);
@@ -552,6 +576,7 @@ private:
         if (poll_disk(&took) != READY) throw MailboxError("the core did not match the image's CRC");
         std::printf("DISK %llu sectors=%zu verify_cycles=%llu\n", (unsigned long long)cycles, image.size() / 512,
                     (unsigned long long)took);
+#endif
         if (FITTED_FLOPPIES) insert_floppy();
         exchange(OP_EXECUTION, 0, 1);
         progress_at = cycles;
@@ -671,6 +696,18 @@ private:
     void stop() {
         exchange(OP_DISK_CONTROL, 0, FREEZE);
         std::vector<unsigned> chunks;
+#ifdef FES_PC386_DE25
+        for (size_t idx = 0; idx < paged_dirty.size(); ++idx)
+            if (paged_dirty[idx]) chunks.push_back(unsigned(idx));
+        std::vector<unsigned> changed_chunks;
+        size_t changed = 0;
+        for (size_t at = 0; at < image.size(); at += CHUNK) {
+            size_t length = std::min<size_t>(CHUNK, image.size() - at), differ = 0;
+            for (size_t n = 0; n < length; ++n) differ += paged_image[at + n] != image[at + n];
+            if (differ) changed_chunks.push_back(unsigned(at / CHUNK));
+            changed += differ;
+        }
+#else
         for (uint8_t word = 0; word < 128; ++word) {
             uint16_t bits = exchange(OP_DISK_DIRTY, word, 0);
             for (unsigned bit = 0; bit < 16; ++bit)
@@ -685,6 +722,7 @@ private:
             if (differ) changed_chunks.push_back(unsigned(at / CHUNK));
             changed += differ;
         }
+#endif
         auto join_chunks = [](const std::vector<unsigned> &list) {
             std::string text;
             for (unsigned chunk : list) text += (text.empty() ? "" : ",") + std::to_string(chunk);
@@ -748,6 +786,29 @@ private:
     }
 
 #ifdef FES_PC386_DE25
+    void service_paged_ata() {
+        if (paged_image.empty()) return;
+        uint64_t req = 0;
+        std::memcpy(&req, window.at(IMAGE + 0x0000u), 8);
+        const uint32_t seq = uint32_t(req & 0xffffffffu);
+        if (seq == 0 || seq == paged_last_seq) return;
+        const bool is_write = ((req >> 32) & 1u) != 0;
+        const uint64_t lba = req >> 36;
+        uint32_t status = 0;
+        const uint64_t byte_offset = lba * 512ull;
+        if (byte_offset + 512ull > paged_image.size()) {
+            status = 2u;  // OUT_OF_RANGE
+        } else if (is_write) {
+            std::memcpy(paged_image.data() + byte_offset, window.at(IMAGE + 0x1000u), 512);
+            paged_dirty[size_t(byte_offset / CHUNK)] = 1;
+        } else {
+            std::memcpy(window.at(IMAGE + 0x1000u), paged_image.data() + byte_offset, 512);
+        }
+        const uint64_t rsp = (uint64_t(status) << 32) | uint64_t(seq);
+        std::memcpy(window.at(IMAGE + 0x0008u), &rsp, 8);
+        paged_last_seq = seq;
+    }
+
     void wait_window_drain() {
         for (unsigned n = 0; n < 100000; ++n) {
             if (top.ddr_hold && top.window_drained) return;

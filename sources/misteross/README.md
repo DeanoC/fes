@@ -25,7 +25,7 @@ The experimental embedded control/drain RTL is a standalone component under
 `cores/fes-common/rtl/fes_embedded_control.sv`. The FES
 [firmware verifier](../../platform/embedded/firmware/README.md) tests it against
 prepared TF-A functions. It has no RBF producer or shipped-core consumer.
-The [identity producer prototype](docs/architecture.md#embedded-control-endpoint)
+The [identity producer prototype](docs/architecture/de25-board.md#embedded-control-endpoint)
 builds a source-bound host simulation of that component, not a DE25 bitstream.
 The separate [DE25 board-control diagnostic](prototypes/de25_board_control/README.md)
 can overlay the endpoint on an explicitly selected board build for integration
@@ -49,7 +49,7 @@ and 16384-byte `coleco-cart`. Map extraction checks the selected Mistral
 database, routed ROM placements and blank INIT bits. ROM-less producers
 retain format 2. The Coleco MegaCart development producer emits format 4.
 Which format is current is the FES [core alignment](../../docs/core-alignment.md)
-contract. See [functional input identity](docs/architecture.md#functional-input-identity).
+contract. See [functional input identity](docs/architecture/identity-and-lanes.md#functional-input-identity).
 
 Coleco [video parts](docs/cores.md#video-parts-development-lane) link direct or
 scanline processing into a frozen pixel-clock socket. The separate native-pixel

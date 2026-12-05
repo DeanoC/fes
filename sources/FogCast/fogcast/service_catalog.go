@@ -161,6 +161,7 @@ func (s *Service) rememberScan(report catalog.ScanReport) {
 	s.lastScan = copied
 	s.lastScanOK = true
 	s.libraryMu.Unlock()
+	s.recordSyncScanStatus(copied)
 }
 
 type catalogLibraryRetirer interface {
@@ -481,7 +482,7 @@ func (s *Service) QueryWindow(ctx context.Context, query catalog.WindowQuery) (c
 }
 
 func (s *Service) PlatformLaunchable(system protocol.System) bool {
-	return system == catalog.CorePlatform || (system == protocol.PceCDPlatform && s.pceCDSystemCard != "")
+	return system == catalog.CorePlatform || (system == protocol.PceCDPlatform && s.pceCDSystemCard != "") || (system == protocol.MegaCDPlatform && s.megaCDBIOS != "")
 }
 
 func (s *Service) Platforms(ctx context.Context) ([]catalog.PlatformInfo, error) {

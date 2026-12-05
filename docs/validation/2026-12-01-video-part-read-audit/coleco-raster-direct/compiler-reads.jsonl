@@ -1,7 +1,0 @@
-{"event": "read", "path": "cores/fes-common/rtl/fes_video_part_cart.v"}
-{"event": "read", "path": "cores/fes-common/rtl/fes_video_part_direct.v"}
-{"event": "read", "path": "cores/fes-common/generated/fes_video_part.vh"}
-{"event": "read", "path": "cores/fes-common/rtl/fes_video_part_scanlines.v"}
-{"event": "read", "path": "cores/fes-common/generated/fes_video_part.vh"}
-{"event": "read", "path": "scripts/nextpnr_lease.py"}
-{"event": "read", "path": "scripts/nextpnr_lease.py"}

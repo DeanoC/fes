@@ -357,8 +357,9 @@ struct MediaDataInspection {
 };
 
 // A fes.media.ata-disk launch: the staged immutable base image, the geometry
-// its partition table was written with, and the media-data root that holds
-// its game's chunk delta.
+// its partition table was written with, optional BIOS CMOS 39h translation
+// (0=none, 1=lba, 2=large, 3=rechs; DE25 paged ATA only), and the media-data
+// root that holds its game's chunk delta.
 struct AtaDiskImage {
 	std::string path;
 	std::uint32_t size = 0;
@@ -367,6 +368,7 @@ struct AtaDiskImage {
 	std::uint16_t cylinders = 0;
 	std::uint16_t heads = 0;
 	std::uint16_t sectors_per_track = 0;
+	std::uint8_t translation = 0;
 };
 
 // A next-launch settings change: Pong's paddle speed, the pc386 settings, or the PC/XT settings.
@@ -802,12 +804,27 @@ public:
 	}
 };
 
+enum class NativeCaptureAction { start, status, stop, abort };
+
+struct NativeCaptureRequest {
+	NativeCaptureAction action = NativeCaptureAction::status;
+	std::string id, package_id, instance;
+	std::uint64_t generation = 0;
+	std::string address, ticket;
+	std::uint16_t port = 0;
+};
+
+struct NativeCaptureStatus {
+	std::string id, state, error;
+};
+
 class Runtime {
 public:
 	Runtime(Hardware&, LogSink&);
 #ifdef MISTER_RUNTIME_TESTING
 	// Deterministic identity/failure injection; absent from production builds.
-	Runtime(Hardware&, LogSink&, const std::string& test_instance);
+	Runtime(Hardware&, LogSink&, const std::string& test_instance,
+		const std::string& test_capture_reader = {});
 #endif
 	~Runtime();
 	Runtime(const Runtime&) = delete;
@@ -815,6 +832,7 @@ public:
 	// A selected MENU is the initial idle image. Empty arguments use the
 	// board's splash recipe; they never program a foreign splash before MENU.
 	Error Start(const std::string& menu_directory = {}, const std::string& menu_package_id = {});
+	Error NativeCapture(const NativeCaptureRequest& request, NativeCaptureStatus* result);
  Error ConfigureMenuPackage(const std::string&,const std::string&);
  Error SetSessionDisplay(const std::string& expected_package_id,
   std::uint64_t expected_generation,bool visible,bool launcher_focus);

@@ -53,10 +53,11 @@ guide, and do not treat a gap ladder as the schedule for this tree.
    architecture document in the same commit.
 4. Git history is the archive. Delete superseded code and documents instead of
    retaining duplicate, deprecated, or compatibility implementations.
-5. `docs/architecture.md` is the one canonical current architecture
-   description. `docs/oss-pnr.md` and `docs/cores.md` are the operator guides
-   for the two jobs. Do not create a third architecture, competing roadmap,
-   status report, evidence handoff, or task-plan archive.
+5. `docs/architecture.md` (with the split chapters under `docs/architecture/`)
+   is the one canonical current architecture description. `docs/oss-pnr.md` and
+   `docs/cores.md` are the operator guides for the two jobs. Do not create a
+   duplicate architecture, competing roadmap, status report, evidence handoff,
+   or task-plan archive.
 6. Extend a working build lane with the smallest useful change.
 7. If documentation, scripts, produced artifacts, and hardware observations
    disagree, resolve the discrepancy before unrelated development continues.

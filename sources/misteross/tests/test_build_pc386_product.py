@@ -253,7 +253,10 @@ class ManifestTest(unittest.TestCase):
         self.assertEqual(fields["core"]["id"], "fes.pc386")
         self.assertEqual(fields["core"]["name"], "FES pc386 (Quartus)")
         self.assertEqual(fields["abi"], {"id": "fes.computer", "major": 1, "minor": 1})
-        self.assertEqual([item["id"] for item in fields["interfaces"]], list(quartus.INTERFACES))
+        self.assertEqual([item["id"] for item in fields["interfaces"] if item["required"]],
+                         list(quartus.INTERFACES))
+        self.assertEqual([item for item in fields["interfaces"] if not item["required"]],
+                         [{"id": "fes.capture.pc386-native", "major": 1, "minor": 0, "required": False}])
         self.assertEqual(fields["build"]["id"], build_identity(record))
         self.assertIn(IDENTITIES["quartus_sh"], fields["build"]["toolchain"])
         self.assertIn(IDENTITIES["yosys"], fields["build"]["toolchain"])

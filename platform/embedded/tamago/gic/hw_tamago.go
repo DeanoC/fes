@@ -9,6 +9,7 @@ import (
 	"os/signal"
 	"runtime"
 	"runtime/goos"
+	"time"
 
 	"github.com/usbarmory/tamago/arm64"
 )
@@ -34,6 +35,10 @@ func New(gicd, gicr uint64) *Controller {
 // Serve dispatches Group 1 IRQs relayed by TamaGo's VBAR_EL1 vector until stop
 // is closed, then masks CPU IRQs and unregisters the signal handler.
 func (g *Controller) Serve(stop <-chan struct{}) {
+	// The vector masks CPU IRQs even when Relay misses the signal timer.
+	// In that case the pending GIC interrupt still needs acknowledgement.
+	recheck := time.NewTicker(50 * time.Millisecond)
+	defer recheck.Stop()
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, arm64.IRQ_SIGNAL)
 	defer func() {
@@ -59,6 +64,10 @@ func (g *Controller) Serve(stop <-chan struct{}) {
 			return
 		case <-sig:
 			g.Dispatch()
+		case <-recheck.C:
+			if !irqEnabled() {
+				g.Dispatch()
+			}
 		}
 	}
 }

@@ -700,7 +700,7 @@ void AppendMediaData(BoundedOutput* output, const MediaDataInspection* media_dat
 
 bool TryEncodeProtocol2Response(bool ok, const Status& status, const std::string& version,
 	const CorePackageInspection* inspection, const CoreData* core_data, const MenuFrameReply* menu_frame,
-	const MediaDataInspection* media_data, std::string* response)
+	const MediaDataInspection* media_data, const NativeCaptureStatus* capture, std::string* response)
 {
 	if (!status.active_package.composition.id.empty() && !status.active_package.static_composition.id.empty()) return false;
 	BoundedOutput output(kMaximumResponsePayloadBytes);
@@ -731,6 +731,16 @@ bool TryEncodeProtocol2Response(bool ok, const Status& status, const std::string
 	AppendInspectedPackage(&output, inspection);
 	AppendCoreData(&output, core_data);
 	AppendMediaData(&output, media_data);
+	if (capture) {
+		output.Append(",\"capture_id\":");
+		AppendQuoted(&output, capture->id);
+		output.Append(",\"capture_state\":");
+		AppendQuoted(&output, capture->state);
+		if (!capture->error.empty()) {
+			output.Append(",\"capture_error\":");
+			AppendQuoted(&output, capture->error);
+		}
+	}
 	output.Append("}");
 	if (!output.ok()) return false;
 	*response = output.Take();
@@ -741,10 +751,11 @@ bool TryEncodeProtocol2Response(bool ok, const Status& status, const std::string
 
 std::string EncodeResponse(std::int64_t, bool ok, const Status& status,
 	const std::string& version, const CorePackageInspection* inspected_package,
-	const CoreData* core_data, const MenuFrameReply* menu_frame, const MediaDataInspection* media_data)
+	const CoreData* core_data, const MenuFrameReply* menu_frame, const MediaDataInspection* media_data,
+	const NativeCaptureStatus* capture)
 {
 	std::string response;
-	if (TryEncodeProtocol2Response(ok, status, version, inspected_package, core_data, menu_frame, media_data, &response))
+	if (TryEncodeProtocol2Response(ok, status, version, inspected_package, core_data, menu_frame, media_data, capture, &response))
 		return response;
 	Status fallback = status;
 	fallback.system.clear();
@@ -754,7 +765,7 @@ std::string EncodeResponse(std::int64_t, bool ok, const Status& status,
 	fallback.generation = 0;
 	fallback.error = {ErrorCode::io_failed,
 		"response exceeds 65536 bytes", "lifecycle"};
-	if (TryEncodeProtocol2Response(false, fallback, "-", nullptr, nullptr, nullptr, nullptr, &response))
+	if (TryEncodeProtocol2Response(false, fallback, "-", nullptr, nullptr, nullptr, nullptr, nullptr, &response))
 		return response;
 	return "{\"protocol\":2,\"ok\":false,\"state\":\"idle\","
 		"\"execution\":\"none\",\"system\":null,\"core\":null,"

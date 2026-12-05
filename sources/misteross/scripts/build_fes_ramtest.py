@@ -12,6 +12,7 @@ import argparse
 import json
 from pathlib import Path
 import sys
+import tempfile
 
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -24,6 +25,7 @@ from scripts.core_package import encode_manifest
 from scripts.export_core_package import build_identity, encode_build_record, export_package, functional_record_fields
 from scripts.search_placer_qor import SearchError, route_after_synth
 from scripts import pnr_recipe
+from scripts import ramtest_sdram_window as sdram_window
 
 QSF = "cores/fes-ramtest/constraints.qsf"
 # The tester's own pad registers, after the pin file PC/XT shares; nextpnr
@@ -323,6 +325,27 @@ def sdram_pad_register_evidence(design: dict) -> dict:
             "dq": sum(1 for _, d in expected.values() if d == "inout"), "pads": pads}
 
 
+def sdram_read_hold_evidence(nextpnr: Path, output: Path, root: Path, *, output_relative: Path, env) -> dict:
+    """#2451 slice 4: nextpnr's read-hold gate on the routed seal. It
+    replays the checkpoint without packing, placing or routing, so the seal's
+    bytes are untouched; it fails the build unless every DQ read meets the
+    chip's hold at the declared flights and the replay's bitstream is the
+    routed one. Read setup, writes and commands stay with the Quartus check
+    build (DeanoC/nextpnr#341)."""
+    with tempfile.TemporaryDirectory(prefix="fes-ramtest-read-hold-") as directory:
+        def run(argv: list[str], log: Path) -> None:
+            board._run_tool((str(nextpnr), *argv), root, log, output_relative=output_relative,
+                            env=env, audit_source_root=root)
+        try:
+            result = sdram_window.run_gate(board._read_json(output / "routed.json", "routed design"),
+                                           output / "core.rbf", Path(directory), run, board.TARGET)
+        except sdram_window.WindowError as exc:
+            raise board.BuildError(f"SDRAM read hold gate: {exc}") from exc
+    if result["result"] != "pass":
+        raise board.BuildError("SDRAM read hold gate failed: " + "; ".join(result["reasons"]))
+    return result
+
+
 def require_clean_source(root, pinned_inputs):
     try:
         return board._require_clean_source(root, pinned_inputs=pinned_inputs)
@@ -372,6 +395,9 @@ def build(root: Path = ROOT, package_store=None, *, cache_root: Path | None = No
             gpu_backend=gpu_choice(gpu_router)[0])
         evidence["sdram_pad_registers"] = sdram_pad_register_evidence(
             board._read_json(output / "routed.json", "routed design"))
+        evidence["sdram_read_hold"] = sdram_read_hold_evidence(
+            authenticated["nextpnr-mistral"].path, output, root,
+            output_relative=Path(output_relative), env=invocation.env)
         evidence["hps_ddr"] = board_evidence.hps_ddr_layout_evidence(
             board._read_json(output / "synth.json", "synthesis evidence"), "synthesized", root, idle=False)
         evidence.update({"build_id": build_identity(record), "device": board.TARGET,

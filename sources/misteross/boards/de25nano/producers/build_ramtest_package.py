@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 """Build the DE25 managed board-SDRAM tester; never program hardware."""
+
+QUARTUS_NEEDS_VENDOR = "de25"
 from pathlib import Path
 import sys
 

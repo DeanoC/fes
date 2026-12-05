@@ -3,7 +3,10 @@ import argparse
 from functools import lru_cache
 import json
 from pathlib import Path
+import re
 import subprocess
+
+ROOT = Path(__file__).resolve().parents[1]
 
 try:
     from scripts.hil_plan import GO_SOURCE_SUFFIXES
@@ -23,7 +26,6 @@ TAMAGO_CI_ROOTS = (
     'platform/embedded/tamago',
     'platform/embedded/nano',
     'platform/embedded/runtime',
-    'sources/FogCast',
     'sources/misteross/expansion',
     'sources/libmister-runtime/include',
     'sources/libmister-runtime/src/native',
@@ -34,17 +36,331 @@ TAMAGO_CI_INPUTS = frozenset({
     'scripts/ci_tamago.sh',
     'scripts/tamago_ci.py',
     'tests/test_tamago_ci.py',
+    'sources/FogCast/go.mod',
+    'sources/FogCast/go.sum',
+    'sources/FogCast/appliance/go.mod',
+    'sources/FogCast/appliance/go.sum',
     'sources/misteross/scripts/core_package.py',
     'sources/misteross/scripts/rfc3986_validator.py',
     'sources/libmister-runtime/src/daemon/json.hpp',
     'sources/libmister-runtime/src/runtime.cpp',
 })
+FOGCAST_MODULE_PREFIX = 'github.com/DeanoC/FogCast'
+_GO_KEYWORDS = frozenset({
+    'break', 'default', 'func', 'interface', 'select', 'case', 'defer', 'go',
+    'map', 'struct', 'chan', 'else', 'goto', 'package', 'switch', 'const',
+    'fallthrough', 'if', 'range', 'type', 'continue', 'for', 'import', 'return', 'var',
+})
+
+
+def _unquote_go_string(literal, quote='"'):
+    """Unquote one interpreted Go string or rune literal."""
+    if len(literal) < 2 or literal[0] != quote or literal[-1] != quote:
+        raise ValueError('invalid Go literal')
+    result = []
+    index = 1
+    end = len(literal) - 1
+    simple = {'a': '\a', 'b': '\b', 'f': '\f', 'n': '\n', 'r': '\r',
+              't': '\t', 'v': '\v', '\\': '\\', '"': '"', "'": "'"}
+    while index < end:
+        char = literal[index]
+        if char != '\\':
+            if char == '\n' or 0xD800 <= ord(char) <= 0xDFFF:
+                raise ValueError('invalid character in Go literal')
+            result.append(char)
+            index += 1
+            continue
+
+        index += 1
+        if index >= end:
+            raise ValueError('incomplete Go escape')
+        escape = literal[index]
+        if escape in simple:
+            result.append(simple[escape])
+            index += 1
+            continue
+        if escape in '01234567':
+            digits = literal[index:index + 3]
+            if len(digits) != 3 or any(digit not in '01234567' for digit in digits):
+                raise ValueError('invalid Go octal escape')
+            value = int(digits, 8)
+            if value > 0xff:
+                raise ValueError('Go octal escape is out of range')
+            result.append(chr(value))
+            index += 3
+            continue
+        if escape in 'xuU':
+            width = {'x': 2, 'u': 4, 'U': 8}.get(escape)
+            if width is None:
+                raise ValueError('invalid Go escape')
+            digits = literal[index + 1:index + 1 + width]
+            if len(digits) != width or any(digit not in '0123456789abcdefABCDEF' for digit in digits):
+                raise ValueError('invalid Go hexadecimal escape')
+            value = int(digits, 16)
+            if escape != 'x' and (value > 0x10ffff or 0xd800 <= value <= 0xdfff):
+                raise ValueError('invalid Unicode code point in Go escape')
+            result.append(chr(value))
+            index += width + 1
+            continue
+        raise ValueError('unknown Go escape')
+    return ''.join(result)
+
+
+def _go_tokens(source):
+    """Return Go lexical tokens, or None when a literal/comment is malformed."""
+    tokens = []
+    index = 0
+    line = 1
+    while index < len(source):
+        char = source[index]
+        if char in ' \t\r\n':
+            if char == '\n':
+                line += 1
+            index += 1
+            continue
+        if source.startswith('//', index):
+            end = source.find('\n', index)
+            if end < 0:
+                break
+            index = end
+            continue
+        if source.startswith('/*', index):
+            end = source.find('*/', index + 2)
+            if end < 0:
+                return None
+            line += source[index:end + 2].count('\n')
+            index = end + 2
+            continue
+
+        start = index
+        start_line = line
+        if char == '`':
+            end = source.find('`', index + 1)
+            if end < 0:
+                return None
+            literal = source[index:end + 1]
+            value = literal[1:-1].replace('\r', '')
+            line += literal.count('\n')
+            tokens.append(('string', value, start_line, line))
+            index = end + 1
+            continue
+        if char in ('"', "'"):
+            index += 1
+            escaped = False
+            while index < len(source):
+                current = source[index]
+                if current == '\n':
+                    return None
+                if escaped:
+                    escaped = False
+                    index += 1
+                    continue
+                if current == '\\':
+                    escaped = True
+                    index += 1
+                    continue
+                if current == char:
+                    break
+                index += 1
+            if index >= len(source):
+                return None
+            literal = source[start:index + 1]
+            try:
+                value = _unquote_go_string(literal, char)
+            except ValueError:
+                return None
+            if char == "'":
+                if len(value) != 1:
+                    return None
+                tokens.append(('other', '', start_line, start_line))
+            else:
+                tokens.append(('string', value, start_line, start_line))
+            index += 1
+            continue
+        if char == '_' or char.isalpha():
+            index += 1
+            while index < len(source) and (
+                    source[index] == '_' or source[index].isalpha() or source[index].isdecimal()):
+                index += 1
+            tokens.append(('ident', source[start:index], start_line, start_line))
+            continue
+        tokens.append(('punct', char, start_line, start_line))
+        index += 1
+    return tokens
+
+
+def _parse_go_imports(source):
+    """Parse import declarations and return paths, or None if they are ambiguous."""
+    tokens = _go_tokens(source)
+    if tokens is None:
+        return None
+
+    def parse_spec(index):
+        if index >= len(tokens):
+            return None
+        token = tokens[index]
+        if token[0] == 'string':
+            return token[1], index + 1, token
+        if ((token[0] == 'ident' and token[1] not in _GO_KEYWORDS) or
+                token[:2] == ('punct', '.')):
+            alias = token
+            index += 1
+            if index >= len(tokens) or tokens[index][0] != 'string':
+                return None
+            path = tokens[index]
+            if path[2] != alias[3]:
+                return None
+            return path[1], index + 1, path
+        return None
+
+    imports = []
+    index = 0
+    while index < len(tokens):
+        if tokens[index][:2] != ('ident', 'import'):
+            index += 1
+            continue
+        index += 1
+        if index < len(tokens) and tokens[index][:2] == ('punct', '('):
+            index += 1
+            while True:
+                if index >= len(tokens):
+                    return None
+                if tokens[index][:2] == ('punct', ')'):
+                    close = tokens[index]
+                    index += 1
+                    break
+                spec = parse_spec(index)
+                if spec is None:
+                    return None
+                path, index, path_token = spec
+                imports.append(path)
+                if index < len(tokens) and tokens[index][:2] == ('punct', ';'):
+                    index += 1
+                    continue
+                if index < len(tokens) and tokens[index][:2] == ('punct', ')'):
+                    continue
+                if index < len(tokens) and tokens[index][2] > path_token[3]:
+                    continue
+                return None
+            if index < len(tokens):
+                if tokens[index][:2] == ('punct', ';'):
+                    index += 1
+                elif tokens[index][2] <= close[3]:
+                    return None
+            continue
+
+        spec = parse_spec(index)
+        if spec is None:
+            return None
+        path, index, path_token = spec
+        imports.append(path)
+        if index < len(tokens) and tokens[index][:2] == ('punct', ';'):
+            index += 1
+        elif index < len(tokens) and tokens[index][2] <= path_token[3]:
+            return None
+    return tuple(imports)
+
+
+def _rel_dir(path, base):
+    rel = path.relative_to(base).as_posix()
+    return '' if rel == '.' else rel
+
+
+@lru_cache(maxsize=1)
+def tamago_fogcast_packages(root=ROOT):
+    """Return (imported_pkgs, known_pkgs) under sources/FogCast, or None on error."""
+    tamago_dir = root / 'platform/embedded/tamago'
+    fg_root = root / 'sources/FogCast'
+    embedded_host = fg_root / 'cmd/fogcast-embedded-host'
+    if not tamago_dir.is_dir() or not embedded_host.is_dir():
+        return None
+    known_pkgs = set()
+    for go_file in fg_root.rglob('*.go'):
+        rel_dir = go_file.parent.relative_to(fg_root)
+        if 'testdata' in rel_dir.parts:
+            continue
+        known_pkgs.add('' if rel_dir.as_posix() == '.' else rel_dir.as_posix())
+    if not known_pkgs:
+        return None
+
+    queue = {'cmd/fogcast-embedded-host'}
+
+    def add_imports(src):
+        try:
+            text = src.read_text(encoding='utf-8')
+        except (OSError, UnicodeError):
+            return False
+        imports = _parse_go_imports(text)
+        if imports is None:
+            return False
+        for imp in imports:
+            if imp == FOGCAST_MODULE_PREFIX:
+                queue.add('')
+            elif imp.startswith(FOGCAST_MODULE_PREFIX + '/'):
+                rel = imp[len(FOGCAST_MODULE_PREFIX) + 1:]
+                if not rel or any(part in ('', '.', '..') for part in rel.split('/')):
+                    return False
+                queue.add(rel)
+        return True
+
+    for src in tamago_dir.rglob('*.go'):
+        if not add_imports(src):
+            return None
+    for src in embedded_host.glob('*.go'):
+        if src.name.endswith('_test.go'):
+            continue
+        if not add_imports(src):
+            return None
+
+    imported = set()
+    while queue:
+        pkg = queue.pop()
+        if pkg in imported:
+            continue
+        imported.add(pkg)
+        pkg_dir = fg_root / pkg if pkg else fg_root
+        if not pkg_dir.is_dir():
+            continue
+        for src in pkg_dir.glob('*.go'):
+            if src.name.endswith('_test.go'):
+                continue
+            if not add_imports(src):
+                return None
+    return frozenset(imported), frozenset(known_pkgs)
+
+
+def tamago_fogcast_input(path):
+    """True if a sources/FogCast path reaches TamaGo or fogcast-embedded-host, failing closed."""
+    if path == 'sources/FogCast':
+        return True
+    if not path.startswith('sources/FogCast/'):
+        return False
+    rel = path.removeprefix('sources/FogCast/')
+    parts = Path(rel).parts
+    if not rel or '..' in parts or Path(rel).as_posix() != rel:
+        return True
+    closure = tamago_fogcast_packages()
+    if closure is None:
+        return True
+    imported_pkgs, known_pkgs = closure
+    parent = _rel_dir(Path(rel).parent, Path('.'))
+    if rel.endswith('_test.go') and 'testdata' not in parts and parent in known_pkgs:
+        return False
+    cur = Path(rel).parent
+    while True:
+        cur_rel = _rel_dir(cur, Path('.'))
+        if cur_rel in known_pkgs:
+            return cur_rel in imported_pkgs
+        if cur == cur.parent:
+            return True
+        cur = cur.parent
 
 
 def tamago_input(path):
     """True when path is in the TamaGo CI runner or local Go/Python dependency closure."""
     return (any(path == root or path.startswith(root + '/') for root in TAMAGO_CI_ROOTS) or
-            path in TAMAGO_CI_INPUTS)
+            path in TAMAGO_CI_INPUTS or
+            tamago_fogcast_input(path))
 # Application, z80, pc386 and the DE25 x87 backend are simulation-only
 # families; PC/XT also has a package producer.
 CORES = ('application', 'pong', 'zx81', 'coleco', 'sg1000', 'sms', 'apple2', 'c64', 'spectrum', 'menu', 'z80', 'atari-st', 'ramtest', 'riscv', 'pcxt',
@@ -456,8 +772,15 @@ def fpga_cores(path):
                 and parts[2] in ('rtl', 'sim') and parts[3] == 'riscv'):
             return ('riscv',), 'original RV32I CPU and its fes.riscv consumer'
         if len(parts) >= 4 and parts[1] == 'fes-common' and parts[2] in ('rtl', 'sim') and parts[3] == 'sdram':
-            # The RAM tester's simulation also runs the controller against
-            # the timing-checking chip model.
+            # The RAM testers' simulations also run the controller: the DE10
+            # one against the timing-checking chip model, the managed DE25
+            # one in its whole component (#2451 S3). Each PHY reaches only
+            # its own tester.
+            name = '/'.join(parts[2:])
+            if name in ('rtl/sdram/fes_sdram_de25.v', 'rtl/sdram/fes_sdram_de25_avalon.v'):
+                return ('sdram', 'de25-ramtest'), 'shared SDRAM controller DE25 PHY, its bench and the DE25 RAM tester'
+            if name == 'rtl/sdram/fes_sdram.v':
+                return ('sdram', 'ramtest', 'de25-ramtest'), 'shared SDRAM controller, its bench and both RAM testers'
             return ('sdram', 'ramtest'), 'shared SDRAM controller, its bench and the DE10 RAM tester'
         if len(parts) >= 4 and parts[1:3] == ('fes-common', 'vendor'):
             return ('pcxt', 'pc386'), 'shared PIC and PIT imports'
@@ -483,6 +806,8 @@ def fpga_cores(path):
             if len(parts) == 4 and parts[3] in SHARED_RTL:
                 return SHARED_RTL[parts[3]], 'shared RTL consumers'
     if len(parts) == 2 and parts[0] == 'scripts':
+        if parts[1] == 'quartus_jobs.py':
+            return (), 'Quartus host dispatch; no RTL consumer'
         if parts[1] in ('sim_fes_native_video.py', 'sim_fes_coleco_native.py', 'sim_fes_native_socket.py',
                         'sim_fes_coleco_session.py'):
             return ('coleco',), 'native pixel/frame and Coleco source simulation recipes'

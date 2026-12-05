@@ -120,6 +120,143 @@ print(package)
             return bundle.resolve_core_package(self.source, 'd' * 40,
                 self.directory / 'selection.toml', recipe=self.recipe, force=force)
 
+    def _assert_build_then_hit_preserves_selection(self, force):
+        # The first resolve must authenticate and build into an empty cache;
+        # the second resolves the same sealed bytes without a compiler.
+        cache = self.directory / 'empty-cache'
+        store = self.source / 'build/packages'
+        selection = self.directory / 'fresh-selection.toml'
+        selected_record = bundle.canonical_package_record(
+            self.source, recipe=self.recipe, selection_only=True)
+        canonical = bundle.canonical_package_record
+
+        def request(source, *args, **kwargs):
+            if kwargs.get('selection_only'):
+                return canonical(source, *args, **kwargs)
+            return self.record
+
+        def produce(*args, **kwargs):
+            store.mkdir(parents=True, exist_ok=True)
+            shutil.copytree(self.cached, store / self.cached.name)
+            sidecar = store / (self.cached.name + '.build-inputs.json')
+            sidecar.write_bytes(self.record)
+            sidecar.chmod(0o444)
+
+        with patch.object(bundle, 'ARTIFACT_CACHE_ROOT', cache), \
+             patch.object(bundle, 'canonical_package_record', side_effect=request) as derive, \
+             patch.object(bundle, '_build_package', side_effect=produce) as build:
+            fresh = bundle.resolve_core_package(self.source, 'd' * 40, selection, recipe=self.recipe, force=force)
+            cached = bundle.resolve_core_package(self.source, 'd' * 40, selection, recipe=self.recipe)
+        build.assert_called_once()
+        self.assertEqual(sum(not call.kwargs.get('selection_only') for call in derive.call_args_list), 1)
+        self.assertEqual(fresh['inputs'], cached['inputs'])
+        provenance = fresh['inputs']['source_selection']
+        self.assertEqual(provenance['selected_record_sha256'], hashlib.sha256(selected_record).hexdigest())
+        self.assertEqual(provenance['original_record_sha256'], hashlib.sha256(self.record).hexdigest())
+        self.assertNotEqual(provenance['selected_record_sha256'], provenance['original_record_sha256'])
+
+    def test_fresh_build_and_cache_hit_have_identical_selection_provenance(self):
+        self._assert_build_then_hit_preserves_selection(force=False)
+
+    def test_forced_build_and_cache_hit_have_identical_selection_provenance(self):
+        self._assert_build_then_hit_preserves_selection(force=True)
+
+    def test_verification_selects_the_recorded_forced_package_among_other_executions(self):
+        packages = []
+        for variant in ('alpha', 'beta'):
+            payload = self.directory / (variant + '.rbf')
+            payload.write_bytes(self.original_bytes + variant.encode())
+            program = self.export_program.replace('synthetic; no FPGA compiler', 'synthetic ' + variant)
+            package = Path(subprocess.check_output([sys.executable, '-c', program,
+                str(payload), str(self.fixture / 'manifests/valid-basic.toml')],
+                cwd=self.source, text=True).strip())
+            record = package.with_suffix('.build-inputs.json')
+            packages.append((package, record, record.read_bytes()))
+        packages.sort(key=lambda item: item[0].name)
+        older, newer = packages
+        self.assertNotEqual(older[0].name, newer[0].name)
+        cache = self.directory / 'two-executions'
+        bundle.artifact_cache.publish(cache, older[1], older[0])
+        store = self.source / 'build/packages'
+        selection = self.directory / 'forced-selection.toml'
+        canonical = bundle.canonical_package_record
+
+        def request(source, *args, **kwargs):
+            return canonical(source, *args, **kwargs) if kwargs.get('selection_only') else newer[2]
+
+        def produce(*args, **kwargs):
+            store.mkdir(parents=True, exist_ok=True)
+            shutil.copytree(newer[0], store / newer[0].name)
+            sidecar = store / (newer[0].name + '.build-inputs.json')
+            sidecar.write_bytes(newer[2])
+            sidecar.chmod(0o444)
+
+        with patch.object(bundle, 'ARTIFACT_CACHE_ROOT', cache), \
+             patch.object(bundle, 'canonical_package_record', side_effect=request), \
+             patch.object(bundle, '_build_package', side_effect=produce) as build:
+            fresh = bundle.resolve_core_package(self.source, 'd' * 40, selection, recipe=self.recipe, force=True)
+            ordinary = bundle.resolve_core_package(self.source, 'd' * 40, selection, recipe=self.recipe)
+            checked = bundle.resolve_core_package(self.source, 'd' * 40, selection, recipe=self.recipe,
+                                                   expected_inputs=fresh['inputs'])
+            build.assert_called_once()
+            self.assertEqual(fresh['inputs']['selection']['package_id'], newer[0].name)
+            self.assertEqual(ordinary['inputs']['selection']['package_id'], older[0].name)
+            self.assertEqual(checked['inputs'], fresh['inputs'])
+            altered = json.loads(json.dumps(fresh['inputs']))
+            altered['source_selection']['original_record_sha256'] = 'f' * 64
+            with self.assertRaisesRegex(ValueError, 'recorded package is unavailable'):
+                bundle.resolve_core_package(self.source, 'd' * 40, selection, recipe=self.recipe,
+                                            expected_inputs=altered)
+            altered = json.loads(json.dumps(fresh['inputs']))
+            altered['core_rbf_sha256'] = 'f' * 64
+            with patch.object(bundle.artifact_cache, 'publish') as publish:
+                with self.assertRaisesRegex(ValueError, 'recorded package inputs differ'):
+                    bundle.resolve_core_package(self.source, 'd' * 40, selection, recipe=self.recipe,
+                                                expected_inputs=altered)
+                publish.assert_not_called()
+            build.assert_called_once()
+
+    def test_verification_does_not_run_pending_lockstep_for_unavailable_record(self):
+        def pending(*args, **kwargs):
+            if kwargs.get('pending') is not None:
+                kwargs['pending'].append((self.cached, self.directory / 'record', self.directory))
+            return []
+        with patch.object(bundle, 'ARTIFACT_CACHE_ROOT', self.directory / 'empty-cache'), \
+             patch.object(bundle, '_matching_package_candidates', side_effect=pending), \
+             patch.object(bundle, '_pc386_reuse') as lockstep, \
+             patch.object(bundle, '_build_package') as build:
+            with self.assertRaisesRegex(ValueError, 'recorded package is unavailable'):
+                bundle.resolve_core_package(self.source, 'd' * 40, self.directory / 'missing.toml',
+                                            recipe=self.recipe, expected_inputs={})
+            lockstep.assert_not_called()
+            build.assert_not_called()
+
+    def test_authentication_refuses_source_or_toolchain_drift_before_build(self):
+        selected_record = bundle.canonical_package_record(
+            self.source, recipe=self.recipe, selection_only=True)
+        canonical = bundle.canonical_package_record
+        for change in ('toolchain', 'revision'):
+            fields = json.loads(self.record)
+            if change == 'toolchain':
+                fields['source_inputs']['cores/fixture/toolchain.lock'] = 'f' * 64
+            else:
+                fields['revision'] = 'e' * 40
+            changed = bundle.artifact_cache.identity.canonical(
+                bundle.artifact_cache.identity.with_identities(fields)) + b'\n'
+            self.assertEqual(bundle.artifact_cache.functional_key(selected_record),
+                             bundle.artifact_cache.functional_key(changed))
+            for force in (False, True):
+                with self.subTest(change=change, force=force):
+                    def request(source, *args, **kwargs):
+                        return canonical(source, *args, **kwargs) if kwargs.get('selection_only') else changed
+                    with patch.object(bundle, 'ARTIFACT_CACHE_ROOT', self.directory / 'empty-cache'), \
+                         patch.object(bundle, 'canonical_package_record', side_effect=request), \
+                         patch.object(bundle, '_build_package') as build:
+                        with self.assertRaisesRegex(ValueError, 'source or toolchain selection changed'):
+                            bundle.resolve_core_package(self.source, 'd' * 40,
+                                self.directory / 'drift.toml', recipe=self.recipe, force=force)
+                        build.assert_not_called()
+
     def test_packaging_change_reuses_sealed_package_without_a_compiler(self):
         path = self.source / 'scripts/export_core_package.py'
         path.write_text(path.read_text() + '\n# Packaging-only fixture edit.\n')

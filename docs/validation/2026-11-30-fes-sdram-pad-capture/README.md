@@ -84,7 +84,10 @@ ns, a window 1.722 ns negative (`stage-b/w143-groups.tsv`). Each rate's S is
 the window's centre plus the declared round trip's centre (0.8 ns); at 100
 MHz it is snapped to the PLL's 0.417 ns phase step (22 steps, 9167 ps phase,
 S = 14.167 ns). The other rates take the exact value and Quartus rounds the
-phase. Only 50 and 100 MHz have a window: 120 to 167 MHz are diagnostics
+phase. (Wrong: Quartus refuses an off-grid phase, so 50, 120, 133 and 143
+MHz did not fit. #2542 snaps every rate; see
+[2026-12-01-fes-ramtest-pll-grid](../2026-12-01-fes-ramtest-pll-grid/README.md).)
+Only 50 and 100 MHz have a window: 120 to 167 MHz are diagnostics
 that do not meet the datasheet window at all four corners.
 
 `BOARD_RETURN_PS` and its derived read return are deleted. The PHY takes S

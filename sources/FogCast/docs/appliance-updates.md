@@ -10,7 +10,11 @@ Build the operator client in this checkout:
 ```sh
 make build-fes-update
 bin/fes-update --action status
-bin/fes-update --action update --release /absolute/path/to/release-directory
+bin/fes-update --action images
+bin/fes-update --action keep --image-sha256 <sha256>
+bin/fes-update --action unkeep --image-sha256 <sha256>
+bin/fes-update --action delete --image-sha256 <sha256>
+bin/fes-update --action update --release /absolute/path/to/release-directory [--keep <sha256>]
 bin/fes-update --action rollback
 bin/fes-update --action confirm --release /absolute/path/to/release-directory
 ```
@@ -55,9 +59,13 @@ that transition; it never blindly repeats an accepted activation.
 
 | Target route | Request | Result |
 | --- | --- | --- |
-| `GET /v1/update` | Bearer authentication | Actual boot/image, trial, `fallback_image_sha256`, raw idle, good/previous/pending, state integrity, `fat_idle_sha256`, `idle_sha256`, and `splash_warning` when a non-trial splash repair fails |
+| `GET /v1/update` | Bearer authentication | Actual boot/image, trial, `fallback_image_sha256`, raw idle, good/previous/pending, `kept_images`, `kept_images_corrupt`, state integrity, `fat_idle_sha256`, `idle_sha256`, and `splash_warning` when a non-trial splash repair fails |
+| `GET /v1/update/images` | Bearer authentication | Stored image inventory (`image_sha256`, `image_size`, `version`, `kept`, `protected`, `protection_reasons`) |
 | `GET /v1/update/capacity?image_sha256=…&image_size=…` | Bearer authentication | Read-only, point-in-time release-space estimate for this image |
 | `POST /v1/update/stage` | Raw image, exact Content-Length, `X-FogCast-Release-Manifest` base64 JSON | Verified immutable staged manifest (201) |
+| `POST /v1/update/keep` | JSON `image_sha256` | Pin an existing stored image in `kept.json`; returns status (200) |
+| `POST /v1/update/unkeep` | JSON `image_sha256` | Remove an image pin from `kept.json` without deleting the file; returns status (200) |
+| `POST /v1/update/delete` | JSON `image_sha256` | Remove an unprotected image, manifest, and staged splash; returns status (200), 409 `UPDATE_IMAGE_PROTECTED`, or 404 `UPDATE_NOT_FOUND` |
 | `POST /v1/update/activate` | JSON `image_sha256` | Persist selection, flush `rebooting:true`, reboot (202) |
 | `POST /v1/update/rollback` | Empty body | Select previous, flush, reboot (202) |
 | `POST /v1/update/confirm` | JSON `boot_id`, `image_sha256` | Durable exact trial confirmation (200) |
@@ -115,15 +123,28 @@ upload passes the size, ext4, and digest checks, staging deletes unreferenced
 images oldest first, only until the image, the margin, and the splash reserve
 fit, then copies the verified file
 into the release store. It keeps the factory image, known-good, previous,
-pending, trial, the `boot.json` image, and every image in the release store
+pending, trial, confirmed, the `boot.json` image and its fallback sidecar, any
+image pinned in `kept.json`, and every image in the release store
 that backs a loop device. It does not change the boot selection and does not
 touch `u-boot.txt` or FAT `/idle.rbf`. If no qualifying filesystem can hold
 the upload, staging returns the storage error without deleting images. If the
 verified spill exists but unprotected images still cannot make enough room,
 staging can prune those images before returning the error. An unreadable `boot.json`,
-corrupt selection state, or a failed loop-device scan refuses the prune.
+corrupt selection state, corrupt `kept.json`, or a failed loop-device scan refuses the prune.
 Prune also deletes `splashes/<image sha256>.rbf` and its `.sha256` sidecar
 with that image.
+
+`fes-update --action keep` (or `--keep <sha256>` on `--action update`) pins an
+existing stored image in the checksummed `/media/fat/fogcast/releases/kept.json`
+sidecar instead of modifying `state.json`, so existing bootstrap readers remain
+unaffected. `fes-update --action unkeep` drops the pin without deleting the
+file. `fes-update --action delete` deletes an unprotected published image, its
+manifest, and its staged splash sidecars; it refuses any protected image
+(`factory`, `good`, `previous`, `pending`, `trial`, `confirmed`, `boot`,
+`boot_fallback`, `kept`, or `mounted`) with HTTP `409` `UPDATE_IMAGE_PROTECTED`.
+If `kept.json` is corrupt or unreadable, `GET /v1/update` still returns boot
+status with `kept_images_corrupt: true` while listing, keep/unkeep, delete,
+capacity, and low-space prune fail closed.
 
 Confirmation copies the running image's sealed idle core onto FAT `/idle.rbf`.
 The agent checks `/usr/share/mister-runtime/idle.rbf` against `idle_sha256` in

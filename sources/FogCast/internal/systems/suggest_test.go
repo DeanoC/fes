@@ -88,3 +88,44 @@ func TestMatchSuggestedFoldersNestedExtensionsCapAndSecurity(t *testing.T) {
 		t.Fatalf("expected nil for missing root, got %+v", none)
 	}
 }
+
+func TestMatchSuggestedComputerFamilyFolders(t *testing.T) {
+	root := t.TempDir()
+	cases := []struct {
+		system   protocol.System
+		relDir   string
+		files    []string
+		ignored  string
+		wantZero bool
+	}{
+		{"zx81", "games/ZX81", []string{"3d_monster_maze.p"}, "readme.txt", false},
+		{"spectrum", "games/Spectrum", []string{"manic.tzx", "jetset.tap"}, "notes.txt", false},
+		{"atari-st", "games/AtariST", []string{"elite.st"}, "cover.png", false},
+		{"c64", "games/C64", []string{"last_ninja.d64"}, "manual.pdf", false},
+		{"pcxt", "games/PCXT", []string{"freedos.img"}, "info.nfo", false},
+	}
+	for _, tc := range cases {
+		dir := filepath.Join(root, filepath.FromSlash(tc.relDir))
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		for _, f := range tc.files {
+			if err := os.WriteFile(filepath.Join(dir, f), []byte("data"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := os.WriteFile(filepath.Join(dir, tc.ignored), []byte("doc"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tc := range cases {
+		row, ok := Lookup(tc.system)
+		if !ok {
+			t.Fatalf("Lookup(%q) missing", tc.system)
+		}
+		got := MatchSuggestedFolders(root, tc.system, nil, row.Extensions, 50)
+		if len(got) != 1 || got[0].RelPath != tc.relDir || got[0].GameCount != len(tc.files) {
+			t.Fatalf("%s matches = %+v, want rel=%q count=%d", tc.system, got, tc.relDir, len(tc.files))
+		}
+	}
+}

@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 """Prepare a Spectrum 48K project with the native Tenfoot HPS envelope."""
+
+QUARTUS_NEEDS_VENDOR = "de25"
 from pathlib import Path
 import argparse
 import json

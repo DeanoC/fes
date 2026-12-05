@@ -4270,7 +4270,8 @@ void TestPc386WindowFaultRefusesTheDiskSave()
 	if (DIR* chunks = opendir(ns.c_str())) {
 		// Chunks read before the late fault are unreferenced: nothing published them.
 		while (const dirent* entry = readdir(chunks))
-			if (entry->d_name[0] != '.') assert(unlink((ns + "/" + entry->d_name).c_str()) == 0);
+			if (entry->d_name[0] != '.' || std::strncmp(entry->d_name, ".staged-", 8) == 0)
+				assert(unlink((ns + "/" + entry->d_name).c_str()) == 0);
 		closedir(chunks);
 	}
 	assert(rmdir(ns.c_str()) == 0);
@@ -7029,7 +7030,8 @@ void TestDe25FirmwareMachineUploadsBeforeRelease(bool atari_st,FirmwareTrial tri
  // advertised until this runtime has a window backend.
  for(const auto& abi:hardware.capabilities().abis)for(const auto& interface:abi.interfaces)
   assert(interface.id!="fes.memory.hps-ddr"&&interface.id!="fes.fabric.de25-hps-window"&&
-   interface.id!="fes.media.ata-disk"&&interface.id!="fes.pc386.machine");
+   interface.id!="fes.fabric.de25-ata-paged"&&interface.id!="fes.media.ata-disk"&&
+   interface.id!="fes.pc386.machine");
  CoreROMLink link;
  link.rom_id="machine-rom";link.map_sha256=hash(map);link.source_sha256=hash(image);link.source_size=bytes;
  link.programmed_sha256=hash(payload);link.programmed_size=payload.size();

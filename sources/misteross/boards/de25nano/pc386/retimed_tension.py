@@ -21,7 +21,7 @@ from scripts.quartus_tools import held_quartus_lease  # noqa: E402
 
 RULE = 'TMC-20602'
 REVIEW = 'retimed-machine-control-tension'
-POLICY = 'de25-pc386-retimed-tension-v2'
+POLICY = 'de25-pc386-retimed-tension-v3'
 PROJECT = Path('combined/hps/project')
 DRC = PROJECT / 'output_files/golden_top.tq.drc.signoff.rpt'
 FIT_VERSION = PROJECT.parent / 'quartus-version.txt'
@@ -88,6 +88,33 @@ def reviewed_targets(drc, control_basis, retimed_basis):
             mf.require(location is not None and location.groups() == (name['x'], name['y']),
                        RULE + ' register location does not match the fitted name: ' + row[0])
     return tuple(row[0] for row in rows)
+
+
+def reviewed_biu_reset_targets(drc, driver_pattern):
+    """Return the exact BIU-reset .comb LNT aliases that require a live fit proof."""
+    summary = re.search(r'^; LNT-30010 - [^;]+; (?:Critical|High|Medium|Low|Info)\s*;\s*(\d+)\s*;', drc, re.M)
+    if summary is None or int(summary[1]) == 0:
+        return ()
+    header, rows = mf.table(drc, 'LNT-30010')
+    mf.require(len(rows) == int(summary[1]), 'LNT-30010 detail rows differ from its violation count')
+    for row in rows:
+        mf.require(len(row) == len(header) and not row[-1], 'LNT-30010 row changed shape or is waived')
+    return tuple(row[0] for row in rows if re.fullmatch(mf.S + driver_pattern, row[0]))
+
+
+def fit_targets(drc, control_basis, retimed_basis, biu_reset_pattern):
+    """Select retimed advisory subjects and BIU reset aliases for the exact fit proof."""
+    return tuple(dict.fromkeys((*reviewed_targets(drc, control_basis, retimed_basis),
+                                *reviewed_biu_reset_targets(drc, biu_reset_pattern))))
+
+
+def require_biu_reset_fit_proof(drc, proved_targets, driver_pattern):
+    """Keep a matched BIU reset alias unreviewed until its exact fitted node is proved."""
+    aliases = reviewed_biu_reset_targets(drc, driver_pattern)
+    missing = sorted(set(aliases) - set(proved_targets))
+    mf.require(not missing, 'LNT-30010 BIU reset alias remains a finding without live fitted proof: '
+               + ', '.join(missing))
+    return aliases
 
 
 def check(targets_path, paths_path, *, structure_path=None, unconstrained_path=None):
@@ -276,8 +303,9 @@ def collect(selected, quartus_sta, subjects):
                'retimed tension review tools differ from the captured build inputs')
     subjects = tuple(subjects)
     basis = mf.bases()
-    current_targets = reviewed_targets((selected / DRC).read_text(), basis.CPU_CONTROL_TENSION,
-                                       basis.RETIMED_CONTROL_TENSION)
+    drc = (selected / DRC).read_text()
+    current_targets = fit_targets(drc, basis.CPU_CONTROL_TENSION, basis.RETIMED_CONTROL_TENSION,
+                                  basis.BIU_RESET_FIT_PROOF)
     mf.require(subjects and subjects == current_targets,
                'retimed tension target list differs from the fitted DRC')
     output = selected / 'retimed-tension'
@@ -321,11 +349,47 @@ def collect(selected, quartus_sta, subjects):
     (output / 'summary.json').write_text(json.dumps(summary, indent=2) + '\n')
     mf.require(summary['pass'], 'retimed tension proof failed; see ' + str(output))
     receipt = {'policy': POLICY, 'bindings': before, 'sources_sha256': sources,
+               'drc_sha256': async_inputs.sha(selected / DRC),
                'tool': {'path': str(tool), 'sha256': tool_sha, 'version': version, 'fit_version_sha256': version_sha,
                         'log_sha256': async_inputs.sha(log)},
                'command': command, 'cwd': str(cwd), 'reports_sha256': {name: async_inputs.sha(output / name) for name in REPORTS}}
     (output / 'receipt.json').write_text(json.dumps(receipt, indent=2, sort_keys=True) + '\n')
     return output
+
+
+def retained_targets(selected):
+    """Load only a successful proof still bound to this fit, DRC, and review source."""
+    selected = Path(selected).resolve()
+    output = selected / 'retimed-tension'
+    mf.require(output.is_dir() and not output.is_symlink(),
+               'missing/linked live fitted retimed-tension proof directory')
+    required = [output / name for name in (*REPORTS, 'receipt.json', 'quartus-sta.log')]
+    mf.require(all(path.is_file() and not path.is_symlink() for path in required),
+               'missing/linked live fitted retimed-tension proof')
+    targets = tuple((output / 'targets.txt').read_text().splitlines())
+    mf.require(targets and len(targets) == len(set(targets))
+               and all(re.fullmatch(mf.S + r'[^|\s]+', name) for name in targets),
+               'live fitted retimed-tension targets are empty, repeated or malformed')
+    summary = json.loads((output / 'summary.json').read_text())
+    receipt = json.loads((output / 'receipt.json').read_text())
+    mf.require(summary.get('pass') is True, 'live fitted retimed-tension proof did not pass')
+    sources = {path.relative_to(HERE.parents[2]).as_posix(): async_inputs.sha(path)
+               for path in (Path(__file__).resolve(), TCL, STRUCTURE_TCL)}
+    record = json.loads((selected.parent / 'build-inputs.json').read_bytes())
+    mf.require(all(record['source_inputs'].get(name) == digest for name, digest in sources.items())
+               and receipt.get('policy') == POLICY and receipt.get('sources_sha256') == sources,
+               'live fitted retimed-tension proof uses different review sources')
+    fit_version = selected / FIT_VERSION
+    mf.require(fit_version.is_file() and not fit_version.is_symlink(),
+               'live fitted retimed-tension Quartus version is missing or linked')
+    expected_reports = {name: async_inputs.sha(output / name) for name in REPORTS}
+    mf.require(receipt.get('reports_sha256') == expected_reports
+               and receipt.get('bindings') == async_inputs.bindings(selected)
+               and receipt.get('drc_sha256') == async_inputs.sha(selected / DRC)
+               and receipt.get('tool', {}).get('fit_version_sha256') == async_inputs.sha(fit_version)
+               and receipt.get('tool', {}).get('log_sha256') == async_inputs.sha(output / 'quartus-sta.log'),
+               'live fitted retimed-tension proof is stale or does not bind this fit')
+    return targets
 
 
 def main(argv=None):

@@ -40,6 +40,15 @@ requiring a second Git checkout. The final inputs record the original and
 derived video, menu RAM hint, top and constraints; the copied menu FIFO changes
 only its guarded M10K hint to M20K as in the standalone display lane.
 
+For a processor-first launcher, use `python3 build.py build --mode idle --hps-first`
+with `--vendor-archive`, `--quartus-root` and a fresh `--output` directory.
+Quartus emits the animated fabric in `hps/linux-boot.core.rbf`. The shared
+phase converter records its size and SHA-256 in `hps/phase-artifacts.json`.
+The processor must load this second phase before seed collection for the
+animation to be visible. Loading only the HPS phase leaves HDMI inactive.
+The complete FPGA-first SOF is unsuitable for a launcher that subsequently
+reconfigures MENU and C64 from the HPS.
+
 Preparation verifies every extracted GHRD source hash against the same
 captured ZIP buffer and verifies all 36 display pin locations/IO standards
 against the GHRD QSF. It derives the display child with explicit guarded edits:
