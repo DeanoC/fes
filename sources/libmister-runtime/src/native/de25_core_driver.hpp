@@ -4,6 +4,12 @@
 #include "native/core_driver.hpp"
 #include "native/de25_computer.hpp"
 #include "native/video.hpp"
+#include <atomic>
+#include <mutex>
+#include <thread>
+
+class DreamcastGdromHost;
+
 namespace mister { namespace native {
 // HDMI configuration belongs to this FPGA image. Linux observes readiness;
 // it never writes the DE10 I2C recipe. Core quiesce remains the driver's HOLD.
@@ -66,4 +72,42 @@ private:
 	bool selected_ = false;
 	std::string build_;
 };
+// Host-local immutable launch inputs are opened before any programming.
+struct De25DreamcastMedia {
+    De25DreamcastMedia();
+    ~De25DreamcastMedia();
+    Error Prepare(const DreamcastLaunchFiles&, Clock&, std::uint64_t);
+    std::vector<std::uint8_t> firmware;
+    std::unique_ptr<::DreamcastGdromHost> drive;
+};
+
+class De25DreamcastCoreDriver final : public CoreDriver {
+public:
+    De25DreamcastCoreDriver(LinuxDe25Menu& menu, Mmio& mmio, Clock& clock)
+        : menu_(menu), mmio_(mmio), clock_(clock) {}
+    ~De25DreamcastCoreDriver() override;
+    void BeginSession() override;
+    Error Install(std::unique_ptr<De25DreamcastMedia>, std::uint64_t deadline);
+    Error WaitVideoReady(std::uint64_t) override;
+    CoreDriverResult Identify(const CoreDriverContext&, std::uint64_t) override;
+    CoreDriverResult Quiesce(const CoreDriverContext&, std::uint64_t) override;
+    CoreDriverResult NeutralizeButtons(const CoreDriverContext&, std::uint64_t) override;
+    CoreDriverResult SetButtons(const CoreDriverContext&, std::uint16_t, std::uint64_t) override;
+    CoreDriverResult Start(const CoreDriverContext&, std::uint64_t) override;
+private:
+    Error Read(unsigned, std::uint32_t*);
+    Error Write(unsigned, std::uint32_t);
+    Error WaitRegister(std::uint32_t address, std::uint32_t value, std::uint64_t);
+    void StopService();
+    void RunService(CoreDriverContext);
+    LinuxDe25Menu& menu_;
+    Mmio& mmio_;
+    Clock& clock_;
+    std::unique_ptr<De25DreamcastMedia> media_;
+    std::mutex registers_;
+    std::thread service_;
+    std::atomic<bool> stop_service_{false};
+    bool identified_ = false, claimed_ = false;
+};
+
 } } // namespace mister::native

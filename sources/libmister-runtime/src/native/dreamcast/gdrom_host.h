@@ -5,8 +5,8 @@
 
 #include <cstdint>
 
-// Private DE25 Dreamcast diagnostic. The transport is polled by the HPS and
-// also used by the Verilator board test with the same MMIO protocol.
+// DE25 Dreamcast read-only drive and G2 service. The Linux runtime, private
+// HPS diagnostic and Verilator board test all use the same MMIO protocol.
 class DreamcastGdromHost {
 public:
     static constexpr uint32_t id = 0x44434731;
@@ -18,9 +18,9 @@ public:
         TraceIndex = 0x2c, TraceData = 0x30,
     };
 
-    bool mount(const char* path, bool trace = false) {
+    bool mount(const char* path, bool trace = false, bool strict = false) {
         drive_.trace(trace);
-        return drive_.mount(path);
+        return drive_.mount(path, false, strict);
     }
 
     template<class Hash> uint64_t media_identity(Hash hash) const {

@@ -23,6 +23,7 @@ from scripts.input_identity import with_identities  # noqa: E402
 
 ROOT = dreamcast.MISTEROSS
 BOARD = "boards/de25nano/"
+QUARTUS_NEEDS_VENDOR = "de25"
 RECIPE = BOARD + "dreamcast/managed.py"
 OPTIMIZATION_MODE = "HIGH PERFORMANCE EFFORT WITH MAXIMUM PLACEMENT EFFORT"
 RESET_SDCS = (
@@ -31,7 +32,7 @@ RESET_SDCS = (
 )
 
 
-def build_record(scanout, repository, revision, tools, execution, seed, gdrom=False, live_video=False):
+def build_record(scanout, repository, revision, tools, execution, seed, gdrom=False, live_video=False, wip=False):
     captured = scanout.capture(revision)
     fields = json.loads(menu.create_build_record(ROOT, repository, revision, tools, execution, captured))
     sh4 = dreamcast.RTL / "sh4"
@@ -49,6 +50,10 @@ def build_record(scanout, repository, revision, tools, execution, seed, gdrom=Fa
         fields["parameters"].update(gdrom_transport="de25-hps-readonly-v1", rtc_power_on_seconds=dreamcast.GDROM_RTC)
     if live_video:
         fields["parameters"]["dreamcast_video"] = "bank-b-rgb565-xrgb8888-720p-v2"
+    if wip:
+        fields["parameters"].pop("diagnostic")
+        fields["parameters"].update(core_id="fes.dreamcast", programming_profile="de25-linux-dreamcast-v1",
+                                    firmware_transport="de25-hps-boot-v1")
     return encode_build_record(with_identities(fields, root=ROOT))
 
 
@@ -119,11 +124,11 @@ def verify_gdrom_route(project, hps):
         raise ValueError("Dreamcast GD-ROM endpoint must attach directly to the clock bridge")
 
 
-def prepare(scanout, output, archive, revision, seed, package_build_id=None, gdrom=False, live_video=False):
+def prepare(scanout, output, archive, revision, seed, package_build_id=None, gdrom=False, live_video=False, wip=False):
     output.mkdir(parents=True, exist_ok=False)
     staging = output / "board-inputs"
     staging.mkdir()
-    _, ports, media = dreamcast.prepare(staging, archive, managed=True, board_gdrom=gdrom, live_video=live_video)
+    _, ports, media = dreamcast.prepare(staging, archive, managed=True, board_gdrom=gdrom, live_video=live_video, hps_boot=wip)
     inputs = (staging / "inputs.json").read_bytes()
     build_id = package_build_id or hashlib.sha256(revision.encode() + inputs + str(seed).encode()).hexdigest()[:32]
     selected, combined, hps, display = scanout.prepare(
@@ -207,20 +212,20 @@ def prepare(scanout, output, archive, revision, seed, package_build_id=None, gdr
 def build(args, scanout, archive, output):
     repository, revision = menu.require_clean_source(ROOT, pinned_inputs=(RECIPE, menu.ABI))
     if args.package and not output.is_relative_to(ROOT):
-        raise ValueError("a diagnostic package build must remain inside misteross")
+        raise ValueError("a managed package build must remain inside misteross")
     with dreamcast.quartus_lease("pro", label="de25-dreamcast-managed"), TemporaryDirectory(
             prefix="dreamcast-build-home-", dir=output.parent) as home:
         tools, identities = menu.authenticate_tools(scanout, args.quartus_root)
         env = menu.execution_environment(Path(home), tools, license_file=args.license_file)
         execution = menu.execution_inputs(tools, env)
-        record = build_record(scanout, repository, revision, identities, execution, args.seed, args.gdrom, args.live_video)
+        record = build_record(scanout, repository, revision, identities, execution, args.seed, args.gdrom, args.live_video, args.wip)
         with menu.controlled_environment(env):
             scanout, selected, combined, hps, display, local = prepare(
-                scanout, output, archive, revision, args.seed, package_build_id=build_identity(record), gdrom=args.gdrom, live_video=args.live_video)
+                scanout, output, archive, revision, args.seed, package_build_id=build_identity(record), gdrom=args.gdrom, live_video=args.live_video, wip=args.wip)
             if args.package:
                 # Reject stale exact wrapper bindings before spending a Pro slot
                 # on fitting. The fitted database is still checked at signoff.
-                signoff.verify_wrappers(local.parent, gdrom=args.gdrom, live_video=args.live_video)
+                signoff.verify_wrappers(local.parent, gdrom=args.gdrom, live_video=args.live_video, wip=args.wip)
             (output / "build-inputs.json").write_bytes(record)
             (output / "execution.json").write_text(json.dumps(execution, indent=2, sort_keys=True) + "\n")
             version = identities["quartus"].split(" sha256:")[0]
@@ -250,15 +255,27 @@ def build(args, scanout, archive, output):
         if not timing["package_timing_admission"]:
             raise ValueError("managed Dreamcast timing/signoff did not admit a package; retained timing.json")
         if (menu.require_clean_source(ROOT, pinned_inputs=(RECIPE, menu.ABI)) != (repository, revision) or
-                build_record(scanout, repository, revision, identities, execution, args.seed, args.gdrom, args.live_video) != record):
+                build_record(scanout, repository, revision, identities, execution, args.seed, args.gdrom, args.live_video, args.wip) != record):
             raise ValueError("Dreamcast build source changed during fitting")
         payload = output / "core.rbf"
         shutil.copyfile(selected / "combined/hps/linux-boot.core.rbf", payload)
-        manifest = tomllib.loads(menu.manifest(record, payload).decode())
+        print(export_package(package_manifest(record, payload, wip=args.wip, live_video=args.live_video),
+                             payload, output / "packages"), flush=True)
+
+
+def package_manifest(record, payload, *, wip, live_video):
+    manifest = tomllib.loads(menu.manifest(record, payload).decode())
+    if wip:
+        manifest["core"].update(id="fes.dreamcast", system="dc", name="Dreamcast (DE25 WIP)", version="0.1.0",
+                                description="Experimental opt-in DE25 Dreamcast with user BIOS and read-only GDI")
+        manifest["target"]["programming_profile"] = "de25-linux-dreamcast-v1"
+        manifest["interfaces"] = [i for i in manifest["interfaces"] if i["id"] != "fes.video.menu-display"]
+        manifest["interfaces"].append(dict(id="fes.gamepad.ports", major=1, minor=0, required=True))
+    else:
         manifest["core"].update(name="FES Menu Display with Dreamcast Diagnostic",
-                                description=("Managed DE25 MENU with live Dreamcast framebuffer scanout" if args.live_video else
+                                description=("Managed DE25 MENU with live Dreamcast framebuffer scanout" if live_video else
                                              "Managed DE25 MENU with a headless Dreamcast LPDDR4 readback diagnostic"))
-        print(export_package(encode_manifest(manifest), payload, output / "packages"), flush=True)
+    return encode_manifest(manifest)
 
 
 def main():
@@ -272,7 +289,10 @@ def main():
     parser.add_argument("--package", action="store_true", help="Export a private volatile-load package after signoff")
     parser.add_argument("--gdrom", action="store_true", help="Add the private HPS read-only GD-ROM transport")
     parser.add_argument("--live-video", action="store_true", help="Enable Bank B RGB565 live HDMI scanout")
+    parser.add_argument("--wip", action="store_true", help="Build the opt-in fes.dreamcast WIP profile")
     args = parser.parse_args()
+    if args.wip:
+        args.package = args.gdrom = args.live_video = True
     if args.live_video and not args.gdrom:
         parser.error("--live-video requires --gdrom for the guest display timing")
     if not 1 <= args.seed < 2**31:
@@ -283,7 +303,7 @@ def main():
         build(args, scanout, archive, output)
     else:
         revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=dreamcast.HERE, text=True).strip()
-        prepare(scanout, output, archive, revision, args.seed, gdrom=args.gdrom, live_video=args.live_video)
+        prepare(scanout, output, archive, revision, args.seed, gdrom=args.gdrom, live_video=args.live_video, wip=args.wip)
 
 
 if __name__ == "__main__":

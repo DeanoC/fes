@@ -157,15 +157,21 @@ def native_upload_shell(params):
     return native_spectrum48(params) or native_c64(params)
 
 
+def _dreamcast_record(fields):
+    params = fields['parameters']
+    if (fields['recipe'], params.get('hps_initialization')) != (
+            'boards/de25nano/dreamcast/managed.py', 'HPS FIRST'):
+        return False
+    return (params.get('core_id'), params.get('diagnostic')) == ('fes.menu', 'dreamcast-lpddr4-readback') or (
+        params.get('core_id'), params.get('programming_profile'), params.get('firmware_transport'),
+        params.get('gdrom_transport'), params.get('dreamcast_video')) == (
+        'fes.dreamcast', 'de25-linux-dreamcast-v1', 'de25-hps-boot-v1',
+        'de25-hps-readonly-v1', 'bank-b-rgb565-xrgb8888-720p-v2')
+
+
 def managed_dreamcast(directory):
     path = Path(directory).parent / 'build-inputs.json'
-    if not path.exists():
-        return False
-    fields = json.loads(path.read_bytes())
-    params = fields['parameters']
-    return (params['core_id'], fields['recipe'], params.get('diagnostic'), params.get('hps_initialization')) == (
-        'fes.menu', 'boards/de25nano/dreamcast/managed.py', 'dreamcast-lpddr4-readback', 'HPS FIRST')
-
+    return path.is_file() and _dreamcast_record(json.loads(path.read_bytes()))
 
 def bindings(directory):
     directory = Path(directory)
@@ -188,8 +194,7 @@ def bindings(directory):
                  'fes.pcxt-dos': ('computer', 'boards/de25nano/producers/build_pcxt_package.py'),
                  'fes.ramtest': ('computer', 'boards/de25nano/producers/build_ramtest_package.py'),
                  }.get(params['core_id'])
-    if (params['core_id'], fields['recipe'], params.get('diagnostic'), params.get('hps_initialization')) == (
-            'fes.menu', 'boards/de25nano/dreamcast/managed.py', 'dreamcast-lpddr4-readback', 'HPS FIRST'):
+    if _dreamcast_record(fields):
         selection = ('scanout', fields['recipe'])
     require(selection is not None and fields['recipe'] == selection[1], 'unsupported canonical input-review core/recipe')
     profile = 'standard_zx81' if params.get('standard_core') is True else selection[0]

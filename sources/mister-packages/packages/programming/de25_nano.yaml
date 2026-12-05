@@ -20,6 +20,11 @@ profiles:
     abis:
       - id: fes.application
         major: 1
+  - id: de25-linux-dreamcast-v1
+    diagnostic_only: false
+    abis:
+      - id: fes.application
+        major: 1
   - id: de25-linux-computer-v1
     diagnostic_only: false
     abis:

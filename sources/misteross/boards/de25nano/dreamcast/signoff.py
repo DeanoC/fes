@@ -69,6 +69,13 @@ LIVE_VIDEO_WRAPPERS = {
     'dreamcast/de25nano_dreamcast.sv': 'fb4c773e32ffefd72c53bc1b05783d59ad0f0d190ac2e335a641573ba053001a',
 }
 
+# WIP puts firmware open/readback and guest HOLD/RUN on the existing Holly
+# clock, behind the same Avalon bridge. Its separate wrapper retains the
+# diagnostic JTAG path until the runtime claims the firmware loader.
+WIP_WRAPPERS = {
+    'dreamcast/fes_de25_dreamcast_system.sv': 'bec0b4374c850b050b4a0f00ff7ad31b6abcf752ceadc7b36d2bc47bd484d94e',
+}
+
 ROWS = (
     (BUS, '4', {GUEST + 'fabric_reset|sync_regs[0]', CONTROLLER + 'altera_reset_synchronizer_int_chain[1]',
                 FIFO + 'altera_reset_synchronizer_int_chain[1]', SENSE + 'din_s1'},
@@ -244,8 +251,9 @@ def review_findings(drc, loads):
     return findings
 
 
-def reviewed_sources(gdrom, live_video):
-    return SOURCES | (GDROM_WRAPPERS if gdrom else {}) | (LIVE_VIDEO_WRAPPERS if live_video else {})
+def reviewed_sources(gdrom, live_video, wip=False):
+    return (SOURCES | (GDROM_WRAPPERS if gdrom else {}) | (LIVE_VIDEO_WRAPPERS if live_video else {}) |
+            (WIP_WRAPPERS if wip else {}))
 
 
 def verify_reviewed_source(project, name, expected):
@@ -254,20 +262,21 @@ def verify_reviewed_source(project, name, expected):
             'reviewed compiled source changed: ' + name)
 
 
-def verify_wrappers(project, *, gdrom, live_video):
-    sources = reviewed_sources(gdrom, live_video)
+def verify_wrappers(project, *, gdrom, live_video, wip=False):
+    sources = reviewed_sources(gdrom, live_video, wip)
     for name in ('dreamcast/de25nano_dreamcast.sv', 'dreamcast/fes_de25_dreamcast_system.sv'):
         verify_reviewed_source(project, name, sources[name])
 
 
 def bindings(directory):
-    require(a.managed_dreamcast(directory), 'review requested outside the managed diagnostic recipe')
+    require(a.managed_dreamcast(directory), 'review requested outside the managed Dreamcast recipe')
     directory = Path(directory)
     project = directory / 'combined/hps/project'
     record = json.loads((directory.parent / 'build-inputs.json').read_bytes())
     gdrom = record['parameters'].get('gdrom_transport') == 'de25-hps-readonly-v1'
     live_video = record['parameters'].get('dreamcast_video') == 'bank-b-rgb565-xrgb8888-720p-v2'
-    sources = reviewed_sources(gdrom, live_video)
+    wip = record['parameters'].get('core_id') == 'fes.dreamcast'
+    sources = reviewed_sources(gdrom, live_video, wip)
     for name, expected in sources.items():
         verify_reviewed_source(project, name, expected)
     inputs = record['source_inputs']
@@ -291,6 +300,9 @@ def bindings(directory):
     if live_video:
         for name in ('fes_dreamcast_scanout.sv', 'fes_dreamcast_video_read.sv', 'live-video.sdc'):
             board_inputs['dreamcast/' + name] = 'boards/de25nano/dreamcast/' + name
+    if wip:
+        name = 'fes_dreamcast_hps_boot.sv'
+        board_inputs['dreamcast/' + name] = 'boards/de25nano/dreamcast/' + name
     for compiled, source in board_inputs.items():
         path = project / compiled
         require(path.is_file() and not path.is_symlink() and a.sha(path) == inputs.get(source),

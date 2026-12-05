@@ -18,7 +18,7 @@ module fes_dreamcast_loader (
     input  logic memory_started, memory_done,
     input  logic [31:0] memory_rdata
 );
-    localparam logic [31:0] ID = 32'h44434c31, START = 32'h52554e21, CLEAR = 32'h434c5221;
+    localparam logic [31:0] ID = 32'h44434c31, START = 32'h52554e21, CLEAR = 32'h434c5221, STOP = 32'h53544f50;
     logic firmware, work_ram, video_ram, memory_access, host_request, launch, clear_command;
     logic [31:0] sampled_fb_size;
     logic [24:0] sampled_fb_address;
@@ -38,6 +38,8 @@ module fes_dreamcast_loader (
                             (host_write && !running && (firmware || host_address == 32'h0104_0000)));
     assign launch = host_write && host_address == 8 && host_byteenable == 4'hf &&
                     host_writedata == START;
+    wire stop_command = host_write && host_address == 8 && host_byteenable == 4'hf &&
+                        host_writedata == STOP;
     assign clear_command = host_write && host_address == 8 && host_byteenable == 4'hf &&
                            host_writedata == CLEAR;
     assign memory_valid = !reset && !memory_reset && memory_ready && transfer == IDLE &&
@@ -106,7 +108,7 @@ module fes_dreamcast_loader (
             sampled_fb_size <= 0;
             sampled_fb_address <= 0;
         end else begin
-            if (memory_reset || !memory_ready)
+            if (memory_reset || !memory_ready || (stop_command && !host_waitrequest))
                 running <= 0;
             else if (launch && !host_waitrequest && !memory_fault && !clear_active && clear_status != CLEAR_FAILED)
                 running <= 1;

@@ -43,6 +43,36 @@ struct Fixture {
 
 bool WaitForState(mister::Runtime&, State);
 
+void TestDreamcastWipLifecycle()
+{
+	Fixture f;
+	assert(f.runtime.Start().ok());
+	const std::string id(64, 'a');
+	const mister::DreamcastLaunchFiles files{"/bios.bin", "/media/disc.gdi", "/flash.bin"};
+	assert(!f.runtime.LoadDreamcastCore("/package", id, files).ok());
+	assert(f.hardware.dreamcast_prepare_calls == 0 && f.hardware.core_calls == 0);
+	assert(f.runtime.LoadCore("/package", id).ok());
+	assert(!f.runtime.StopDreamcast().ok());
+	assert(f.runtime.LoadDreamcastCore("/package", id, files).code == ErrorCode::busy);
+	assert(f.runtime.Stop().ok());
+	f.hardware.core_info.declared_core = f.hardware.core_info.descriptor.core.id = "fes.dreamcast";
+	f.hardware.core_info.descriptor.core.system = "dc";
+	f.hardware.core_result.observed_core = "fes.dreamcast";
+	assert(!f.runtime.LoadCore("/package", id).ok());
+	assert(f.hardware.core_calls == 1);
+	f.hardware.dreamcast_prepare_result = {ErrorCode::invalid_request, "missing GDI track", "admission"};
+	assert(!f.runtime.LoadDreamcastCore("/package", id, files).ok());
+	assert(f.hardware.dreamcast_prepare_calls == 1 && f.hardware.core_calls == 1);
+	assert(f.runtime.status().state == State::idle);
+	f.hardware.dreamcast_prepare_result = {};
+	assert(f.runtime.LoadDreamcastCore("/package", id, files).ok());
+	assert(f.hardware.dreamcast_prepare_calls == 2 && f.hardware.core_calls == 2);
+	assert(f.hardware.dreamcast_launch_files.gdi_path == "/media/disc.gdi");
+	assert(f.runtime.status().active_package.descriptor.core.id == "fes.dreamcast");
+	assert(f.runtime.StopDreamcast().ok());
+	assert(f.runtime.status().state == State::idle);
+}
+
 void TestSaveFailurePreservesSessionForStopRetry()
 {
 	Fixture f;
@@ -2509,6 +2539,7 @@ int main(int argc, char** argv)
 #else
 	(void)argc; (void)argv;
 #endif
+ TestDreamcastWipLifecycle();
  TestStartWithSelectedMenuAvoidsSplash();
  TestComputerSessionDisplayPresentsFramesAndRestoresVideo();
  TestSessionDisplayBindingsFocusAndFrameRevocation();

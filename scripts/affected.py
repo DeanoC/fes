@@ -1051,6 +1051,10 @@ def plan(paths):
             consumers, reason = fpga_cores(path)
             cores.update(consumers)
             reasons.append(f'{path}: {reason}')
+        elif owner == 'runtime' and path.startswith(MODULE_ROOTS['runtime'] + '/src/native/dreamcast/'):
+            selected.update(('parent', 'runtime', 'fpga'))
+            cores.add('sh4')
+            reasons.append(f'{path}: native Dreamcast media service and SH-4 simulation model')
         elif owner == 'runtime' and de25_combined_proof_source(path):
             selected.update(('parent', 'host', 'runtime', 'fpga'))
             cores.update(('menu', 'zx81'))

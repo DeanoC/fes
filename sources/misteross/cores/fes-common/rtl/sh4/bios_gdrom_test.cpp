@@ -1,4 +1,4 @@
-#include "bios_gdrom.h"
+#include "native/dreamcast/bios_gdrom.h"
 
 #include <cassert>
 #include <filesystem>
@@ -191,7 +191,23 @@ int main(int argc, char** argv) {
     describe("4 45001 4 2048 \"high tracks.bin\" 33");
     assert(!drive.mount(gdi.c_str())); // Misaligned boundaries in a shared track file.
     describe("4 45001 4 2048 \"high tracks.bin\" 2384");
-    assert(drive.mount(gdi.c_str()));
+    assert(drive.mount(gdi.c_str(), false, true));
+    BiosGdromMedia retained;
+    assert(retained.mount(gdi.string(), false, true));
+    const auto high_path = fixture / "high tracks.bin";
+    const auto renamed = fixture / "retained.bin";
+    std::filesystem::rename(high_path, renamed);
+    std::filesystem::create_symlink("retained.bin", high_path);
+    BiosGdromMedia other;
+    assert(!other.mount(gdi.string(), false, true)); // Reject symlinked tracks.
+    assert(other.mount(gdi.string(), false)); // The diagnostic can use a symlink.
+    BiosGdromMedia::Sector retained_sector;
+    assert(retained.read_sector(45150, retained_sector) && retained_sector[0] == 0xa7);
+    std::filesystem::remove(high_path);
+    std::filesystem::rename(renamed, high_path);
+    describe("4 45001 4 2048 \"../gdrom-gdi/high tracks.bin\" 2384");
+    assert(!other.mount(gdi.string(), false, true)); // No parent traversal.
+    describe("4 45001 4 2048 \"high tracks.bin\" 2384");
 
     toc = pio({0x14, 0, 0, 1, 152}, 408);
     assert(toc[0] == 0x41 && toc[3] == 150 && toc[4] == 0x01 && toc[7] == 155);

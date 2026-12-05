@@ -7,11 +7,11 @@ using BiosSystem = Vfes_de25_dreamcast_system;
 using BiosSystem = Vfes_sh4_bram_system;
 #endif
 #if FES_BIOS_BOARD_GDROM
-#include "gdrom_host.h"
+#include "native/dreamcast/gdrom_host.h"
 #endif
 #include "bios_scene_capture.h"
-#include "bios_gdrom.h"
-#include "bios_g2_devices.h"
+#include "native/dreamcast/bios_gdrom.h"
+#include "native/dreamcast/bios_g2_devices.h"
 #include "bios_maple_pad.h"
 
 #include <algorithm>

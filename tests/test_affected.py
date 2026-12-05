@@ -415,6 +415,10 @@ class AffectedTests(unittest.TestCase):
                 self.assertEqual({lane for lane, selected in result['lanes'].items() if selected},
                                  {'parent', 'fpga'})
 
+        result = plan(['sources/libmister-runtime/src/native/dreamcast/gdrom_host.h'])
+        self.assertTrue(result['lanes']['runtime'])
+        self.assertEqual(result['cores'], ['sh4'])
+
     def test_shared_sdram_controller_selects_its_bench_and_consumers(self):
         # Since #2451 S2 the DE10 RAM tester compiles fes_sdram through its
         # DE10 PHY, and since S3 the managed DE25 tester through its DE25

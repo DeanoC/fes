@@ -297,3 +297,40 @@ counting flips. Sequence gaps identify missed observations.
 The private mailbox selector at 0x2c accepts 0x90 to freeze both records. Read
 0x30 after selecting each word 0x90–0x98 in CSV order. Selector 0x99 identifies
 this layout as PRF1.
+
+## Opt-in DE25 WIP package
+
+The managed producer's `--wip` mode (or `make fit-managed MANAGED_WIP=1
+MANAGED_SEED=4`) exports `fes.dreamcast` with the
+`de25-linux-dreamcast-v1` profile only after the normal fit and full package
+signoff. It uses 200 MHz SH-4 and 100 MHz Holly. It neither replaces
+`fes.menu` nor adds a catalog entry. Diagnostic builds retain their JTAG boot
+path. The WIP package stages firmware through the HPS and does not use JTAG.
+
+On the managed Linux DE25 kit, use kit software built from the same revision
+and opt in by setting `FES_EXPERIMENTAL_DE25_DREAMCAST=1` in the
+`mister-runtime` service environment. Stage the sealed core package under
+the runtime's existing package root (for development,
+`/tmp/fogcast-development/core-packages`). With the ordinary MENU idle and
+the kit claimed, invoke these commands locally on the kit:
+
+```sh
+mister-runtime dreamcast-launch /absolute/package/directory PACKAGE_ID /absolute/dc_boot.bin /absolute/disc/disc.gdi
+mister-runtime dreamcast-stop
+```
+
+The BIOS is a user-provided 2 MiB image. An optional final argument names
+a user-provided 128 KiB flash image. Without one, launch starts with erased
+flash; an already configured retail flash image is useful to skip first-boot
+setup. Nothing is written back. Use an ordinary GDI with each track a regular
+file next to the descriptor. Keep those files unchanged during play.
+The runtime opens them read-only before programming and holds those handles
+until Stop. No BIOS, flash or game media is distributed by the build.
+
+Stop holds the SH-4, ends the disc service, drains the managed scanout and
+returns to the selected idle MENU using the normal runtime lifecycle.
+The dedicated Stop refuses to stop a different core. This WIP is intended
+for kit-local use and currently offers HDMI and one digital controller.
+It does not offer mixed audio, VMU, saved flash, disc swapping, or
+automatic recovery of an interrupted WIP daemon. Use Stop before changing
+the software bundle or restarting the service.

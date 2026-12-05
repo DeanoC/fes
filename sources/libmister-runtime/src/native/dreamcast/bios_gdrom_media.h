@@ -3,8 +3,12 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
-#include <filesystem>
-#include <fstream>
+#include <cstdio>
+#include <cstdlib>
+#include <fcntl.h>
+#include <memory>
+#include <sys/stat.h>
+#include <unistd.h>
 #include <iterator>
 #include <limits>
 #include <sstream>
@@ -32,9 +36,11 @@ private:
     static constexpr unsigned raw_size = 2352, max_fad = 0xffffff;
     static constexpr unsigned high_fad = 45150, audio_fad = 600, low_leadout = 1350;
 
+    struct CloseStream { void operator()(std::FILE* p) const { std::fclose(p); } };
+    using Stream = std::unique_ptr<std::FILE, CloseStream>;
     struct File {
-        std::filesystem::path path;
-        std::ifstream stream;
+        std::string path;
+        Stream stream;
         uint64_t size;
     };
 
@@ -42,30 +48,49 @@ private:
     std::vector<File> files_;
     bool gd_ = false;
 
-    bool open_file(std::filesystem::path path, unsigned& index) {
-        std::error_code error;
-        path = std::filesystem::weakly_canonical(path, error);
-        if (error)
-            return false;
+    struct Directory {
+        int fd = AT_FDCWD;
+        ~Directory() { if (fd >= 0) close(fd); }
+    };
+
+    static Stream open_readonly(const std::string& path, int directory, uint64_t& size) {
+        const int flags = O_RDONLY | O_CLOEXEC | O_NONBLOCK | (directory == AT_FDCWD ? 0 : O_NOFOLLOW);
+        const int fd = openat(directory, path.c_str(), flags);
+        if (fd < 0)
+            return {};
+        struct stat st {};
+        if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size <= 0) {
+            close(fd);
+            return {};
+        }
+        size = uint64_t(st.st_size);
+        auto* stream = fdopen(fd, "rb");
+        if (!stream)
+            close(fd);
+        return Stream(stream);
+    }
+
+    bool open_file(std::string path, unsigned& index, int directory = AT_FDCWD) {
+        if (directory == AT_FDCWD) {
+            std::unique_ptr<char, decltype(&std::free)> resolved(realpath(path.c_str(), nullptr), std::free);
+            if (!resolved)
+                return false;
+            path = resolved.get();
+        }
         const auto existing = std::find_if(files_.begin(), files_.end(),
             [&](const File& file) { return file.path == path; });
         index = existing - files_.begin();
         if (existing != files_.end())
             return true;
-
-        if (!std::filesystem::is_regular_file(path, error))
-            return false;
-        const auto size = std::filesystem::file_size(path, error);
-        if (error || !size || size > uint64_t(std::numeric_limits<std::streamoff>::max()))
-            return false;
-        std::ifstream stream(path, std::ios::binary);
+        uint64_t size;
+        auto stream = open_readonly(path, directory, size);
         if (!stream)
             return false;
         files_.push_back({std::move(path), std::move(stream), size});
         return true;
     }
 
-    bool mount_flat(const std::filesystem::path& path, bool gd) {
+    bool mount_flat(const std::string& path, bool gd) {
         unsigned file;
         if (!open_file(path, file))
             return false;
@@ -87,8 +112,25 @@ private:
 
     static bool line_end(std::istream& line) { return (line >> std::ws).eof(); }
 
-    bool mount_gdi(const std::filesystem::path& path) {
-        std::ifstream descriptor(path);
+    bool mount_gdi(const std::string& path, bool strict) {
+        const auto slash = path.find_last_of('/');
+        const auto directory = slash == std::string::npos ? std::string() : path.substr(0, slash + 1);
+        Directory parent;
+        if (strict) {
+            parent.fd = open(directory.empty() ? "." : directory.c_str(), O_RDONLY | O_CLOEXEC | O_DIRECTORY);
+            if (parent.fd < 0)
+                return false;
+        }
+        uint64_t size;
+        auto input = open_readonly(strict && slash != std::string::npos ? path.substr(slash + 1) : path,
+                                   parent.fd, size);
+        if (!input || size > 65536)
+            return false;
+        std::string body(size, '\0');
+        if (std::fread(&body[0], 1, body.size(), input.get()) != body.size() ||
+            body.find('\0') != std::string::npos)
+            return false;
+        std::istringstream descriptor(body);
         std::string text;
         if (!std::getline(descriptor, text))
             return false;
@@ -128,7 +170,8 @@ private:
             }
             int64_t offset;
             if (name.empty() || !(row >> offset) || offset < 0 || !line_end(row) ||
-                !open_file(path.parent_path() / name, track.file))
+                (strict && (name == "." || name == ".." || name.find_first_of("/\\") != std::string::npos)) ||
+                !open_file(strict ? name : directory + name, track.file, parent.fd))
                 return false;
             track.offset = offset;
             tracks_.push_back(track);
@@ -161,13 +204,16 @@ private:
     }
 
 public:
-    bool mount(const std::filesystem::path& path, bool gd) {
-        std::string extension = path.extension().string();
+    bool mount(const std::string& path, bool gd, bool strict = false) {
+        const auto dot = path.find_last_of('.');
+        const auto slash = path.find_last_of('/');
+        std::string extension = dot != std::string::npos && (slash == std::string::npos || dot > slash)
+                              ? path.substr(dot) : std::string();
         for (auto& c : extension)
             if (c >= 'A' && c <= 'Z')
                 c += 'a' - 'A';
         BiosGdromMedia candidate;
-        if (!(extension == ".gdi" ? candidate.mount_gdi(path) : candidate.mount_flat(path, gd)))
+        if (!(extension == ".gdi" ? candidate.mount_gdi(path, strict) : !strict && candidate.mount_flat(path, gd)))
             return false;
         *this = std::move(candidate);
         return true;
@@ -207,17 +253,18 @@ public:
 
     bool read_sector(uint32_t fad, Sector& data) {
         const auto& source = track(track_at(fad));
-        auto& file = files_[source.file].stream;
+        auto* file = files_[source.file].stream.get();
         const auto offset = source.offset + uint64_t(fad - source.start) * source.stride;
-        file.clear();
-        file.seekg(std::streamoff(offset));
+        std::clearerr(file);
+        if (fseeko(file, static_cast<off_t>(offset), SEEK_SET) != 0)
+            return false;
         if (source.stride == raw_size) {
             constexpr std::array<uint8_t, 12> sync{0, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 0};
             std::array<uint8_t, 16> header;
-            if (!file.read(reinterpret_cast<char*>(header.data()), header.size()) ||
+            if (std::fread(header.data(), 1, header.size(), file) != header.size() ||
                 !std::equal(sync.begin(), sync.end(), header.begin()) || header[15] != 1)
                 return false;
         }
-        return bool(file.read(reinterpret_cast<char*>(data.data()), data.size()));
+        return std::fread(data.data(), 1, data.size(), file) == data.size();
     }
 };

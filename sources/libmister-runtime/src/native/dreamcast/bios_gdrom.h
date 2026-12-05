@@ -249,8 +249,8 @@ public:
           unsupported_, packet_, reply_, position_, reply_size_, fad_, remaining_, sector_, offset_,
           mode_, mode_end_, features_, sector_count_, asc_);
     }
-    bool mount(const char* path, bool gd = false) {
-        if (phase_ != Phase::idle || !media_.mount(path, gd))
+    bool mount(const char* path, bool gd = false, bool strict = false) {
+        if (phase_ != Phase::idle || !media_.mount(path, gd, strict))
             return false;
         fad_ = media_.track(1).start;
         return true;

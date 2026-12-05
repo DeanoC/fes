@@ -22,6 +22,7 @@ PROJECT = "de25nano_dreamcast"
 SYSTEM = "fes_de25_dreamcast_system"
 AXI = "fes_dreamcast_vram_axi"
 LOADER = "fes_dreamcast_loader"
+HPS_BOOT = "fes_dreamcast_hps_boot"
 PVR_TABLES = "fes_dreamcast_pvr_tables"
 GDROM = "fes_dreamcast_gdrom"
 AICA_TRACE = "fes_dreamcast_aica_trace"
@@ -84,7 +85,9 @@ def instance(module, name, connections, parameters=""):
 
 
 def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, board_gdrom=False,
-                   menu_controller=False):
+                   menu_controller=False, hps_boot=False):
+    if hps_boot and not (board_loader and board_gdrom):
+        raise ValueError("The HPS boot aperture needs the board loader and GD-ROM window")
     core = ports(RTL / "sh4" / (CORE + ".sv"))
     adapter = ports(HERE / (AXI + ".sv"))
     exposed_axi = {name: spec for name, spec in adapter.items() if name.startswith("axi_")}
@@ -195,6 +198,37 @@ def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, boa
         for name in loader_ports:
             text += wire(name, adapter[name])
         text += "    wire running;\n"
+        boot_host = {name: name for name in host}
+        if hps_boot:
+            boot_host = {name: "boot_" + name for name in host}
+            for name, spec in host.items():
+                text += wire(boot_host[name], spec)
+            text += """
+    wire hps_boot_selected, hps_boot_owner, hps_boot_read, hps_boot_write;
+    wire hps_boot_rvalid, hps_boot_wvalid, media_rvalid, media_wvalid;
+    wire [31:0] hps_boot_addr, hps_boot_data, hps_boot_result, media_result;
+    assign boot_host_address = hps_boot_owner ? hps_boot_addr : host_address;
+    assign boot_host_writedata = hps_boot_owner ? hps_boot_data : host_writedata;
+    assign boot_host_byteenable = hps_boot_owner ? 4'hf : host_byteenable;
+    assign boot_host_read = hps_boot_owner ? hps_boot_read : host_read;
+    assign boot_host_write = hps_boot_owner ? hps_boot_write : host_write;
+    assign host_waitrequest = hps_boot_owner || boot_host_waitrequest;
+    assign host_readdatavalid = !hps_boot_owner && boot_host_readdatavalid;
+    assign host_readdata = boot_host_readdata;
+    assign gdrom_readdatavalid = hps_boot_rvalid || media_rvalid;
+    assign gdrom_writeresponsevalid = hps_boot_wvalid || media_wvalid;
+    assign gdrom_readdata = hps_boot_rvalid ? hps_boot_result : media_result;
+"""
+            text += instance(HPS_BOOT, "hps_boot", {
+                "clk": "clk", "reset": "reset", "address": "gdrom_address",
+                "read": "gdrom_read", "write": "gdrom_write", "mask": "gdrom_byteenable",
+                "wdata": "gdrom_writedata", "selected": "hps_boot_selected", "owner": "hps_boot_owner",
+                "rvalid": "hps_boot_rvalid", "wvalid": "hps_boot_wvalid", "rdata": "hps_boot_result",
+                "loader_address": "hps_boot_addr", "loader_wdata": "hps_boot_data",
+                "loader_read": "hps_boot_read", "loader_write": "hps_boot_write",
+                "loader_wait": "boot_host_waitrequest", "loader_valid": "boot_host_readdatavalid",
+                "loader_rdata": "boot_host_readdata", "loader_busy": "host_read || host_write || running",
+            })
         machine_ports["reset"] = "reset || memory_reset || !memory_ready || !running"
         text += instance(LOADER, "boot_loader", {
             "clk": "clk", "reset": "reset", "memory_reset": "memory_reset",
@@ -202,7 +236,7 @@ def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, boa
             "fb_control": "pvr_fb_read_control", "fb_size": "pvr_fb_read_size",
             "fb_address": "pvr_fb_read_address", "fb_field": "pvr_field_number",
             "running": "running", "memory_rdata": "vram_rdata", **loader_memory,
-            **{name: name for name in host},
+            **boot_host,
         })
     else:
         for name in ("loader_started", "loader_ready", "idle"):
@@ -261,6 +295,12 @@ def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, boa
             "g2_ready": "gd_g2_ready", "g2_rdata": "gd_g2_rdata",
             "irq": "gd_irq", "dma_valid": "gd_input_valid", "dma_ready": "gd_input_ready", "dma_data": "gd_input_data",
             **{"host_" + name.removeprefix("gdrom_"): name for name in media},
+            **({
+            "host_read": "gdrom_read && !hps_boot_selected",
+            "host_write": "gdrom_write && !hps_boot_selected",
+            "host_readdata": "media_result", "host_readdatavalid": "media_rvalid",
+            "host_writeresponsevalid": "media_wvalid",
+            } if hps_boot else {}),
         })
     text += instance(CORE, "machine", machine_ports, f" #({parameters})")
     text += instance(AXI, "vram", {
@@ -460,14 +500,14 @@ def field_for_lite(name, prefix):
     return name.removeprefix(prefix) not in {"clock_clk", "reset_n_reset_n"}
 
 
-def prepare(directory, archive, *, managed=False, board_gdrom=False, live_video=False):
+def prepare(directory, archive, *, managed=False, board_gdrom=False, live_video=False, hps_boot=False):
     ramtest = load(HERE.parent / "ramtest/build.py", "de25_ramtest_tools")
     hps = load(HERE.parent / "hps/build.py", "de25_hps_tools")
     display = load(HERE.parent / "display/build.py", "de25_display_tools")
     if hps.digest(archive) != hps.lock()["archive"]["sha256"]:
         raise ValueError("Vendor archive differs from the locked DE25 reference")
     core, extras = prepare_system(directory, GDROM_RTC if board_gdrom else 0,
-                                  board_loader=True, board_gdrom=board_gdrom, menu_controller=board_gdrom)
+                                  board_loader=True, board_gdrom=board_gdrom, menu_controller=board_gdrom, hps_boot=hps_boot)
     with ZipFile(archive) as source:
         vendor_bytes = {name: source.read(ramtest.VENDOR_PREFIX + name) for name in (
             *ramtest.VENDOR_FILES, "golden_top.qsf", "EMIF_Qsys/EMIF_Qsys_bb.v", "agilex_reset_release.ip")}
@@ -511,7 +551,7 @@ def prepare(directory, archive, *, managed=False, board_gdrom=False, live_video=
     files = [PROJECT + ".sv", SYSTEM + ".sv", AXI + ".sv", LOADER + ".sv", PVR_TABLES + ".sv",
              "fes_dreamcast_flash.sv", "fes_de25_top_reset.v", "axil_driver_calibration.sv"]
     if board_gdrom:
-        for module in (GDROM, AICA_TRACE, MENU_CONTROLLER):
+        for module in (GDROM, AICA_TRACE, MENU_CONTROLLER, *((HPS_BOOT,) if hps_boot else ())):
             name = module + ".sv"
             files.append(name)
             shutil.copyfile(HERE / name, directory / name)
@@ -581,7 +621,10 @@ def main():
     parser.add_argument("--board-loader", action="store_true", help="Include the board loader in simulation")
     parser.add_argument("--board-gdrom", action="store_true", help="Simulate the board GD-ROM mailbox and boot loader")
     parser.add_argument("--menu-controller", action="store_true", help="Use the physical shell's Maple endpoint in simulation")
+    parser.add_argument("--hps-boot", action="store_true", help="Simulate the opt-in HPS firmware loader")
     args = parser.parse_args()
+    if args.hps_boot and (args.action != "sim" or not args.board_gdrom):
+        parser.error("--hps-boot requires sim --board-gdrom")
     if args.menu_controller and (args.action != "sim" or not args.board_gdrom):
         parser.error("--menu-controller requires sim --board-gdrom")
     if not 0 <= args.rtc_power_on_seconds <= 0xffffffff:
@@ -590,7 +633,7 @@ def main():
     if args.action == "sim":
         output.mkdir(parents=True, exist_ok=True)
         prepare_system(output, args.rtc_power_on_seconds, board_loader=args.board_loader or args.board_gdrom,
-                       board_gdrom=args.board_gdrom, menu_controller=args.menu_controller)
+                       board_gdrom=args.board_gdrom, menu_controller=args.menu_controller, hps_boot=args.hps_boot)
         return
     if args.board_gdrom:
         parser.error("--board-gdrom is only supported in simulation")

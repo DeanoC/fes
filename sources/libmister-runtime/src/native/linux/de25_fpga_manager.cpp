@@ -842,9 +842,10 @@ public:
                          De25OverlayProfile selected, const std::string& expected_digest) {
         if (profile != ProgrammingProfile::de25_hps_first_v1 &&
             profile != ProgrammingProfile::de25_linux_menu_v1 &&
+            profile != ProgrammingProfile::de25_linux_dreamcast_v1 &&
             profile != ProgrammingProfile::de25_linux_computer_v1)
             return {Failure("programming profile is not DE25 HPS-first"), false};
-        const auto normal = (profile == ProgrammingProfile::de25_linux_menu_v1 || profile == ProgrammingProfile::de25_linux_computer_v1) ?
+        const auto normal = (profile == ProgrammingProfile::de25_linux_menu_v1 || profile == ProgrammingProfile::de25_linux_dreamcast_v1 || profile == ProgrammingProfile::de25_linux_computer_v1) ?
             De25OverlayProfile::allocated_scanout : De25OverlayProfile::firmware_only;
         if (selected != normal && !((selected == De25OverlayProfile::static_expansion_base ||
                                      selected == De25OverlayProfile::allocated_scanout_window) &&
@@ -1021,7 +1022,7 @@ LinuxDe25FpgaManager::LinuxDe25FpgaManager(Clock& c, int fd, const De25FpgaTestP
 LinuxDe25FpgaManager::~LinuxDe25FpgaManager() = default;
 NativeResult LinuxDe25FpgaManager::Program(const Artifact& a, ProgrammingProfile p, std::uint64_t d) {
     std::lock_guard<std::mutex> lock(impl_->mutex);
-    const auto selected = (p == ProgrammingProfile::de25_linux_menu_v1 || p == ProgrammingProfile::de25_linux_computer_v1) ?
+    const auto selected = (p == ProgrammingProfile::de25_linux_menu_v1 || p == ProgrammingProfile::de25_linux_dreamcast_v1 || p == ProgrammingProfile::de25_linux_computer_v1) ?
         De25OverlayProfile::allocated_scanout : De25OverlayProfile::firmware_only;
     return impl_->Program(a, p, d, selected, "");
 }

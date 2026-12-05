@@ -1,6 +1,6 @@
 // Private exact-package diagnostic client. Run on the leased DE25 HPS after
 // the volatile package is active, before releasing the Dreamcast guest.
-#include "gdrom_host.h"
+#include "native/dreamcast/gdrom_host.h"
 #include "native/linux/mmio.hpp"
 
 #include <array>

@@ -30,32 +30,38 @@ inline Error De25BuildWords(const std::string& text, std::array<std::uint32_t,4>
 	*words = value;
 	return {};
 }
-inline Error CheckDe25MenuContract(const CoreDescriptor& descriptor)
+inline Error CheckDe25AllocatedApplication(const CoreDescriptor& descriptor, bool dreamcast)
 {
 	using namespace generated;
 	if (descriptor.target.platform != kDe25NanoProgrammingPlatform ||
 		descriptor.target.device != kDe25NanoProgrammingDevice ||
-		descriptor.target.programming_profile != "de25-linux-menu-v1")
-		return {ErrorCode::unsupported_target, "DE25 MENU target/profile differs", "compatibility"};
-	if (descriptor.format != 2 || descriptor.core.id != "fes.menu" || !descriptor.core.system.empty() ||
+		descriptor.target.programming_profile != (dreamcast ? "de25-linux-dreamcast-v1" : "de25-linux-menu-v1"))
+		return {ErrorCode::unsupported_target, "DE25 allocated application target/profile differs", "compatibility"};
+	if (descriptor.format != 2 || descriptor.core.id != (dreamcast ? "fes.dreamcast" : "fes.menu") ||
+		descriptor.core.system != (dreamcast ? "dc" : "") ||
 		descriptor.abi.id != FesApplicationABIID || descriptor.abi.major != 1 ||
-		descriptor.abi.minor != 0 || descriptor.interfaces.size() != 3)
-		return {ErrorCode::unsupported_abi, "DE25 MENU requires the allocated scanout application contract", "compatibility"};
+		descriptor.abi.minor != 0 || descriptor.interfaces.size() != 3u)
+		return {ErrorCode::unsupported_abi, "DE25 package requires the allocated scanout application contract", "compatibility"};
 	std::array<std::uint32_t,4> words{};
 	Error error = De25BuildWords(descriptor.build.id, &words);
 	if (!error.ok()) return error;
 	unsigned seen = 0;
 	for (const auto& interface : descriptor.interfaces) {
 		const unsigned bit = interface.id == FesApplicationInterfaceVideoFixed720p60ID ? 1 :
-			interface.id == FesApplicationInterfaceVideoMenuDisplayID ? 2 :
-			interface.id == "fes.fabric.de25-scanout" ? 4 : 0;
+			!dreamcast && interface.id == FesApplicationInterfaceVideoMenuDisplayID ? 2 :
+			interface.id == "fes.fabric.de25-scanout" ? 4 :
+			dreamcast && interface.id == FesApplicationInterfaceGamepadPortsID ? 8 : 0;
 		if (!bit || (seen & bit) || !interface.required || interface.major != 1 ||
 			interface.minor != (bit == 4 ? 3u : 0u))
-			return {ErrorCode::unsupported_interface, "DE25 MENU requires fixed video, menu display and scanout1.3", "compatibility"};
+			return {ErrorCode::unsupported_interface, "DE25 allocated display interfaces do not match the selected profile", "compatibility"};
 		seen |= bit;
 	}
 	return {};
 }
+inline Error CheckDe25MenuContract(const CoreDescriptor& descriptor)
+{ return CheckDe25AllocatedApplication(descriptor, false); }
+inline Error CheckDe25DreamcastContract(const CoreDescriptor& descriptor)
+{ return CheckDe25AllocatedApplication(descriptor, true); }
 // fes.fabric.firmware-upload 1.0 is a manifest-only required interface: it
 // grants no capability bit, and its opcodes are sent only to a package that
 // declares it.

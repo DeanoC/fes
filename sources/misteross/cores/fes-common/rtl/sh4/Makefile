@@ -14,6 +14,7 @@ BIOS_MENU_CONTROLLER ?= 0
 TEST_ONE_HOT_STAGE ?= 0
 LPDDR4_BOARD := ../../../../boards/de25nano/dreamcast
 LPDDR4_TOP := fes_de25_dreamcast_system
+RUNTIME_SRC := $(abspath ../../../../../libmister-runtime/src)
 HOLLY_RTL := $(addprefix ../holly/fes_holly_,tile.sv triangle.sv opaque.sv texture.sv texture_cache.sv coords.sv bin.sv region.sv ta.sv frame.sv framebuffer.sv)
 RTL := fes_sh4_icache.sv fes_sh4_dcache.sv fes_sh4_mmu.sv fes_sh4_integer.sv fes_sh4_multiplier.sv fes_sh4_fpu_regs.sv fes_sh4_fp_arithmetic.sv fes_sh4_fp_dot.sv fes_sh4_fsca.sv fes_sh7091_ubc.sv fes_sh4.sv fes_sh7091_bsc.sv fes_sh7091_gpio.sv fes_sh7091_cpg.sv fes_sh7091_tmu.sv fes_sh7091_intc.sv fes_sh7091_wdt.sv fes_sh7091_rtc.sv fes_sh7091_serial_async.sv fes_sh7091_sci.sv fes_sh7091_scif.sv fes_sh7091_dmac.sv fes_sh7091_bus.sv fes_sh7091.sv fes_dreamcast_c2dma.sv fes_dreamcast_root_bus.sv fes_dreamcast_sort_dma.sv fes_dreamcast_maple.sv fes_dreamcast_g1.sv fes_dreamcast_g2.sv fes_dreamcast_peripheral_bus.sv fes_aica_rtc.sv fes_dreamcast_pvr_dma.sv fes_dreamcast_pvr_config.sv fes_dreamcast_pvr_display.sv $(TOP).sv
 PROJECT := $(TOP).qpf $(TOP).qsf $(TOP).sdc fes_sh4_fsca.hex
@@ -24,7 +25,7 @@ bios-model:
 	mkdir -p "$(BUILD)/bios"
 	cp fes_sh4_fsca.hex "$(BUILD)/bios"
 	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -Wall --top-module $(TOP) "-GEXTERNAL_MEMORY=1'b1" "-GINTERNAL_HOLLY=1'b$(BIOS_HOLLY)" \
-		-CFLAGS "-DFES_BIOS_INTERNAL_HOLLY=$(BIOS_HOLLY)" \
+		-CFLAGS "-DFES_BIOS_INTERNAL_HOLLY=$(BIOS_HOLLY) -I$(RUNTIME_SRC)" \
 		--Mdir "$(BUILD)/bios" $(RTL) $(HOLLY_RTL) "$(abspath bios_probe.cpp)"
 
 bios-lpddr4-model:
@@ -33,7 +34,7 @@ bios-lpddr4-model:
 	$(PYTHON) "$(LPDDR4_BOARD)/build.py" sim --output "$(BUILD)/bios-lpddr4" \
 		--rtc-power-on-seconds "$(BIOS_RTC_POWER_ON_SECONDS)" $(if $(filter 1,$(BIOS_BOARD_LOADER)),--board-loader) $(if $(filter 1,$(BIOS_BOARD_GDROM)),--board-gdrom) $(if $(filter 1,$(BIOS_MENU_CONTROLLER)),--menu-controller)
 	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build --savable -Wall --top-module $(LPDDR4_TOP) \
-		-CFLAGS "-DFES_BIOS_INTERNAL_HOLLY=1 -DFES_BIOS_AXI_VRAM=1 -DFES_BIOS_BOARD_LOADER=$(BIOS_BOARD_LOADER) -DFES_BIOS_BOARD_GDROM=$(BIOS_BOARD_GDROM) -I$(abspath $(LPDDR4_BOARD)) -I$(CURDIR)" \
+		-CFLAGS "-DFES_BIOS_INTERNAL_HOLLY=1 -DFES_BIOS_AXI_VRAM=1 -DFES_BIOS_BOARD_LOADER=$(BIOS_BOARD_LOADER) -DFES_BIOS_BOARD_GDROM=$(BIOS_BOARD_GDROM) -I$(RUNTIME_SRC) -I$(abspath $(LPDDR4_BOARD)) -I$(CURDIR)" \
 		--Mdir "$(BUILD)/bios-lpddr4" $(RTL) $(HOLLY_RTL) \
 		"$(LPDDR4_BOARD)/fes_dreamcast_flash.sv" "$(LPDDR4_BOARD)/fes_dreamcast_vram_axi.sv" \
 		$(if $(filter 1,$(BIOS_BOARD_LOADER)),"$(LPDDR4_BOARD)/fes_dreamcast_loader.sv" "$(LPDDR4_BOARD)/fes_dreamcast_pvr_tables.sv") $(if $(filter 1,$(BIOS_BOARD_GDROM)),"$(LPDDR4_BOARD)/fes_dreamcast_gdrom.sv" "$(LPDDR4_BOARD)/fes_dreamcast_aica_trace.sv" "$(LPDDR4_BOARD)/fes_dreamcast_menu_controller.sv") \
@@ -50,7 +51,7 @@ bios: bios-model
 
 bios-gdrom-test:
 	mkdir -p "$(BUILD)"
-	$(CXX) $(CXXFLAGS) -std=c++17 -UNDEBUG bios_gdrom_test.cpp -o "$(BUILD)/bios_gdrom_test"
+	$(CXX) $(CXXFLAGS) -std=c++17 -UNDEBUG -I"$(RUNTIME_SRC)" bios_gdrom_test.cpp -o "$(BUILD)/bios_gdrom_test"
 	"$(BUILD)/bios_gdrom_test" "$(BUILD)/gdrom_task_file.img"
 
 pvr-display-test:

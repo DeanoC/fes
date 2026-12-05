@@ -1,5 +1,5 @@
 #include "Vfes_dreamcast_gdrom.h"
-#include "gdrom_host.h"
+#include "native/dreamcast/gdrom_host.h"
 
 #include <array>
 #include <cassert>

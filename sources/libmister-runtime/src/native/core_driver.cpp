@@ -24,13 +24,14 @@ CoreDriverResult ContainedCoreDriver::Start(const CoreDriverContext&,
 	std::uint64_t) { return {}; }
 
 CoreDriverRegistry::CoreDriverRegistry(CoreDriver* fes_gp, CoreDriver& contained,
-	CoreDriver* de25, NativePlatform platform, CoreDriver* de25_menu, CoreDriver* megadrive, CoreDriver* sms, CoreDriver* gameboy, CoreDriver* snes, CoreDriver* nes, CoreDriver* pce, CoreDriver* megacd, CoreDriver* gba)
-	: platform_(platform), de25_(de25), de25_menu_(de25_menu), megadrive_(megadrive), sms_(sms), gameboy_(gameboy), snes_(snes), nes_(nes), pce_(pce), megacd_(megacd), gba_(gba), fes_gp_(fes_gp), contained_(contained) {}
+	CoreDriver* de25, NativePlatform platform, CoreDriver* de25_menu, CoreDriver* megadrive, CoreDriver* sms, CoreDriver* gameboy, CoreDriver* snes, CoreDriver* nes, CoreDriver* pce, CoreDriver* megacd, CoreDriver* gba, CoreDriver* dreamcast)
+	: platform_(platform), de25_(de25), de25_menu_(de25_menu), dreamcast_(dreamcast), megadrive_(megadrive), sms_(sms), gameboy_(gameboy), snes_(snes), nes_(nes), pce_(pce), megacd_(megacd), gba_(gba), fes_gp_(fes_gp), contained_(contained) {}
 
 CoreDriver* CoreDriverRegistry::Resolve(ProgrammingProfile profile) const
 {
 	if (platform_ == NativePlatform::de25_nano) {
 		if (profile == ProgrammingProfile::de25_hps_first_v1) return de25_;
+		if (profile == ProgrammingProfile::de25_linux_dreamcast_v1) return dreamcast_;
 		if (profile == ProgrammingProfile::de25_linux_menu_v1) return de25_menu_;
 		if (profile == ProgrammingProfile::de25_linux_computer_v1) return fes_gp_;
 		if (profile == ProgrammingProfile::de25_linux_static_computer_v1 && De25StaticEnabled()) return fes_gp_;
@@ -86,6 +87,7 @@ Error ParseProgrammingProfile(const std::string& value,
 	else if (value == "development-contained-v1")
 		*output = ProgrammingProfile::development_contained_v1;
 	else if (value == "de25-hps-first-v1") *output = ProgrammingProfile::de25_hps_first_v1;
+	else if (value == "de25-linux-dreamcast-v1") *output = ProgrammingProfile::de25_linux_dreamcast_v1;
 	else if (value == "de25-linux-menu-v1") *output = ProgrammingProfile::de25_linux_menu_v1;
 	else if (value == "de25-linux-computer-v1") *output = ProgrammingProfile::de25_linux_computer_v1;
 	else if (value == "de25-linux-static-computer-v1" && De25StaticEnabled())

@@ -30,12 +30,15 @@ class AicaStartup {
     uint32_t arm_irq_latch_ = 0;
     bool arm_irq_pending_ = false;
     AicaArm arm_;
-    static constexpr std::array<uint16_t, 18> voice_masks_{
-        0x47ff, 0xffff, 0xffff, 0xffff, 0xffdf, 0x7fff, 0x7bff, 0xffff,
-        0x00ff, 0x0f1f, 0xff7f, 0x1fff, 0x1fff, 0x1fff, 0x1fff, 0x1fff,
-        0x1f1f, 0x1f1f
-    };
-    std::array<std::array<uint32_t, voice_masks_.size()>, 64> voices_{};
+    static uint16_t voice_mask(unsigned field) {
+        static constexpr uint16_t masks[18] = {
+            0x47ff, 0xffff, 0xffff, 0xffff, 0xffdf, 0x7fff, 0x7bff, 0xffff,
+            0x00ff, 0x0f1f, 0xff7f, 0x1fff, 0x1fff, 0x1fff, 0x1fff, 0x1fff,
+            0x1f1f, 0x1f1f
+        };
+        return masks[field];
+    }
+    std::array<std::array<uint32_t, 18>, 64> voices_{};
     std::array<uint32_t, 18> effect_output_{};
     std::array<uint32_t, 128> coefficients_{};
     std::array<uint32_t, 64> addresses_{};
@@ -199,7 +202,7 @@ public:
             if (offset < 0x2000 && (offset & 0x7f) < 0x48) {
                 const unsigned field = (offset & 0x7f) / 4;
                 reg = &voices_[offset / 0x80][field];
-                writable = voice_masks_[field];
+                writable = voice_mask(field);
             } else if (offset >= 0x2000 && offset < 0x2048) {
                 reg = &effect_output_[(offset - 0x2000) / 4];
                 writable = 0x0f1f;

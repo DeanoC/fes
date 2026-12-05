@@ -519,7 +519,8 @@ public:
 		const std::string& programmed_path = "", const std::string& programmed_sha256 = "", const CoreROMLink* rom_link = nullptr,
 		const CoreROMLinks* rom_links = nullptr, const InitialComputerMedia* initial_media = nullptr,
 		const std::string& game_id = "", const AtaDiskImage* disk = nullptr,
-		const std::string& firmware_path = "", const std::vector<InitialComputerMedia>* floppies = nullptr)
+		const std::string& firmware_path = "", const std::vector<InitialComputerMedia>* floppies = nullptr,
+		const DreamcastLaunchFiles* dreamcast = nullptr)
 	{
 		if (composition && composition->has_static_selection &&
 			(!programmed_path.empty() || rom_link || rom_links || initial_media || !game_id.empty() || disk ||
@@ -533,7 +534,7 @@ public:
 		{
 			std::unique_lock<std::mutex> lock(mutex_);
 			WaitForMenuFrame(lock);
-			if ((composition && composition->has_static_selection && status_.state != State::idle) || busy_ || !started_ || next_generation_ == std::numeric_limits<std::uint64_t>::max() || status_.state == State::starting ||
+			if (((dreamcast || (composition && composition->has_static_selection)) && status_.state != State::idle) || busy_ || !started_ || next_generation_ == std::numeric_limits<std::uint64_t>::max() || status_.state == State::starting ||
 				status_.state == State::reboot_required) {
 				rejection = {"load_core", "", "", "validate",
 					Busy("runtime mutation is busy")};
@@ -574,6 +575,20 @@ public:
 			condition_.notify_all();
 			Log("load_core", "", "", "validate", error);
 			return error;
+		}
+		if (dreamcast || package->info().declared_core == "fes.dreamcast") {
+			const auto& info = package->info();
+			const Error prepared = dreamcast && info.declared_core == "fes.dreamcast" ?
+				hardware_.PrepareDreamcast(package.get(), *dreamcast) :
+				Error{ErrorCode::unsupported_interface, "use the opt-in Dreamcast load with BIOS and GDI", "admission"};
+			if (!prepared.ok()) {
+				{
+					std::lock_guard<std::mutex> lock(mutex_);
+					busy_ = false;
+				}
+				condition_.notify_all();
+				return prepared;
+			}
 		}
 		if (!data_root.empty() && package->info().declared_core == "fes.menu") {
 			const CorePackageInfo info = package->info();
@@ -1318,7 +1333,7 @@ public:
 		return error;
 	}
 
-	Error Stop()
+	Error Stop(bool dreamcast_only = false)
 	{
 		LogRecord immediate;
 		bool return_immediately = false;
@@ -1329,6 +1344,11 @@ public:
 			if (busy_ || pending_fault_generation_ != 0 || !started_) {
 				immediate = {"stop", status_.system, status_.core, "validate",
 					Busy("runtime mutation is busy")};
+				return_immediately = true;
+			} else if (dreamcast_only && (status_.state != State::running_development ||
+				status_.active_package.descriptor.core.id != "fes.dreamcast")) {
+				immediate = {"stop", status_.system, status_.core, "validate",
+					Invalid("no running Dreamcast WIP session")};
 				return_immediately = true;
 			} else if (status_.state == State::reboot_required) {
 				immediate = {"stop", "", "", "validate",
@@ -1810,6 +1830,15 @@ Error Runtime::SetSessionDisplay(const std::string& package_id,std::uint64_t gen
 Error Runtime::PresentMenuFrame(std::uint64_t generation,MenuFrame& frame,MenuDisplayInfo* output) {return impl_->PresentMenuFrame(generation,frame,output);}
 
 Status Runtime::status() const { return impl_->status(); }
+Error Runtime::LoadDreamcastCore(const std::string& directory, const std::string& id,
+	const DreamcastLaunchFiles& files)
+{
+	if (!ValidAbsolutePath(files.bios_path) || !ValidAbsolutePath(files.gdi_path) ||
+		(!files.flash_path.empty() && !ValidAbsolutePath(files.flash_path)))
+		return Invalid("Dreamcast media must use absolute paths");
+	return impl_->LoadCore(directory, id, "", nullptr, "", "", nullptr, nullptr, nullptr,
+		"", nullptr, "", nullptr, &files);
+}
 Error Runtime::LoadCore(const std::string& directory,
 	const std::string& expected_package_id, const InitialComputerMedia* initial_media)
 {
@@ -2021,6 +2050,7 @@ Error Runtime::LoadContainedDevelopmentRBF(const std::string& rbf)
 	return impl_->LoadDevelopmentRBF(rbf);
 }
 Error Runtime::Stop() { return impl_->Stop(); }
+Error Runtime::StopDreamcast() { return impl_->Stop(true); }
 Error Runtime::RecoverIdle() { return impl_->RecoverIdle(); }
 
 const char* ErrorCodeName(ErrorCode code)

@@ -6,6 +6,7 @@ MANAGED_PACKAGE ?= 0
 MANAGED_SEED ?= 1
 MANAGED_GDROM ?= 0
 MANAGED_LIVE_VIDEO ?= 0
+MANAGED_WIP ?= 0
 HPS_CXX ?= aarch64-linux-g++
 VERILATOR ?= verilator
 BUILD_DIR ?= ../../../../../out/de25-dreamcast
@@ -33,7 +34,7 @@ fit-managed:
 		$(PYTHON) managed.py build --output "$(BUILD)/fit-managed" \
 		--vendor-archive "$(VENDOR_ARCHIVE)" --quartus-root "$(QUARTUS_ROOTDIR)" --seed "$(MANAGED_SEED)" \
 		$(if $(filter 1,$(MANAGED_PACKAGE)),--package) $(if $(filter 1,$(MANAGED_GDROM)),--gdrom) \
-		$(if $(filter 1,$(MANAGED_LIVE_VIDEO)),--live-video)
+		$(if $(filter 1,$(MANAGED_LIVE_VIDEO)),--live-video) $(if $(filter 1,$(MANAGED_WIP)),--wip)
 
 test-frameburst:
 	mkdir -p "$(BUILD)/frameburst"
@@ -56,13 +57,13 @@ test-wram-clear:
 test-gdrom-mailbox:
 	mkdir -p "$(BUILD)/gdrom-mailbox"
 	$(VERILATOR) --cc --exe --build -j 2 -Wall --top-module fes_dreamcast_gdrom \
-		--Mdir "$(BUILD)/gdrom-mailbox" -CFLAGS "-UNDEBUG -I$(abspath $(SH4))" \
+		--Mdir "$(BUILD)/gdrom-mailbox" -CFLAGS "-UNDEBUG -I$(RUNTIME)/src" \
 		fes_dreamcast_gdrom.sv fes_dreamcast_aica_trace.sv fes_dreamcast_menu_controller.sv "$(abspath gdrom_mailbox_test.cpp)"
 	"$(BUILD)/gdrom-mailbox/Vfes_dreamcast_gdrom" "$(BUILD)/gdrom-mailbox/diagnostic.gdi"
 
 gdrom-hps:
 	mkdir -p "$(BUILD)"
-	$(HPS_CXX) -std=c++17 -O2 -static -Wall -Wextra -Werror -I"$(abspath $(SH4))" \
+	$(HPS_CXX) -std=c++17 -O2 -static -Wall -Wextra -Werror \
 		-I"$(RUNTIME)/src" -I"$(RUNTIME)/include" gdrom_hps.cpp "$(RUNTIME)/src/native/linux/mmio.cpp" \
 		-o "$(BUILD)/gdrom-hps"
 
@@ -92,3 +93,10 @@ test-loader: readback-images
 	$(MAKE) -C "$(SH4)" bios-lpddr4-model BIOS_BOARD_LOADER=1 BUILD_DIR="$(BUILD)/loader"
 	cd "$(BUILD)/loader/bios-lpddr4" && \
 		./Vfes_de25_dreamcast_system "$(BUILD)/vram_readback.bin" 250000 "$(BUILD)/readback-flash.bin"
+
+.PHONY: test-hps-boot
+test-hps-boot:
+	mkdir -p "$(BUILD)/hps-boot"
+	$(VERILATOR) --binary --timing --timescale 1ns/1ps --assert -Wall --top-module fes_dreamcast_hps_boot_tb \
+		--Mdir "$(BUILD)/hps-boot" fes_dreamcast_loader.sv fes_dreamcast_hps_boot.sv fes_dreamcast_hps_boot_tb.sv
+	"$(BUILD)/hps-boot/Vfes_dreamcast_hps_boot_tb"
