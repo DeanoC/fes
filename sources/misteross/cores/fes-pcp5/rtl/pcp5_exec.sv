@@ -109,8 +109,18 @@ module pcp5_exec #(
     wire [31:0] displacement = disp_len == 1 ? {{24{disp_bytes[7]}},disp_bytes[7:0]} :
                                disp_len == 4 ? disp_bytes : 32'd0;
     logic [31:0] base_value, index_value;
-    wire [31:0] addr = displacement + (no_base ? 32'd0 : base_value)
-                      + (has_sib && sib[5:3] != 4 ? index_value << sib[7:6] : 32'd0);
+    wire [31:0] address_base = no_base ? 32'd0 : base_value;
+    wire [31:0] address_index = has_sib && sib[5:3] != 4 ? index_value << sib[7:6] : 32'd0;
+`ifdef PCP5_HIGH_CLOCK
+    // Compress the three live offset addends before the carry chain. The
+    // offset wraps at 32 bits, before the existing beat and segment logic.
+    wire [31:0] address_sum = displacement ^ address_base ^ address_index;
+    wire [31:0] address_carry = ((displacement & address_base) | (displacement & address_index) |
+                                (address_base & address_index)) << 1;
+    wire [31:0] addr = address_sum + address_carry;
+`else
+    wire [31:0] addr = displacement + address_base + address_index;
+`endif
     logic uv_stopped, uv_mem_valid, uv_mem_write, uv_finish, supported, ready, fp_write;
     logic [31:0] uv_addr, uv_data, fp_data;
     logic [47:0] fp_upper_data;
