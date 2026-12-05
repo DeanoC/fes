@@ -35,9 +35,9 @@ class AudioReferenceTests(unittest.TestCase):
         self.project = self.fit / 'combined/hps/project'
         self.local = self.project / 'fes_mailbox'
         self.local.mkdir(parents=True)
-        self.record = {'parameters': {'core_id': 'fes.zx81',
+        self.record = {'parameters': {'core_id': 'fes.zx81', 'model': 'zx81',
             'programming_profile': 'de25-linux-computer-v1', 'standard_core': True,
-            'expansion_socket': False, 'internal_ram_kib': 16,
+            'expansion_socket': False, 'internal_ram_kib': 1,
             'audio_clock_reference_policy': audio.POLICY}, 'source_inputs': dict(audio.SOURCES)}
         for name, expected in audio.SOURCES.items():
             source = ROOT / name
@@ -62,10 +62,11 @@ class AudioReferenceTests(unittest.TestCase):
     def write_record(self):
         (self.root / 'build-inputs.json').write_text(json.dumps(self.record))
 
-    def test_only_reviewed_standard_internal16k_is_eligible(self):
+    def test_only_reviewed_standard_stock_ram_is_eligible(self):
         self.assertIn('golden_top.v', audio.eligible(self.fit))
         for key, value in (('core_id', 'fes.menu'), ('standard_core', 1),
-                ('expansion_socket', True), ('internal_ram_kib', 1),
+                ('expansion_socket', True), ('internal_ram_kib', 16), ('internal_ram_kib', 2),
+                ('internal_ram_kib', True), ('model', None), ('model', 'ts1000'),
                 ('programming_profile', 'de25-hps-first-v1'),
                 ('audio_clock_reference_policy', 'other')):
             original = copy.deepcopy(self.record)
@@ -77,14 +78,22 @@ class AudioReferenceTests(unittest.TestCase):
             self.write_record()
 
     def test_zx81_family_models_are_eligible_only_with_their_own_model(self):
+        stock = audio.fitted.STANDARD_RAM_KIB
+        self.assertEqual(stock, {'fes.zx81': 1, 'fes.zx80': 1, 'fes.ts1000': 2, 'fes.ts1500': 16})
         for core, model in audio.STANDARD_MODELS.items():
-            self.record['parameters'].update(core_id=core, model=model)
+            self.record['parameters'].update(core_id=core, model=model, internal_ram_kib=stock[core])
             self.write_record()
             with self.subTest(core=core):
                 self.assertIn('golden_top.v', audio.eligible(self.fit))
+            # The pre-2026-12-03 16 KiB base is not a stock 1K/2K machine.
+            if stock[core] != 16:
+                self.record['parameters']['internal_ram_kib'] = 16
+                self.write_record()
+                with self.subTest(core=core, ram=16), self.assertRaises(audio.BuildError):
+                    audio.eligible(self.fit)
         for core, model in (('fes.zx80', 'zx81'), ('fes.ts1000', 'ts1500'), ('fes.zx81', 'zx80'),
                             ('fes.zx80', None), ('fes.ts1500', None)):
-            self.record['parameters'].update(core_id=core, model=model)
+            self.record['parameters'].update(core_id=core, model=model, internal_ram_kib=stock[core])
             if model is None:
                 del self.record['parameters']['model']
             self.write_record()
