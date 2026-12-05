@@ -138,6 +138,32 @@ static void check_frndint() {
     }
 }
 
+static void check_integer_store_precision_mask() {
+    for (bool wide : {false,true}) {
+        Machine m;
+        constexpr unsigned dest=0x900, untouched=0xdeadbeef;
+        m.word(0x800,0x40200000); // 2.5
+        m.word(0x810,0x035f); // nearest-even, precision unmasked
+        m.fld(0x800);
+        m.bytes({0xd9,0x2d}); m.imm(0x810); // FLDCW
+        m.word(dest,untouched); m.word(dest+4,untouched);
+        const unsigned store=m.cursor;
+        if (wide) { m.bytes({0xdf,0x3d}); m.imm(dest); } // FISTP m64
+        else m.fistp(dest);
+        m.bytes({0x9b,0x0f,0x0b});
+        m.run();
+        if (wide) {
+            check(m.rtl.pc==store+6 && m.word(dest)==2 && m.word(dest+4)==0 && !m.rtl.fp_st0_valid &&
+                  (m.rtl.fp_status&0x80a0)==0x80a0,"m64 FISTP lost its store/pop or deferred precision exception");
+        } else {
+            check(m.rtl.pc==store && m.word(dest)==untouched && m.word(dest+4)==untouched &&
+                  m.rtl.fp_st0_valid && m.rtl.fp_st0[0]==0 && m.rtl.fp_st0[1]==0xa0000000 &&
+                  m.rtl.fp_st0[2]==0x4000 && (m.rtl.fp_status&0x80a0)==0,
+                  "unsupported m32 FISTP precision mask changed memory, stack or flags");
+        }
+    }
+}
+
 static void check_trig_snapshot() {
     unsigned clocks=0;
     for (bool reset_first : {false,true}) {
@@ -315,6 +341,7 @@ int main(int argc, char** argv) {
         check_real_store_admission();
         check_rounding();
         check_frndint();
+        check_integer_store_precision_mask();
         check_trig_snapshot();
         check_store_forwarding();
         check_compare_and_stack();

@@ -508,13 +508,13 @@ module pcp5_fp (
     // FISTP m64 still stores and pops for unmasked precision. It reports
     // that exception at the next waiting x87 instruction.
 `ifdef PCP5_HIGH_CLOCK
-    // Supported FST(P) formats mask rounding exceptions. Classify the only
-    // possible unmasked exception before narrowing, keeping all narrowing
-    // flags in dispatch_flags for the queue's architectural status update.
-    wire real_store_invalid = !valid[src0] || is_unsupported(arg0) || is_snan(arg0);
-    wire dispatch_unmasked = qword_integer_store ? invalid_int64 && unmasked[0] :
-                             action == STORE_REAL ? real_store_invalid && unmasked[0] :
-                             |(nonreal_dispatch_flags[5:0] & unmasked);
+    // Dispatch only suppresses supported instructions for flags they can
+    // unmask. Preserve all conversion flags independently for the ROB.
+    wire converted_real_invalid = !valid[src0] || is_unsupported(arg0) || is_snan(arg0);
+    wire dispatch_unmasked = action == STORE_INT ? invalid_integer && unmasked[0] :
+                             (action == STORE_REAL || action == ROUND_INTEGER) ? converted_real_invalid && unmasked[0] :
+                             dispatch_stack_fault ? unmasked[0] :
+                             action == LOAD && memory && (|(operand_flags & unmasked));
 `else
     wire dispatch_unmasked = qword_integer_store ? invalid_int64 && unmasked[0] :
                              |(dispatch_flags[5:0] & unmasked);
