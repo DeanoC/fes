@@ -31,6 +31,7 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
     input logic [7:0] opcode, modrm,
     input logic [7:0] format_opcode, format_modrm,
     input pcp5_fp_format_pkg::format_t predecoded_format,
+    input logic predecoded_qword_store,
     input logic [31:0] mem_rdata,
     input logic [47:0] mem_upper,
     input logic [223:0] env_read,
@@ -419,7 +420,10 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
     assign mem_env = mem_load_env || action == STORE_ENV;
 
     // FIST(P) m32/m64 round once, then test the signed destination range.
-    wire qword_integer_store = action == STORE_INT && format == INT64;
+    // Use the packet's saved width before the live action decode. Direct
+    // executors without registered geometry still derive it locally.
+    wire qword_integer_store = PREDECODED_FORMAT ? predecoded_qword_store :
+                               action == STORE_INT && format == INT64;
     logic [63:0] integer_magnitude;
     logic [5:0] int_flags;
     logic [63:0] int_result;
