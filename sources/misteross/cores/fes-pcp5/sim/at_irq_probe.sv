@@ -30,6 +30,7 @@ module at_irq_probe (
     input wire [127:0] av_rdata,
     input wire [2:0] debug_reg,
     output wire [31:0] pc, cr0, eflags, debug_data,
+    output wire tlb_flush,
     output wire [15:0] cs,
     output wire stopped,
     output wire [1:0] stop_reason, retire_count
@@ -82,4 +83,5 @@ module at_irq_probe (
     assign operand_store=cpu.cpu_valid && cpu.cpu_write && cpu.cpu_ready;
     assign pending_exception=cpu.engine.scalar.processor_exception ? cpu.engine.scalar.int_vector : 8'd0;
     assign cr2=cpu.engine.scalar.cr2;
+    assign tlb_flush=cpu.tlb_flush;
 endmodule

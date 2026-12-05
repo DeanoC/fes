@@ -9,6 +9,7 @@
 
 namespace {
 constexpr unsigned bios = 0xf0000, handler = 0x800;
+constexpr unsigned operand_beat = 0x3400000+(0x4000>>4);
 void check(bool value, const char *message) {
     if (!value) throw std::runtime_error(message);
 }
@@ -18,7 +19,7 @@ struct Guest {
     std::array<unsigned,4> response{};
     unsigned clocks=0, response_at=0, acks=0, pulses=0, writes=0, io_writes=0;
     bool previous_strobe=false, reading_operand=false;
-    bool dma_accepted=false, block_writes=false;
+    bool dma_accepted=false, block_writes=false, block_operand_read=false;
     uint8_t dma_data=0;
     Guest(std::initializer_list<uint8_t> program) {
         put(0xffff0, {0xea,0,0,0,0xf0});
@@ -47,6 +48,10 @@ struct Guest {
         cpu.av_rvalid=response_at==clocks;
         for (unsigned i=0;i<4;i++) cpu.av_rdata[i]=response[i];
         cpu.eval();
+        if (block_operand_read && cpu.av_read && cpu.av_address==operand_beat) {
+            cpu.av_wait=1;
+            cpu.eval();
+        }
         // Sample acceptance after driving this cycle's backpressure.
         dma_accepted=cpu.dma_valid && cpu.dma_done;
         if (dma_accepted) dma_data=cpu.dma_rdata;
@@ -59,7 +64,7 @@ struct Guest {
             check(address+16<=ram.size(),"guest memory out of range");
             if (cpu.av_read) {
                 check(response_at<=clocks,"overlapping DDR reads");
-                reading_operand=address==0x4000;
+                reading_operand=cpu.av_address==operand_beat;
                 response_at=clocks+(reading_operand ? 18 : 3);
                 response.fill(0);
             } else ++writes;
@@ -444,6 +449,84 @@ void scalar_same_linear_mode_switch() {
     m.until([&]{return bool(m.cpu.stopped);});
     check(m.cpu.pc==0x80125 && m.cpu.cs==0x10 && m.reg(3)==0x12345678 && m.cpu.stop_reason==1,
           "same-linear scalar packet lost code width after descriptor change");
+}
+
+void expect_cr0_commit(Guest& m, unsigned head, unsigned next, unsigned value) {
+    const unsigned before=m.cpu.cr0;
+    const unsigned deadline=m.clocks+256;
+    check(m.cpu.pc==head && before!=value && !m.cpu.tlb_flush,"incorrect CR0 commit setup");
+    do {
+        m.tick();
+        if (m.cpu.cr0==before)
+            check(m.cpu.pc==head && !m.cpu.retire_count && !m.cpu.tlb_flush && !m.cpu.stopped,
+                  "CR0 write retired, flushed or stopped before commit");
+    } while (m.cpu.cr0==before && m.clocks<deadline);
+    check(m.cpu.cr0==value && m.cpu.pc==next && m.cpu.retire_count==1 && m.cpu.tlb_flush,
+          "CR0, next EIP, retirement and TLB flush did not commit on the same edge");
+    m.tick();
+    check(!m.cpu.tlb_flush,"control write repeated the TLB flush");
+}
+
+void real_mode_lmsw_commit() {
+    for (bool memory : {false,true}) {
+        Guest m({0xb8,0x0b,0,0x0f,0x01,0xf0,0x43,0xf4}); // MOV AX,0Bh; LMSW AX; INC BX; HLT
+        if (memory) {
+            m.put(bios,{0x0f,0x01,0x36,0,0x40,0x43,0xf4}); // LMSW [4000h]; INC BX; HLT
+            m.put(0x4000,{0x0b,0});
+            auto uncommitted=[&]{return m.cpu.pc==bios && m.cpu.cr0==0x60000010 &&
+                                       !m.cpu.retire_count && !m.cpu.tlb_flush;};
+            auto held_read=[&]{return m.cpu.av_read && m.cpu.av_wait && m.cpu.av_address==operand_beat;};
+            m.block_operand_read=true;
+            m.until(held_read);
+            for (unsigned i=0;i<5;++i) {
+                m.tick();
+                check(held_read() && uncommitted() && !m.reading_operand,
+                      "LMSW lost its held request or committed before the memory grant");
+            }
+            m.block_operand_read=false;
+            m.until([&]{return m.reading_operand;});
+            const auto response=m.response_at; // Deliberately delayed on this line.
+            for (unsigned i=0;i<7;++i) {
+                m.tick();
+                check(m.clocks<response && uncommitted(),"LMSW committed before its memory response");
+            }
+        } else m.at(3);
+        expect_cr0_commit(m,bios+(memory ? 0 : 3),bios+(memory ? 5 : 6),0x6000001b);
+        m.until([&]{return bool(m.cpu.stopped);});
+        check(m.cpu.stop_reason==1 && m.reg(3)==1,"LMSW failed to resume at the next instruction");
+    }
+
+    // The last byte of a real-mode segment cannot supply a whole m16 operand.
+    Guest fault({0x0f,0x01,0x36,0xff,0xff,0x43,0xf4}); // LMSW [FFFFh]; INC BX; HLT
+    fault.put(0xffff,{0x0b});
+    fault.at(0);
+    constexpr unsigned crossing_beat=0x3400000+(0xffff>>4);
+    const unsigned deadline=fault.clocks+256;
+    do {
+        fault.tick();
+        check(fault.cpu.pc==bios && fault.cpu.cr0==0x60000010 && !fault.cpu.retire_count &&
+              !fault.cpu.tlb_flush && !(fault.cpu.av_read && fault.cpu.av_address==crossing_beat),
+              "faulting LMSW issued a read or changed control or retirement state");
+    } while (!fault.cpu.stopped && fault.clocks<deadline);
+    check(fault.cpu.stopped && fault.cpu.stop_reason==3 && !fault.reg(3),"LMSW lost its segment-limit fault");
+}
+
+void paging_control_commit() {
+    Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
+             0x66,0xea,0,1,0,0,8,0});
+    paged_packet_entry(m,0x3000);
+    constexpr unsigned head=0x118, next=0x11b;
+    // The next linear instruction resolves to a different physical page
+    // as soon as PG is committed. A leaked unpaged packet sets EBX to 1.
+    m.put_dword(0xa000,0x5063);
+    m.put(next,{0xbb,1,0,0,0,0xf4});
+    m.put(0x5000+next,{0xbb,2,0,0,0,0xf4});
+    m.until([&]{return m.cpu.pc==head;});
+    check(m.cpu.cr0==0x60000011,"incorrect CR0 before enabling paging");
+    expect_cr0_commit(m,head,next,0xe0010011);
+    m.until([&]{return bool(m.cpu.stopped);});
+    check(m.cpu.pc==next+5 && m.reg(3)==2 && m.cpu.stop_reason==1,
+          "paging commit reused the unpaged next instruction");
 }
 
 void protected_gate(bool external_irq, bool wide = true) {
@@ -1461,6 +1544,7 @@ int main() {
         }
         paged_packet_branch_page_end(false); paged_packet_branch_page_end(true);
         scalar_same_linear_mode_switch();
+        real_mode_lmsw_commit(); paging_control_commit();
         protected_gate(false); protected_gate(true); protected_gate(false,false); protected_gate(true,false);
         protected_port_io(); protected_string_side_exit(); protected_memory_stack_side_exit();
         protected_debug_registers(); protected_bit_register_side_exit(); protected_bit_memory_side_exit();

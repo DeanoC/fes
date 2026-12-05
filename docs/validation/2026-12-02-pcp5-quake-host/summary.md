@@ -197,6 +197,8 @@ The next candidate also moves the display-control reply into a 17-bit dual-clock
 
 In that candidate, integer overflow for x87 32- and 64-bit stores is decided directly from the extended-precision operand, before the variable shift and rounding adder. A Yosys SAT miter generated from both RTL branches proved the two invalid outputs equal for every 80-bit payload, all four rounding modes and both ST0 validity states. It did not prove the entire x87 engine. The focused execution and AT tests and all 16 fresh span rows match again. The display reply and early integer range check both require routed timing evidence.
 
+Before changing the separate scalar control path, the focused AT test now checks real-mode register and waited memory LMSW, the segment-limit fault before any read, and a MOV CR0 that changes paging for the very next instruction. It observes one TLB flush on the same edge as the control write and retirement. Both clock profiles pass this test without a guest boot.
+
 ## What counts
 
 The frame probe observes two original instructions in CL_GetDemoMessage. It matches their bytes in the protected guest fetch window and requires retirement at the matching instruction address, on either integer pipe. The first confirmed event records the guest control registers and selects the expected privilege level for the installed DOS extender. The store of EDX to td_lastframe begins at EIP 3AADh, file offset 32ADh. The successful-message return begins at EIP 3BA2h, file offset 33A2h. Their linear addresses are 10003AADh and 10003BA2h in both original DPMI hosts. The QEMU plugin independently matches the same execution addresses and instruction bytes.
