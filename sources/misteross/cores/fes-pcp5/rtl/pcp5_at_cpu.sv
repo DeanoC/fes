@@ -52,7 +52,7 @@ module pcp5_at_cpu #(
     logic fetch_mmio, fetch_page_fault, cpu_fault, cpu_valid, cpu_write, cpu_write_intent, cpu_ready, exec_stopped;
     logic fetch_class_ready, fetch_executable;
     logic [31:0] cpu_addr, cpu_rdata, cpu_wdata;
-    logic [31:0] cr3, cr4, fault_linear;
+    logic [31:0] cr3, cr4, fault_linear, fetch_base;
     logic [6:0] cpu_span;
     logic [3:0] cpu_be, fault_code;
     logic [1:0] exec_reason;
@@ -93,7 +93,7 @@ module pcp5_at_cpu #(
     wire front_block = interrupt_stop || irq_boundary || inta_pending ||
                        (FETCH_PIPELINE && !fetch_executable);
     pcp5_system_exec engine (
-        .clk,.reset(reset || cpu_reset),.pair_enable(pair_enable && !a20m),.fetch_addr(pc),.eip,.insn_bytes(bytes),
+        .clk,.reset(reset || cpu_reset),.pair_enable(pair_enable && !a20m),.fetch_addr(pc),.eip,.fetch_base,.insn_bytes(bytes),
         .insn_count(count),.insn_tail,.insn_extent,.front_block,.fetch_invalidate,.mem_valid(cpu_valid),.mem_write(cpu_write),.mem_lock,
         .mem_write_intent(cpu_write_intent),
         .mem_addr(cpu_addr),.mem_wdata(cpu_wdata),.mem_be(cpu_be),.mem_span(cpu_span),.fetch_required,
@@ -105,7 +105,8 @@ module pcp5_at_cpu #(
         .debug_reg,.debug_data,.eflags,.cs,.cr0,.cr3,.cr4,.tlb_flush
     );
     pcp5_at_memory #(.EMS(EMS),.FETCH_PIPELINE(FETCH_PIPELINE)) memory (
-        .clk,.reset(reset || (cpu_reset && idle)),.hold(hold || cpu_reset),.a20m,.idle,.cpu_inflight,.pc,.insn_bytes(bytes),.insn_count(count),.insn_tail,.insn_extent,
+        .clk,.reset(reset || (cpu_reset && idle)),.hold(hold || cpu_reset),.a20m,.idle,.cpu_inflight,.pc,
+        .fetch_eip(eip),.fetch_base,.insn_bytes(bytes),.insn_count(count),.insn_tail,.insn_extent,
         .paging(cr0[31]),.tlb_flush,.fetch_user(cs[1:0]==3),.data_user(cpu_user),
         .write_protect(cr0[16]),.page_size_extensions(cr4[4]),.directory(cr3[31:12]),.fetch_required,
         .fetch_page_fault,.cpu_fault,.fetch_invalidate,.fault_linear,.fault_code,

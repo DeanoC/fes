@@ -18,11 +18,17 @@ struct Fetch {
     unsigned clock = 0, return_at = 0;
 
     explicit Fetch(uint32_t pc) {
-        rtl.pc = pc;
+        position(pc);
         rtl.reset = 1;
         step();
         rtl.reset = 0;
         evaluate();
+    }
+
+    void position(uint32_t linear, uint32_t base = 0) {
+        rtl.pc = linear;
+        rtl.fetch_base = base;
+        rtl.fetch_eip = linear - base;
     }
 
     void put(uint32_t address, uint32_t word) {
@@ -82,18 +88,18 @@ void physical_tags() {
     m.until([&]{return m.rtl.insn_count>=8;});
     check(m.rtl.insn_bytes[0]==0xa5985ca0 && m.rtl.insn_bytes[1]==0x6401723b,
           "wrong cross-page packet before head promotion");
-    m.rtl.pc = 0x4000;
+    m.position(0x4000);
     m.evaluate();
     check(m.rtl.fetch_class_ready && m.rtl.fetch_executable && m.rtl.insn_count>=4 &&
           m.rtl.insn_bytes[0]==0x6401723b,"warm ahead page was not promoted without a bubble");
     for (unsigned i=1; i<=3; ++i) {
-        m.rtl.pc = 0x4000+i;
+        m.position(0x4000+i);
         m.evaluate();
         check(m.rtl.fetch_class_ready && m.rtl.fetch_executable,
               "intra-page offset change invalidated a matching translation");
         m.step();
     }
-    m.rtl.pc = 0xa0000;
+    m.position(0xa0000);
     m.evaluate();
     check(!m.rtl.fetch_class_ready && !m.rtl.fetch_executable && !m.rtl.fetch_mmio,
           "new device page borrowed the old RAM classification");
@@ -102,7 +108,7 @@ void physical_tags() {
 
     m.put(0,0x30510266);
     m.put(0x100000,0x82101255);
-    m.rtl.pc = 0x100000;
+    m.position(0x100000);
     m.expect_word(0x82101255);
     m.rtl.a20m = 1;
     m.evaluate();
@@ -130,12 +136,21 @@ void permissions_and_demand() {
     m.until([&]{return m.rtl.fetch_page_fault;});
     check(m.rtl.fault_linear==0x10000000 && m.rtl.fault_code==5 && !m.rtl.fetch_executable,
           "staged supervisor permission fault lost CR2/error-code information");
-    m.rtl.pc = 0x10001000;
+    m.position(0x10000000, 0x0fff0000);
     m.evaluate();
-    check(!m.rtl.fetch_page_fault,"permission fault was delivered to a different PC");
+    check(!m.rtl.fetch_page_fault && !m.rtl.fetch_executable,
+          "a same-linear CS:EIP alias inherited an already staged fault");
+    m.step();
+    m.evaluate();
+    check(m.rtl.fetch_page_fault && m.rtl.fault_linear==0x10000000 && m.rtl.fault_code==5,
+          "the current translation failed to requalify the new CS:EIP with exact CR2 and error code");
+    // Keep EIP at 10000h and move only the code base to a mapped user page.
+    m.position(0x10001000, 0x0fff1000);
+    m.evaluate();
+    check(!m.rtl.fetch_page_fault,"permission fault followed EIP into a different code base");
     m.expect_word(0x904d0597);
 
-    m.rtl.pc = 0x10001ffc;
+    m.position(0x10001ffc);
     m.expect_word(0x3012890f);
     for (unsigned i=0; i<40; ++i) {
         m.step();
@@ -145,7 +160,23 @@ void permissions_and_demand() {
     m.until([&]{return m.rtl.fetch_page_fault;});
     check(m.rtl.fault_linear==0x10002000 && m.rtl.fault_code==4,
           "staged missing continuation page fault lost CR2/error-code information");
-    m.rtl.pc = 0x10001000; // another EIP in the same page as the faulting instruction
+    // At the same linear address a new CS:EIP can request a shorter packet.
+    // The failed continuation page is still known absent, but it no longer
+    // qualifies until the new packet actually needs a byte from it.
+    m.position(0x10001ffc, 0x10000003);
+    m.rtl.fetch_required = 4;
+    m.evaluate();
+    check(!m.rtl.fetch_page_fault, "new code context inherited an undemanded continuation fault");
+    for (unsigned i=0; i<4; ++i) {
+        m.step();
+        check(!m.rtl.fetch_page_fault && m.rtl.insn_count==4,
+              "undemanded continuation fault requalified in the new context");
+    }
+    m.rtl.fetch_required = 5;
+    m.until([&]{return m.rtl.fetch_page_fault;});
+    check(m.rtl.fault_linear==0x10002000 && m.rtl.fault_code==4,
+          "demanded continuation fault did not requalify with its exact linear address");
+    m.position(0x10001000); // another EIP in the same page as the faulting instruction
     m.evaluate();
     check(!m.rtl.fetch_page_fault,"instruction-fetch fault was tagged only by page");
     m.expect_word(0x904d0597);
@@ -153,9 +184,9 @@ void permissions_and_demand() {
     // Redirect within an absent page while the original fetch walk is
     // outstanding. The new EIP must own a fresh walk, not its old failure.
     m.rtl.fetch_required = 4;
-    m.rtl.pc = 0x10002020;
+    m.position(0x10002020);
     m.until([&]{return m.rtl.cpu_inflight;});
-    m.rtl.pc = 0x10002024;
+    m.position(0x10002024);
     m.until([&]{return !m.rtl.cpu_inflight;});
     m.until([&]{
         check(!m.rtl.fetch_page_fault,"an abandoned walk poisoned the redirected EIP");
@@ -171,7 +202,7 @@ int main() {
     try {
         physical_tags();
         permissions_and_demand();
-        std::cout << "PASS staged P5 fetch pages, MMIO, A20, CPL and exact-PC faults\n";
+        std::cout << "PASS staged P5 fetch pages, MMIO, A20, CPL and CS:EIP-tagged faults\n";
     } catch (const std::exception& error) {
         std::cerr << "FAIL " << error.what() << '\n';
         return 1;

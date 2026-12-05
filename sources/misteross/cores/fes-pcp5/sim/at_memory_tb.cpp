@@ -89,7 +89,7 @@ struct Machine {
         throw std::runtime_error("AT bus failed to acknowledge");
     }
     void fetch(uint32_t pc, uint32_t expected) {
-        rtl.pc = pc;
+        rtl.pc = rtl.fetch_eip = pc;
         for (unsigned i=0; i!=100; ++i) {
             step();
             if (rtl.insn_count >= 4 && rtl.insn_bytes[0] == expected) return;
@@ -274,7 +274,7 @@ static void paging() {
           (m.mem[0x5000]&0x60)==0x60 && (m.mem[0x5004]&0x60)==0x60, "split paged store or dirty bits");
     m.fetch(0x10000ffe,0x9abcdef0); // physical data writes invalidated both instruction lines
     m.transfer(0x5004,1,true,0x66,true); // DMA is physical and marks the second PTE absent
-    m.rtl.pc=0x10000ff0;
+    m.rtl.pc=m.rtl.fetch_eip=0x10000ff0;
     m.rtl.tlb_flush=1; m.step(); m.rtl.tlb_flush=0;
     m.transfer(0x10000ffe,15,false,0,false,0,true);
     check(m.cpu_faulted && m.page_fault_at==0x10001000 && m.page_error==6 &&
@@ -290,7 +290,7 @@ static void paging() {
     m.transfer(0x10000fc0,15,true,0xdeadbeef,false,104);
     check(m.cpu_faulted && m.page_fault_at==0x10001000 && m.page_error==6 && m.mem[0x7fc0]==0,
           "full TSS preflight missed an absent trailing page");
-    m.rtl.pc=0x10000ffc;
+    m.rtl.pc=m.rtl.fetch_eip=0x10000ffc;
     for (unsigned i=0;i<60;i++) {
         m.step();
         check(!m.rtl.fetch_page_fault,"unused following page fault escaped speculatively");
@@ -314,7 +314,7 @@ int main() {
         paged_l1_latency();
         paging();
         Machine m;
-        m.rtl.pc = 0xfffffff0;
+        m.rtl.pc = m.rtl.fetch_eip = 0xfffffff0;
         m.mem[0xffff0]=0xea;
         m.mem[0xfffff]=0x61;
         m.rtl.reset=1; m.step(); m.rtl.reset=0;
@@ -350,7 +350,7 @@ int main() {
         m.fetch(0x200,0xccbbaa75);
         m.rtl.a20m=0;
         check(m.transfer(0x1000000,15)==0xffffffff,"top of RAM aliased");
-        m.rtl.pc=0x9000; m.step(); m.step();
+        m.rtl.pc=m.rtl.fetch_eip=0x9000; m.step(); m.step();
         m.rtl.hold=1;
         for (unsigned i=0; i!=20; ++i) m.step();
         check(m.rtl.idle && !m.rtl.av_read && !m.rtl.av_write,"DDR did not drain");

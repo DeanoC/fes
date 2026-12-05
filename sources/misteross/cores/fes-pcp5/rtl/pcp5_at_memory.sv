@@ -20,6 +20,9 @@ module pcp5_at_memory #(
     output logic [3:0] fault_code,
     output logic idle, cpu_inflight,
     input logic [31:0] pc,
+    // The architectural components of linear pc. They are compared before
+    // the CS-base addition when admitting a previously staged fetch fault.
+    input logic [31:0] fetch_eip, fetch_base,
     output logic [127:0] insn_bytes,
     output logic [4:0] insn_count,
     output logic [55:0] insn_tail,
@@ -251,24 +254,28 @@ module pcp5_at_memory #(
                                     {1'b0,fetch_user,1'b0,1'b1} : failed_if_code;
     if (FETCH_PIPELINE) begin : staged_fault
         // Lookahead is only a fault when the current packet asks for the
-        // missing bytes. Keep that decision with its exact PC, not merely
-        // the page tag, and discard it if the code changes before delivery.
+        // missing bytes. Match the architectural EIP and code base in
+        // parallel so PC relocation is not on the fault/interrupt path.
+        // A segment:EIP alias must be requalified from the current fetch.
+        // CR2 still takes the exact linear address from the staged result.
         logic valid, user_mode;
-        logic [31:0] fault_pc, saved_linear;
+        logic [31:0] fault_eip, fault_base, saved_linear;
         logic [3:0] saved_code;
         always_ff @(posedge clk) begin
             if (reset || fetch_invalidate || !paging) valid <= 0;
             else begin
                 valid <= head_fault || ahead_fault;
                 if (head_fault || ahead_fault) begin
-                    fault_pc <= pc;
+                    fault_eip <= fetch_eip;
+                    fault_base <= fetch_base;
                     user_mode <= fetch_user;
                     saved_linear <= live_if_fault_linear;
                     saved_code <= live_if_fault_code;
                 end
             end
         end
-        assign fetch_page_fault = valid && fault_pc == pc && user_mode == fetch_user &&
+        assign fetch_page_fault = valid && fault_eip == fetch_eip && fault_base == fetch_base &&
+                                  user_mode == fetch_user &&
                                   paging && !fetch_invalidate && !reset;
         assign if_fault_linear = saved_linear;
         assign if_fault_code = saved_code;

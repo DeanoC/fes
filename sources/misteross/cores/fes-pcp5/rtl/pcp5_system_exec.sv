@@ -9,7 +9,7 @@ module pcp5_system_exec (
     input logic [7:0] irq_vector,
     output logic irq_shadow, protected_irq_enable, x87_irq13,
     output logic [7:0] last_vector,
-    output logic [31:0] fetch_addr, eip,
+    output logic [31:0] fetch_addr, eip, fetch_base,
     input logic [127:0] insn_bytes,
     input logic [4:0] insn_count,
     input logic [55:0] insn_tail,
@@ -277,6 +277,7 @@ module pcp5_system_exec (
     assign fetch_required = flat_active ? (front_visible && flat_need <= front_room ? flat_need : 5'd0) : boot_need;
     assign fetch_addr = flat_active ? cs_base + flat_fetch : boot_fetch;
     assign eip = flat_active ? flat_fetch : boot_ip;
+    assign fetch_base = cs_base;
     assign mem_valid = flat_active ? flat_mem && !bounded_operand_fault : boot_mem;
     assign mem_write = flat_active ? flat_store : boot_store;
     assign mem_write_intent = !flat_active && boot_write_intent;
