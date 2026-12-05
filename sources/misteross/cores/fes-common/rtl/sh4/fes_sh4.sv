@@ -221,7 +221,7 @@ module fes_sh4 #(
     logic [1:0] data_addr_lane;
 
     bus_state_t bus_state;
-    logic bus_fetch, bus_sq;
+    logic bus_fetch, bus_sq, bus_sq_idle;
     logic sq_region, sq_request, plain_prefetch, sqmd, qacr_register, sq_store;
     logic [2:0] qacr [0:1];
     logic [31:0] sq_words [0:15], sq_wdata;
@@ -1305,7 +1305,16 @@ module fes_sh4 #(
         else if (in_stage(stage, DATA_TLB_WAIT))
             sq_line_addr <= mmu_pa[28:5];
     end
-    assign mem_sq = bus_sq;
+    // Publish the current request tag during SEND. Preserve the previous
+    // bus value between requests without feeding launch qualification into
+    // the tag latch. Every SEND state publishes one complete request.
+    assign mem_sq = bus_state == BUS_SEND ? bus_sq : bus_sq_idle;
+    always_ff @(posedge clk) begin
+        if (bus_state == BUS_IDLE && !core_reset)
+            bus_sq <= sq_request;
+        if (bus_state == BUS_SEND)
+            bus_sq_idle <= bus_sq;
+    end
     assign bad_data_region = !supervisor && data_region.high_address && !sq_region && !area7_access;
     logic ubc_enabled, ubc_selected, ubc_rvalid, ubc_dbr;
     logic ubc_checked, ubc_probe_pc, ubc_probe_slot, ubc_slot_address, ubc_wait, ubc_before, ubc_after;
@@ -1559,17 +1568,14 @@ module fes_sh4 #(
                 BUS_IDLE: begin
                     if (sq_request) begin
                         bus_fetch <= 1'b0;
-                        bus_sq <= 1'b1;
                         bus_state <= BUS_SEND;
                     end else if (data_bus_request) begin
                         bus_fetch <= 1'b0;
-                        bus_sq <= 1'b0;
                         if (op == TAS && !data_bus_writeback)
                             mem_lock <= 1'b1;
                         bus_state <= BUS_SEND;
                     end else if (fetch_read && fetch_read_ready) begin
                         bus_fetch <= 1'b1;
-                        bus_sq <= 1'b0;
                         bus_state <= BUS_SEND;
                     end
                 end
