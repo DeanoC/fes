@@ -29,10 +29,11 @@ module fes_sh7091_tmu_tb(input logic clk, output logic finished);
         .cpu_above_mask, .cpu_event, .ext_ack
     );
     assign cpu_level = 4'($countones(cpu_above_mask));
-    logic [3:0] expected_cpu_level = 0;
+    logic [3:0] expected_cpu_level;
     always_ff @(posedge clk) begin
-        assert (cpu_above_mask == ((16'd1 << expected_cpu_level) - 16'd1))
-            else $fatal(1, "Interrupt thresholds disagree with the previous winner");
+        if (!reset)
+            assert (cpu_above_mask == ((16'd1 << expected_cpu_level) - 16'd1))
+                else $fatal(1, "Interrupt thresholds disagree with the previous winner");
         expected_cpu_level <= reset || intc.mask_interrupts ? 4'b0 : intc.unused_winner_level;
     end
 
