@@ -6,6 +6,10 @@ module scalar_fetch_tb;
     logic clk, reset, a20m, store_pulse, snoop, if_ready, mem_ready, io_ready, front_block;
     logic [27:0] store_line, snoop_line, requested;
     logic [127:0] if_data, bytes;
+`ifdef PCP5_HIGH_CLOCK
+    logic [4:0] scalar_fetch_low;
+    logic [71:0] scalar_meta_bytes;
+`endif
     logic [4:0] count;
     logic [55:0] insn_tail;
     logic [5:0] insn_extent;
@@ -26,12 +30,18 @@ module scalar_fetch_tb;
         return {line[27:17],line[16] && !a20m,line[15:0]};
     endfunction
     pcp5_fetch_window fetch (
+`ifdef PCP5_HIGH_CLOCK
+        .scalar_fetch_low,.scalar_meta_bytes,
+`endif
         .clk,.reset,.pc,.head(translate(pc[31:4])),.ahead(translate(pc[31:4]+28'd1)),.head_valid(1'b1),.ahead_valid(1'b1),
         .snoop,.snoop_line,.store_pulse,.store_line,.data_valid(mem_valid),.data_ready(mem_ready && mem_valid),
         .if_valid,.requested_line(requested),.if_ready,.if_data,.insn_bytes(bytes),.insn_count(count),.insn_tail,.insn_extent,
         .insn_any,.insn_full,.insn_locked,.insn_held_count
     );
     pcp5_system_exec cpu (
+`ifdef PCP5_HIGH_CLOCK
+        .scalar_fetch_low,.scalar_meta_bytes,
+`endif
         .mem_lock(),.mem_user(),.mem_write_intent(),
         .irq_enter(1'b0),.irq_vector(8'd0),.irq_shadow(),.x87_irq13(),.last_vector(),
         .clk,.protected_irq_enable(),.fetch_required(),.reset,.pair_enable(1'b0),.fetch_addr(pc),.eip,.fetch_base(),.insn_bytes(bytes),.insn_count(count),

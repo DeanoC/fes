@@ -47,6 +47,10 @@ module pcp5_at_cpu #(
 );
     logic [127:0] bytes;
     logic [4:0] count, fetch_required;
+`ifdef PCP5_HIGH_CLOCK
+    logic [4:0] scalar_fetch_low;
+    logic [71:0] scalar_meta_bytes;
+`endif
     logic [55:0] insn_tail;
     logic [5:0] insn_extent;
     logic insn_any, insn_full, insn_locked;
@@ -100,6 +104,9 @@ module pcp5_at_cpu #(
     wire front_block = interrupt_stop || front_irq || inta_pending ||
                        (FETCH_PIPELINE && !fetch_executable);
     pcp5_system_exec engine (
+`ifdef PCP5_HIGH_CLOCK
+        .scalar_fetch_low,.scalar_meta_bytes,
+`endif
         .clk,.reset(reset || cpu_reset),.pair_enable(pair_enable && !a20m),.fetch_addr(pc),.eip,.fetch_base,.insn_bytes(bytes),
         .insn_count(count),.insn_tail,.insn_extent,.insn_any,.insn_full,.insn_locked,.insn_held_count,
         .front_block,.fetch_invalidate,.mem_valid(cpu_valid),.mem_write(cpu_write),.mem_lock,
@@ -113,6 +120,9 @@ module pcp5_at_cpu #(
         .debug_reg,.debug_data,.eflags,.cs,.cr0,.cr3,.cr4,.tlb_flush
     );
     pcp5_at_memory #(.EMS(EMS),.FETCH_PIPELINE(FETCH_PIPELINE)) memory (
+`ifdef PCP5_HIGH_CLOCK
+        .scalar_fetch_low,.scalar_meta_bytes,
+`endif
         .clk,.reset(reset || (cpu_reset && idle)),.hold(hold || cpu_reset),.a20m,.idle,.cpu_inflight,.pc,
         .fetch_eip(eip),.fetch_base,.insn_bytes(bytes),.insn_count(count),.insn_tail,.insn_extent,
         .insn_any,.insn_full,.insn_locked,.insn_held_count,

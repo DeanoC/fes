@@ -24,6 +24,10 @@ module pcp5_at_memory #(
     // the CS-base addition when admitting a previously staged fetch fault.
     input logic [31:0] fetch_eip, fetch_base,
     output logic [127:0] insn_bytes,
+`ifdef PCP5_HIGH_CLOCK
+    input logic [4:0] scalar_fetch_low,
+    output logic [71:0] scalar_meta_bytes,
+`endif
     output logic [4:0] insn_count,
     output logic [55:0] insn_tail,
     output logic [5:0] insn_extent,
@@ -193,6 +197,9 @@ module pcp5_at_memory #(
     wire if_cached = if_kind == RAM || if_kind == ROM;
     pcp5_fetch_window fetch (
         .clk,.reset,.pc,.head(head[31:4]),.ahead(ahead[31:4]),.head_valid,.ahead_valid,
+`ifdef PCP5_HIGH_CLOCK
+        .scalar_fetch_low,.scalar_meta_bytes,
+`endif
         .snoop(1'b0),.snoop_line(28'd0),.store_pulse,.store_line,
         .data_valid(cpu_valid),.data_ready(cpu_ready),
         .if_valid(fetch_request),.requested_line(fetch_line),

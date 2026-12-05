@@ -11,6 +11,10 @@ module pcp5_system_exec (
     output logic [7:0] last_vector,
     output logic [31:0] fetch_addr, eip, fetch_base,
     input logic [127:0] insn_bytes,
+`ifdef PCP5_HIGH_CLOCK
+    output logic [4:0] scalar_fetch_low,
+    input logic [71:0] scalar_meta_bytes,
+`endif
     input logic [4:0] insn_count,
     input logic [55:0] insn_tail,
     input logic [5:0] insn_extent,
@@ -329,10 +333,14 @@ module pcp5_system_exec (
     logic [1:0] packet_mode;
     logic [2:0] packet_read_a, packet_read_b;
     wire [1:0] boot_mode = {cr0[0], boot_code32};
-    wire pcp5_scalar_decode::header_t capture_header = pcp5_scalar_decode::decode_run(insn_bytes, cr0[0], boot_code32);
 `ifdef PCP5_HIGH_CLOCK
-    // Keep decode attached to the same PC, mode, and byte extent as the scalar packet.
+    // A scalar packet cannot capture while fast owns the fetch PC. Decode
+    // metadata from a narrow tap whose index does not use the fast PC mux.
+    assign scalar_fetch_low = cs_base[4:0] + boot_ip[4:0];
+    wire pcp5_scalar_decode::header_t capture_header = pcp5_scalar_decode::decode_run({56'd0,scalar_meta_bytes}, cr0[0], boot_code32);
     pcp5_scalar_decode::addr_shape_t packet_addr_shape;
+`else
+    wire pcp5_scalar_decode::header_t capture_header = pcp5_scalar_decode::decode_run(insn_bytes, cr0[0], boot_code32);
 `endif
     wire [4:0] boot_live_count = front_block ? 5'd0 : insn_count;
     // A gate may select a different code width at the same linear address.

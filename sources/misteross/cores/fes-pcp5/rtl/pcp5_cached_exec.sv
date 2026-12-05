@@ -29,6 +29,9 @@ module pcp5_cached_exec (
         .clk,.reset,.pc,.head(pc[31:4]),.ahead(pc[31:4]+28'd1),.head_valid(1'b1),.ahead_valid(1'b1),
         .snoop,.snoop_line,.store_pulse,.store_line,.data_valid,.data_ready,
         .if_valid,.requested_line,.if_ready,.if_data,
+`ifdef PCP5_HIGH_CLOCK
+        .scalar_fetch_low(5'd0),.scalar_meta_bytes(),
+`endif
         .insn_bytes(window_bytes),.insn_count(window_count),.insn_tail(),.insn_extent(),
         .insn_any(),.insn_full(),.insn_locked(),.insn_held_count()
     );
@@ -70,6 +73,10 @@ module pcp5_fetch_window (
     output logic [27:0] requested_line,
     input logic if_ready,
     input logic [127:0] if_data,
+`ifdef PCP5_HIGH_CLOCK
+    input logic [4:0] scalar_fetch_low,
+    output logic [71:0] scalar_meta_bytes,
+`endif
     output logic [127:0] insn_bytes,
     output logic [4:0] insn_count,
     output logic [55:0] insn_tail,
@@ -97,6 +104,13 @@ module pcp5_fetch_window (
     logic [127:0] locked_bytes;
     logic [4:0] locked_count;
     assign insn_bytes = locked ? locked_bytes : window[127:0];
+`ifdef PCP5_HIGH_CLOCK
+    // The physical banks form a circular 32-byte sequence. A nine-byte
+    // metadata tap starting in bank 1 may wrap into the low bytes of bank 0.
+    wire [319:0] scalar_ring = {line_buf[0][63:0],line_buf[1],line_buf[0]};
+    wire [71:0] scalar_meta_window = 72'(scalar_ring >> {scalar_fetch_low,3'b000});
+    assign scalar_meta_bytes = locked ? locked_bytes[71:0] : scalar_meta_window;
+`endif
     assign insn_count = locked ? locked_count : window_count;
     // Live window predicates. A held packet uses the exact saved count
     // instead, even if the currently addressed lines are different.
