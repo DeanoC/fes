@@ -264,13 +264,22 @@ module pcp5_fp (
     wire masks_supported = (unmasked & 6'b111010) == 0;
     wire [5:0] result_flags = result.flags | incoming_flags[result_slot];
     wire result_unmasked = |(result_flags & unmasked);
-    wire forwarding = result_valid && !trig_active && writes_value[result_slot] && !result_unmasked;
+    wire returning_value = result_valid && !trig_active && writes_value[result_slot];
+    wire commit_forward = returning_value && !result_unmasked;
+`ifdef PCP5_HIGH_CLOCK
+    // When an exception is unmasked, ready already waits for the queue to
+    // drain. Only masked dispatch consumes a same-cycle return. Keep result
+    // flags out of its operand bypass while preserving exception-aware commit.
+    wire dispatch_forward = returning_value && !serial;
+`else
+    wire dispatch_forward = commit_forward;
+`endif
 
     function automatic logic available(input logic [2:0] tag);
-        return !pending[tag] || (forwarding && returned == tag);
+        return !pending[tag] || (dispatch_forward && returned == tag);
     endfunction
     function automatic logic [79:0] read_reg(input logic [2:0] tag);
-        return forwarding && returned == tag ? result.value : regs[tag];
+        return dispatch_forward && returned == tag ? result.value : regs[tag];
     endfunction
 
     logic [79:0] arg0, argi, lhs, rhs;
@@ -283,8 +292,9 @@ module pcp5_fp (
     wire pending_error = |(sticky[5:0] & unmasked);
     assign error_pending = pending_error;
     assign status = {pending_error,condition_codes[2],top,condition_codes[1],c1,condition_codes[0],pending_error,sticky};
-    assign st0 = arg0;
-    assign st0_valid = valid[src0] && available(src0);
+    wire st0_forward = commit_forward && returned == src0;
+    assign st0 = st0_forward ? result.value : regs[src0];
+    assign st0_valid = valid[src0] && (!pending[src0] || st0_forward);
 
     wire trig_wants_push = modrm inside {8'hf2,8'hfb};
     wire trig_range = arg0[78:64] >= 15'd16446 && arg0[78:64] != 15'h7fff;
@@ -601,7 +611,7 @@ module pcp5_fp (
                 increments[trig_slot] <= result.incremented;
             end else if (result_valid) begin
                 if (writes_value[result_slot]) pending[returned] <= 0;
-                if (forwarding) regs[returned] <= result.value;
+                if (commit_forward) regs[returned] <= result.value;
                 done[result_slot] <= 1;
                 flags[result_slot] <= {1'b0,result_flags};
                 cc[result_slot] <= result.cc;

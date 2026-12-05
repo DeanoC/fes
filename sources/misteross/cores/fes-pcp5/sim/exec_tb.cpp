@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "Vpcp5_exec.h"
 #include "span_fixture.h"
+#include <functional>
 
 struct Machine : GuestMemory {
     Vpcp5_exec rtl;
@@ -20,7 +21,7 @@ struct Machine : GuestMemory {
         step();
         rtl.reset = 0;
     }
-    void step() {
+    void step(const std::function<void(const Vpcp5_exec&)>& inspect = {}) {
         rtl.clk = 0;
         rtl.eval();
         uint32_t pc = rtl.pc;
@@ -33,6 +34,7 @@ struct Machine : GuestMemory {
         rtl.mem_fault = addr == fault_addr;
         rtl.mem_rdata = addr <= mem.size()-4 ? word(addr) : 0;
         rtl.eval();
+        if (inspect) inspect(rtl);
         bool fp_outstanding = rtl.fp_busy;
         if (rtl.mem_valid && rtl.mem_ready && !rtl.mem_fault) {
             check(addr <= mem.size()-4,"data access out of bounds");
@@ -103,6 +105,36 @@ static void check_rounding() {
         for (unsigned i=0; i<4; i++)
             check(int32_t(m.word(0x900+i*4))==answers[rc][i],"FISTP rounding/sign");
         check((m.rtl.fp_status & 0x3820)==0x20,"precision flag lost");
+    }
+}
+
+static void check_store_forwarding() {
+    for (bool serial : {false,true}) {
+        Machine m;
+        m.word(0x700,serial ? 0x037e : 0x037f);
+        m.bytes({0xd9,0x2d}); m.imm(0x700); // FLDCW
+        m.bytes({0xd9,0xe8,0xd9,0xe8,0xd8,0xc1}); // FLD1; FLD1; FADD ST,ST(1)
+        m.fistp(0x900);
+        m.bytes({0x9b,0x0f,0x0b});
+        unsigned value_cycle=0, store_cycle=0;
+        bool value_busy=false, store_busy=false;
+        for (unsigned i=0; i<100 && !(m.rtl.stopped && !m.rtl.fp_busy); ++i) {
+            m.step([&](const Vpcp5_exec& rtl) {
+                if (!value_cycle && rtl.fp_st0_valid && rtl.fp_st0[2]==0x4000 &&
+                    rtl.fp_st0[1]==0x80000000 && rtl.fp_st0[0]==0) {
+                    value_cycle=m.cycles;
+                    value_busy=rtl.fp_busy;
+                }
+                if (!store_cycle && rtl.mem_valid && rtl.mem_write && rtl.mem_addr==0x900) {
+                    store_cycle=m.cycles;
+                    store_busy=rtl.fp_busy;
+                }
+            });
+        }
+        check(m.rtl.stopped && m.word(0x900)==2 && value_cycle && value_busy,
+              "x87 return or ST0 visibility changed");
+        check(serial ? store_cycle>value_cycle && !store_busy : store_cycle==value_cycle && store_busy,
+              "x87 conversion did not honor its masked/serial forwarding cadence");
     }
 }
 
@@ -182,6 +214,7 @@ int main(int argc, char** argv) {
         for (unsigned pc : {0,2,3}) check_fp(pc);
         check_store_fault();
         check_rounding();
+        check_store_forwarding();
         check_compare_and_stack();
         if (argc==2) benchmark<Machine>(argv[1]);
         std::cout << "PASS PCP5 integer/x87 execution and restart\n";
