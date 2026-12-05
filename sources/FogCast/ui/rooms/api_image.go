@@ -7,7 +7,9 @@ import (
 	"image/draw"
 	_ "image/jpeg"
 	_ "image/png"
+	"path"
 	"strings"
+	"sync"
 
 	lua "github.com/yuin/gopher-lua"
 )
@@ -16,7 +18,13 @@ const (
 	imageTypeName = "rooms.image"
 	coverPrefix   = "cover:"
 	assetPrefix   = "asset:"
+	stdlibPrefix  = "stdlib:"
 )
+
+var stdlibImageCache struct {
+	mu    sync.Mutex
+	items map[string]*image.RGBA
+}
 
 // Image is a script-visible bitmap handle. Key is "asset:<path>" for pack
 // files and "cover:<gameID>" for catalog artwork the launcher fetches.
@@ -47,8 +55,9 @@ func (r *Instance) installImage() *lua.LTable {
 	}))
 	t := L.NewTable()
 	L.SetFuncs(t, map[string]lua.LGFunction{
-		"load":  r.imageLoad,
-		"cover": r.imageCover,
+		"load":   r.imageLoad,
+		"cover":  r.imageCover,
+		"stdlib": r.imageStdlib,
 	})
 	return t
 }
@@ -122,6 +131,63 @@ func (r *Instance) imageCover(L *lua.LState) int {
 	_, ud := r.handle(L, coverPrefix+id)
 	L.Push(ud)
 	return 1
+}
+
+// image.stdlib("icons/zx81.png") decodes an embedded stdlib image synchronously
+// using a process-wide decoded cache so built-in icons render on Frame 1.
+func (r *Instance) imageStdlib(L *lua.LState) int {
+	rel := L.CheckString(1)
+	clean, err := cleanPackPath(rel)
+	if err != nil {
+		L.ArgError(1, err.Error())
+	}
+	im, ud := r.handle(L, stdlibPrefix+clean)
+	if !im.requested {
+		im.requested = true
+		rgba, loadErr := loadStdlibImage(clean)
+		if loadErr != nil {
+			im.Ready = true
+			im.Err = loadErr.Error()
+		} else {
+			im.Img = rgba
+			im.W = rgba.Bounds().Dx()
+			im.H = rgba.Bounds().Dy()
+			im.Ready = true
+		}
+	}
+	L.Push(ud)
+	return 1
+}
+
+func loadStdlibImage(clean string) (*image.RGBA, error) {
+	stdlibImageCache.mu.Lock()
+	if cached := stdlibImageCache.items[clean]; cached != nil {
+		stdlibImageCache.mu.Unlock()
+		return cached, nil
+	}
+	stdlibImageCache.mu.Unlock()
+
+	data, err := readPackFile(stdlibFS, path.Join("stdlib", clean), maxAssetBytes)
+	if err != nil {
+		return nil, err
+	}
+	src, _, err := image.Decode(bytes.NewReader(data))
+	if err != nil {
+		return nil, fmt.Errorf("decode %s: %w", clean, err)
+	}
+	rgba := toRGBA(src)
+
+	stdlibImageCache.mu.Lock()
+	if stdlibImageCache.items == nil {
+		stdlibImageCache.items = make(map[string]*image.RGBA)
+	}
+	if existing := stdlibImageCache.items[clean]; existing != nil {
+		rgba = existing
+	} else {
+		stdlibImageCache.items[clean] = rgba
+	}
+	stdlibImageCache.mu.Unlock()
+	return rgba, nil
 }
 
 func (r *Instance) decodeAsset(key, clean string) {
