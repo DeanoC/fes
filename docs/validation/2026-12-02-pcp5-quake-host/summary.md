@@ -307,6 +307,8 @@ The newer no-cycle ownership, length and U/V zero build fits at **−0.743 ns** 
 
 The scalar ownership fit at seed 2 is the best exact 101.075269 MHz attempt so far. It reports **−0.656 ns** machine setup and **+0.002 ns** hold, with only machine setup negative and **94.80 MHz** restricted Fmax. Negative setup slack totals 495.114 ns across 2,245 failing endpoints. The longest path is now the architectural GPR and U shift zero flag into the V conditional branch and next PC. This fit does not include the direct U/V zero flag or early cache line changes. [Scalar ownership timing receipt](target100-scalar-owner-fit.json)
 
+The isolated three-cone control regresses to **−1.498 ns** setup and **−0.004 ns** hold at seed 2. The longest path moves to x87 opcode support and fast reclaim into the scalar phase. This control predates the scalar ownership split and is not the newer primary build. [Three-cone timing control receipt](target100-three-cone-control-fit.json)
+
 ## What counts
 
 The frame probe observes two original instructions in CL_GetDemoMessage. It matches their bytes in the protected guest fetch window and requires retirement at the matching instruction address, on either integer pipe. The first confirmed event records the guest control registers and selects the expected privilege level for the installed DOS extender. The store of EDX to td_lastframe begins at EIP 3AADh, file offset 32ADh. The successful-message return begins at EIP 3BA2h, file offset 33A2h. Their linear addresses are 10003AADh and 10003BA2h in both original DPMI hosts. The QEMU plugin independently matches the same execution addresses and instruction bytes.
