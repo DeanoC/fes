@@ -358,11 +358,12 @@ module fes_i486dx_x87 #(parameter int QUEUE_DEPTH = 2) (
             2'd2: inc = !sign && (rbit || sbit); // up
             default: inc = 1'b0;                 // toward zero
         endcase
-        case (prec)
-            2'd0:    q = {1'b0, m[63:40], 40'd0} + (inc ? 65'd1 << 40 : 65'd0);
-            2'd2:    q = {1'b0, m[63:11], 11'd0} + (inc ? 65'd1 << 11 : 65'd0);
-            default: q = {1'b0, m} + 65'(inc);
-        endcase
+        // One adder: the bits the precision keeps, plus the increment at its
+        // lowest kept bit.
+        q = {1'b0, m[63:40], prec == 2'd0 ? 29'd0 : m[39:11],
+             prec == 2'd0 || prec == 2'd2 ? 11'd0 : m[10:0]}
+          + {24'd0, inc && prec == 2'd0, 28'd0, inc && prec == 2'd2, 10'd0,
+             inc && prec != 2'd0 && prec != 2'd2};
         round_pc = {q[64], rbit || sbit, inc, q[63:0]};
     endfunction
     // The largest finite significand a precision can hold, which masked
@@ -408,7 +409,6 @@ module fes_i486dx_x87 #(parameter int QUEUE_DEPTH = 2) (
     logic [2:0]  cur_i;         // the form's ST(i) index
     logic [79:0] mval;          // the memory operand, or a register image's chunks
     logic [79:0] sres;          // a store's value in its operand's format
-    logic [79:0] lres;          // a load's or a register form's result
     logic [5:0]  pfl;           // the operation's exception flags
     logic        psf, pc1;      // ... its stack flag and C1
     logic [3:0]  pcc;           // ... the condition codes it sets
@@ -456,8 +456,9 @@ module fes_i486dx_x87 #(parameter int QUEUE_DEPTH = 2) (
     // is exact, since eighteen digits of at most 15 each stay below 2^61.
     // FBSTP's: the rounded integer still to shift out (at most 10^18 - 1,
     // which is below 2^60), the digits so far and the count left.
-    logic [59:0] bs_bin;
-    logic [71:0] bs_bcd;
+    // The integer shifts out of rnd_q, which nothing reads once S_POST2 has
+    // checked it, and the digits gather in sres, which the CPU takes only at
+    // S_RDY.
     logic [5:0]  bs_n;
     // Double-dabble's adjustment: a digit of five or more gains three
     // before the shift, so the shift's doubling carries into the next digit
@@ -471,7 +472,7 @@ module fes_i486dx_x87 #(parameter int QUEUE_DEPTH = 2) (
             bcd_adjust[4*n +: 4] = d[4*n +: 4] >= 4'd5 ? d[4*n +: 4] + 4'd3 : d[4*n +: 4];
     endfunction
     logic [71:0] bs_adj;
-    assign bs_adj = bcd_adjust(bs_bcd);
+    assign bs_adj = bcd_adjust(sres[71:0]);
     // The value a masked invalid FBSTP stores, "packed decimal indefinite".
     // The 387 PRM (Table 3-7) fixes only its top two bytes, FFh FFh, and
     // prints the low eight as undefined; C0h then zeros is what the host
@@ -855,7 +856,6 @@ module fes_i486dx_x87 #(parameter int QUEUE_DEPTH = 2) (
     logic [63:0] shm;
     logic        shs;
     logic [6:0]  sh_k;        // the shift the sequencer started
-    logic [63:0] sh_in;
     logic [14:0] sh_exp;      // a normalising load's exponent after the shift
     // The shift's operands (sh_src and sh_pow, above) are registers, so the
     // shifter starts from them and not from the end of the exponent
@@ -863,8 +863,8 @@ module fes_i486dx_x87 #(parameter int QUEUE_DEPTH = 2) (
     // which has the one leading-zero counter: it sets sh_pow and takes the
     // count off the exponent `sh_ret` says the shift belongs to.
     logic        sh_norm;
-    assign shm = sh_k == 7'd0 ? sh_in : sh_k >= 7'd64 ? 64'd0 : mul_p[127:64];
-    assign shs = sh_k == 7'd0 ? 1'b0 : sh_k >= 7'd64 ? sh_in != 64'd0 : mul_p[63:0] != 64'd0;
+    assign shm = sh_k == 7'd0 ? sh_src : sh_k >= 7'd64 ? 64'd0 : mul_p[127:64];
+    assign shs = sh_k == 7'd0 ? 1'b0 : sh_k >= 7'd64 ? sh_src != 64'd0 : mul_p[63:0] != 64'd0;
     logic               c_sign, c_f64, c_int;
     logic [1:0]         c_p, c_iw;
     logic signed [17:0] c_te;
@@ -1040,8 +1040,10 @@ module fes_i486dx_x87 #(parameter int QUEUE_DEPTH = 2) (
     // with its own sign, so the NaN rule below reads the values as they are.
     logic [79:0] pa, pb;
     logic        pa_e0, pb_e0;      // ... and whether each was empty
-    logic [79:0] m_val;             // a memory form's operand, converted
-    logic [5:0]  m_fl;              // ... and the flags its conversion raised
+    // A memory form's operand, converted: mval, cur_fmt and the normalising
+    // shift's result all hold from the conversion until the operation ends.
+    logic [79:0] m_val;
+    assign m_val = ld_shift ? {ld_sign, sh_exp, mul_p[63:0]} : ld_v;
     cls_e        ca, cb;
     logic        sign_a, sign_b;
     assign ca = class_of(pa, pa_e0);
@@ -1079,6 +1081,16 @@ module fes_i486dx_x87 #(parameter int QUEUE_DEPTH = 2) (
     // and the flags are that operand's alone, so a denormal the memory
     // conversion already reported is dropped along with it.
     logic        sp_bad;
+    // The operands' magnitudes compared, once: the compares' order, and the
+    // larger of two NaNs' payloads -- a NaN has every exponent bit and the
+    // significand's bit 63 set, so two NaNs' magnitudes order as their low
+    // 63 bits do.
+    logic [78:0] mag_a, mag_b;
+    logic        mag_gt, mag_eq;
+    assign mag_a = {pa[78:64] == 15'd0 ? 15'd1 : pa[78:64], pa[63:0]};
+    assign mag_b = {pb[78:64] == 15'd0 ? 15'd1 : pb[78:64], pb[63:0]};
+    assign mag_gt = mag_a > mag_b;
+    assign mag_eq = mag_a == mag_b;
     assign sp_bad = ca == C_EMPTY || cb == C_EMPTY || ca == C_UNSUP || cb == C_UNSUP
                  || ca == C_QNAN || cb == C_QNAN || ca == C_SNAN || cb == C_SNAN;
     always_comb begin
@@ -1109,7 +1121,7 @@ module fes_i486dx_x87 #(parameter int QUEUE_DEPTH = 2) (
                 // operand whose payload is larger).
                 if (ca == C_SNAN && cb == C_QNAN) pick_a = 1'b0;
                 else if (ca == C_QNAN && cb == C_SNAN) pick_a = 1'b1;
-                else if (pa[62:0] != pb[62:0]) pick_a = pa[62:0] > pb[62:0];
+                else if (!mag_eq) pick_a = mag_gt;
                 // Equal payloads: the positive one is delivered. The host
                 // bench settles it both ways round -- a negative ST(0) with
                 // a positive ST(1) of the same payload gives the positive
@@ -1194,7 +1206,6 @@ module fes_i486dx_x87 #(parameter int QUEUE_DEPTH = 2) (
     logic       cmp_sf;
     always_comb begin
         logic        gt, lt, eq, uo, nan_q, nan_s;
-        logic [78:0] mag_a, mag_b;
         nan_q = ca == C_QNAN || cb == C_QNAN;
         nan_s = ca == C_SNAN || cb == C_SNAN;
         uo = ca == C_EMPTY || cb == C_EMPTY || ca == C_UNSUP || cb == C_UNSUP || nan_q || nan_s;
@@ -1207,8 +1218,6 @@ module fes_i486dx_x87 #(parameter int QUEUE_DEPTH = 2) (
         else if (nan_q) begin
             if (!a_unord) cmp_fl = 6'b000001;
         end else if (ca == C_DEN || cb == C_DEN) cmp_fl = 6'b000010;
-        mag_a = {pa[78:64] == 15'd0 ? 15'd1 : pa[78:64], pa[63:0]};
-        mag_b = {pb[78:64] == 15'd0 ? 15'd1 : pb[78:64], pb[63:0]};
         gt = 1'b0;
         lt = 1'b0;
         eq = 1'b0;
@@ -1217,9 +1226,9 @@ module fes_i486dx_x87 #(parameter int QUEUE_DEPTH = 2) (
         else if (cb == C_ZERO) begin gt = !pa[79]; lt = pa[79]; end
         else if (pa[79] != pb[79]) begin gt = !pa[79]; lt = pa[79]; end
         else begin
-            eq = mag_a == mag_b;
-            gt = pa[79] ? mag_a < mag_b : mag_a > mag_b;
-            lt = pa[79] ? mag_a > mag_b : mag_a < mag_b;
+            eq = mag_eq;
+            gt = !mag_eq && (pa[79] != mag_gt);
+            lt = !mag_eq && (pa[79] == mag_gt);
         end
         cmp_cc = uo ? 4'b1101 : eq ? 4'b1000 : lt ? 4'b0001 : 4'b0000;
     end
@@ -1231,7 +1240,6 @@ module fes_i486dx_x87 #(parameter int QUEUE_DEPTH = 2) (
     // normalised before the datapath sees them, so an add's alignment is the
     // only shift that drops bits and a subtract's cancellation is the only
     // one that needs a leading-zero count.
-    logic [63:0]        oa_m, ob_m;    // the operands' significands, normalised
     logic signed [17:0] oa_e, ob_e;    // ... and their effective exponents
     logic [63:0]        wm;            // the working significand
     logic               wg, wrd, ws;   // ... its guard, round and sticky bits
@@ -1281,7 +1289,6 @@ module fes_i486dx_x87 #(parameter int QUEUE_DEPTH = 2) (
     // finishes after the instruction has retired, as a real 387's does with
     // BUSY# still active: the next ESC waits on the hold above.
     logic [2:0]  push_i, pop_i;
-    logic [79:0] rimg;         // a save image's register, gathered by its chunks
     assign push_i = top - 3'd1;
     assign pop_i = top;
     // ---- The arithmetic backend. ----
@@ -1337,9 +1344,9 @@ module fes_i486dx_x87 #(parameter int QUEUE_DEPTH = 2) (
         .clk, .reset(reset || f1), .cancel(bk_cancel),
         .start(tr_start), .instruction(t_ins), .rc(rc),
         .xs(t_two ? pb[79] : pa[79]), .xe((t_two ? ob_e : oa_e) - 18'sd16383),
-        .xm(t_two ? ob_m : oa_m),
+        .xm(t_two ? pb[63:0] : pa[63:0]),
         .ys(t_exact ? pb[79] : pa[79]), .ye((t_exact ? ob_e : oa_e) - 18'sd16383),
-        .ym(t_exact ? ob_m : oa_m), .bcd(mval[71:0]),
+        .ym(t_exact ? pb[63:0] : pa[63:0]), .bcd(mval[71:0]),
         .req_valid(tr_req_valid), .req_ready(bk_req_ready), .req_op(tr_req_op),
         .req_a(tr_req_a), .req_b(tr_req_b), .raw_valid(bk_raw_valid), .raw(bk_raw),
         .busy(tr_busy), .done(tr_done), .fin_zero(tr_fin_zero), .fin_sign(tr_fin_sign),
@@ -1618,8 +1625,8 @@ module fes_i486dx_x87 #(parameter int QUEUE_DEPTH = 2) (
                         // FRSTOR's register image, a register's three chunks
                         // in order; the third writes the register.
                         case (wb_part[1:0])
-                            2'd0: rimg[31:0] <= wb_val;
-                            2'd1: rimg[63:32] <= wb_val;
+                            2'd0: mval[31:0] <= wb_val;
+                            2'd1: mval[63:32] <= wb_val;
                             default: begin
                                 // The image holds ST(0) to ST(7), so the
                                 // register is TOP plus the image's index
@@ -1627,7 +1634,7 @@ module fes_i486dx_x87 #(parameter int QUEUE_DEPTH = 2) (
                                 // loaded the status word, and TOP with it,
                                 // before the image's chunks arrive.
                                 rw_idx <= top + wb_part[4:2];
-                                rw_val <= {wb_val[15:0], rimg[63:0]};
+                                rw_val <= {wb_val[15:0], mval[63:0]};
                                 rw_en <= 1'b1;
                             end
                         endcase
@@ -1713,8 +1720,6 @@ module fes_i486dx_x87 #(parameter int QUEUE_DEPTH = 2) (
                     if (bcd) seq <= T_GO;
                     // A load's normalising left shift, a multiply by 2^lz.
                     else if (ld_shift) begin
-                        sh_in <= ld_mag;
-                        sh_k <= 7'd0;
                         sh_src <= ld_mag;
                         sh_norm <= 1'b1;
                         sh_exp <= ld_expb[14:0];
@@ -1744,13 +1749,12 @@ module fes_i486dx_x87 #(parameter int QUEUE_DEPTH = 2) (
                         sh_ret <= A_CVT;
                         seq <= S_SHIFT;
                     end else begin
-                        m_val <= ld_v;
-                        m_fl <= a_mem ? ld_fl : 6'd0;
                         seq <= A_CAP;
                     end
                 end else if (cur != X87_ST_M && cur != X87_STP_M) seq <= S_APPLY;
                        else begin
-                    sh_in <= st_sig;
+                    // The magnitude to round, shifted or not (shm, shs).
+                    sh_src <= st_sig;
                     sh_k <= st_shift ? st_k : 7'd0;
                     pfl <= st_fl;
                     psf <= st_cls == C_EMPTY;
@@ -1766,7 +1770,6 @@ module fes_i486dx_x87 #(parameter int QUEUE_DEPTH = 2) (
                         pnx <= mem_held(st_fl, cw);
                         seq <= S_RDY;
                     end else if (st_shift && st_k < 7'd64) begin
-                        sh_src <= st_sig;
                         sh_norm <= 1'b0;
                         sh_pow <= 6'(7'd64 - st_k);
                         sh_ret <= S_POST;
@@ -1794,11 +1797,7 @@ module fes_i486dx_x87 #(parameter int QUEUE_DEPTH = 2) (
                 // A memory operand's conversion, once its normalising shift
                 // has run: the magnitude is the product's low half and the
                 // exponent the one the conversion worked out before it.
-                A_CVT: begin
-                    m_val <= {ld_sign, sh_exp, mul_p[63:0]};
-                    m_fl <= ld_fl;
-                    seq <= A_CAP;
-                end
+                A_CVT: seq <= A_CAP;
                 // Both operands, in the operation's own order. `pa` and `pb`
                 // are registers because the operand classes, the NaN rule
                 // and the compare all read them, so the cycle after this one
@@ -1821,7 +1820,7 @@ module fes_i486dx_x87 #(parameter int QUEUE_DEPTH = 2) (
                     pb <= a_rev ? vd : vo;
                     pa_e0 <= a_rev ? eo : ed;
                     pb_e0 <= a_rev ? ed : eo;
-                    pfl <= m_fl;
+                    pfl <= a_mem ? ld_fl : 6'd0;
                     seq <= A_SETUP;
                 end
                 // The dispatch: the operand classes that need no datapath,
@@ -1831,8 +1830,6 @@ module fes_i486dx_x87 #(parameter int QUEUE_DEPTH = 2) (
                 // and its exponent follows; the exponent is signed and
                 // 18 bits wide, so it may go below zero and come back.
                 A_SETUP: begin
-                    oa_m <= pa[63:0];
-                    ob_m <= pb[63:0];
                     oa_e <= eff_e(pa);
                     ob_e <= eff_e(pb);
                     wsign <= 1'b0;
@@ -2242,9 +2239,12 @@ module fes_i486dx_x87 #(parameter int QUEUE_DEPTH = 2) (
                 end
                 // pa's pre-normalising shift has run; pb may need one too.
                 A_PNA: begin
-                    oa_m <= mul_p[63:0];
+                    // The engine reads its operands' significands out of pa
+                    // and pb, normalised here; the backend normalises its own
+                    // and takes them as they were.
+                    if (!bk_form) pa[63:0] <= mul_p[63:0];
                     if (cb == C_DEN && cur != X87_RNDINT && cur != X87_XTRACT) begin
-                        sh_src <= ob_m;
+                        sh_src <= pb[63:0];
                         sh_norm <= 1'b1;
                         sh_ret <= A_PNB;
                         seq <= S_SHIFT;
@@ -2252,7 +2252,7 @@ module fes_i486dx_x87 #(parameter int QUEUE_DEPTH = 2) (
                         seq <= A_OP;
                 end
                 A_PNB: begin
-                    ob_m <= mul_p[63:0];
+                    if (!bk_form) pb[63:0] <= mul_p[63:0];
                     seq <= A_OP;
                 end
                 // The operation's first datapath step: the add, subtract,
@@ -2261,7 +2261,7 @@ module fes_i486dx_x87 #(parameter int QUEUE_DEPTH = 2) (
                 // FRNDINT, FSCALE, FXTRACT) to the engine, which drives it.
                 // Every path into A_OP arrives here -- the direct one and
                 // the two that come back from a denormal's pre-normalising
-                // shift, whose result the engine reads out of oa_m and ob_m.
+                // shift, whose result the engine reads out of pa and pb.
                 A_OP: if (bk_form) begin
                     if (bk_req_ready) seq <= B_WAIT;
                 end else if (cur == X87_TRANS || t_exact) seq <= T_GO;
@@ -2433,7 +2433,7 @@ module fes_i486dx_x87 #(parameter int QUEUE_DEPTH = 2) (
                 end
                 // ---- The transcendental engine. ----
                 // `tr_start` is this state: the engine takes the operands the
-                // pre-normalising shifts have settled in oa_m, oa_e, ob_m and
+                // pre-normalising shifts have settled in pa, oa_e, pb and
                 // ob_e, which were assigned at least a clock ago.
                 T_GO: seq <= T_RUN;
                 // Its last operation's result, unrounded, into the registers
@@ -2571,22 +2571,21 @@ module fes_i486dx_x87 #(parameter int QUEUE_DEPTH = 2) (
                 // gains three, then the digits shift left with the next bit
                 // coming in at the bottom. Sixty bits hold 10^18 - 1.
                 T_BST_IN: begin
-                    bs_bin <= rnd_q[59:0];
-                    bs_bcd <= 72'd0;
+                    sres[71:0] <= 72'd0;
                     bs_n <= 6'd60;
                     seq <= T_BST;
                 end
                 // The packed value: the sign in bit 79, zeros in bits 78 to
                 // 72 (387 PRM Figure 2-10, note 3: "zeros when storing") and
-                // the digits. It is assigned from bs_bcd a clock after the
+                // the digits. The top byte is written a clock after the
                 // last bit went in, for the same reason as above.
                 T_BST: begin
                     if (bs_n != 6'd0) begin
-                        bs_bcd <= {bs_adj[70:0], bs_bin[59]};
-                        bs_bin <= {bs_bin[58:0], 1'b0};
+                        sres[71:0] <= {bs_adj[70:0], rnd_q[59]};
+                        rnd_q[59:0] <= {rnd_q[58:0], 1'b0};
                         bs_n <= bs_n - 6'd1;
                     end else begin
-                        sres <= {c_sign, 7'd0, bs_bcd};
+                        sres[79:72] <= {c_sign, 7'd0};
                         seq <= S_RDY;
                     end
                 end
@@ -2648,7 +2647,7 @@ module fes_i486dx_x87 #(parameter int QUEUE_DEPTH = 2) (
                               : 80'd0;
                             if (cur == X87_LD_M) begin
                                 f = ld_fl;
-                                v = bcd ? ares : ld_shift ? {ld_sign, sh_exp, mul_p[63:0]} : ld_v;
+                                v = bcd ? ares : m_val;
                             end
                             if (cur == X87_LD_ST && cicls == C_EMPTY) begin
                                 f[0] = 1'b1;
