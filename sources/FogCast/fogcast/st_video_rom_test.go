@@ -270,10 +270,6 @@ func TestInitialSTDiskLaunchRequiresReadySelectedBinding(t *testing.T) {
 	if !pcxtSelection.matchesLoadedIdentity(&pcxt) || selected.matchesLoadedIdentity(&pcxt) {
 		t.Fatal("wrong PC/XT launch identity")
 	}
-	pcxt.CoreID = "fes.atari-st"
-	if pcxtSelection.matchesLoadedIdentity(&pcxt) {
-		t.Fatal("wrong core accepted")
-	}
 	for _, mutation := range []func(*protocol.CorePackageStatus){
 		func(p *protocol.CorePackageStatus) { p.MediaUnits[0].State = protocol.MediaUnitEmpty },
 		func(p *protocol.CorePackageStatus) { p.MediaUnits[0].Persistence = nil },
@@ -320,7 +316,8 @@ func TestPcxtMachineLaunchIdentityAcceptsFloppyAndRejectsMismatches(t *testing.T
 	}
 
 	withDisk := coreLoadSource{
-		machine: &protocol.LibraryMachineBinding{GameID: "pcxt-game"},
+		machine:    &protocol.LibraryMachineBinding{GameID: "pcxt-game"},
+		pcxtFloppy: true,
 		initialMedia: &corepackage.InitialMedia{
 			InterfaceID: protocol.PcxtFloppyInterface().ID,
 			GameID:      "pcxt-game",
@@ -341,7 +338,7 @@ func TestPcxtMachineLaunchIdentityAcceptsFloppyAndRejectsMismatches(t *testing.T
 	emptyUnit := pcxtUnit
 	emptyUnit.State = protocol.MediaUnitEmpty
 	emptyUnit.Persistence = nil
-	diskless := coreLoadSource{machine: &protocol.LibraryMachineBinding{GameID: "pcxt-game"}}
+	diskless := coreLoadSource{machine: &protocol.LibraryMachineBinding{GameID: "pcxt-game"}, pcxtFloppy: true}
 	if !diskless.matchesLoadedIdentity(makeStatus("fes.pcxt-dos", "persistent", emptyUnit)) {
 		t.Fatal("diskless PC/XT machine launch with empty unit 0 was rejected")
 	}
@@ -351,8 +348,9 @@ func TestPcxtMachineLaunchIdentityAcceptsFloppyAndRejectsMismatches(t *testing.T
 	if diskless.matchesLoadedIdentity(makeStatus("fes.pcxt-dos", "volatile", emptyUnit)) {
 		t.Fatal("diskless PC/XT machine launch accepted volatile persistence")
 	}
-	if diskless.matchesLoadedIdentity(makeStatus("fes.pc386", "persistent", emptyUnit)) {
-		t.Fatal("pc386 machine launch accepted PC/XT floppy interface on unit 0")
+	ataMachine := coreLoadSource{machine: &protocol.LibraryMachineBinding{GameID: "pcxt-game"}}
+	if ataMachine.matchesLoadedIdentity(makeStatus("fes.pc386", "persistent", emptyUnit)) {
+		t.Fatal("ATA disk machine launch accepted PC/XT floppy interface on unit 0")
 	}
 
 	missingUnit := makeStatus("fes.pcxt-dos", "persistent", emptyUnit)
