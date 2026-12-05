@@ -287,7 +287,8 @@ R100c3's pass screen appeared before the runner's first frame. R52's pass
 takes about 34 s from launch, and R100c3 runs at almost twice its clock, so its
 pass most likely ended before that frame. The capture cannot show it, though:
 the screen is not tied to the launched session, so B4 as written fails for
-R100c3. It has not been rerun.
+R100c3. Deano chose (5 December 2026) to record it as a fail and not rerun it
+with an earlier capture.
 
 ## Outcome
 
