@@ -67,7 +67,7 @@ module pcp5_system_exec (
     logic [7:0][4:0] front_counts, front_rooms;
     logic [7:0][3:0] front_lengths;
     logic [7:0] front_forward;
-    logic [2:0] held_offset;
+    logic [7:0][2:0] front_heads;
     wire [183:0] live_window = {insn_tail,insn_bytes};
     wire [7:0][3:0] live_lengths;
     wire [7:0][4:0] live_counts, live_rooms;
@@ -82,21 +82,35 @@ module pcp5_system_exec (
         // window may have grown enough to supply a V instruction as well.
         assign live_forward[n] = n != 0 && insn_extent >= 6'(10+n);
     end
-    // The architectural EIP selects previously captured bytes, not the
-    // combinational issue result. Limit the fast advance to seven bytes.
-    // Split the tag and the low offset so there is no 32-bit delta on issue.
-    wire [3:0] step = {1'b0,flat_fetch[2:0]} - {1'b0,front_eip[2:0]};
-    wire within_window = step[3] ?
+    // The architectural EIP selects a preshifted tap of the registered
+    // window. Stage the low address of every tap so the full-width byte mux
+    // has neither an offset subtractor nor an operand-hold dependence.
+    // An operand owns its EIP until the completion edge clears the claim.
+    wire [7:0] select_head;
+    for (genvar n=0; n<8; n++) begin : select_packet
+        assign select_head[n] = flat_fetch[2:0] == front_heads[n];
+    end
+    wire within_window = flat_fetch[2:0] < front_eip[2:0] ?
                          flat_fetch[31:3] == front_next_group && !(&front_eip[31:3]) :
                          flat_fetch[31:3] == front_eip[31:3];
-    wire [2:0] offset = front_claimed ? held_offset : step[2:0];
     wire front_matches = front_valid &&
                          (front_claimed || (within_window &&
-                          (offset == 0 || (front_reusable && front_forward[offset]))));
-    wire [127:0] front_bytes = 128'(front_window >> {offset,3'b000});
-    wire [4:0] front_count = front_counts[offset];
-    wire [4:0] front_room = front_rooms[offset];
-    wire [3:0] front_u_length = front_lengths[offset];
+                          (select_head[0] || (front_reusable && |(select_head & front_forward)))));
+    logic [127:0] front_bytes;
+    logic [4:0] front_count, front_room;
+    logic [3:0] front_u_length;
+    always_comb begin
+        front_bytes = 0;
+        front_count = 0;
+        front_room = 0;
+        front_u_length = 0;
+        for (int n=0; n<8; n++) begin
+            front_bytes |= front_window[n*8+:128] & {128{select_head[n]}};
+            front_count |= front_counts[n] & {5{select_head[n]}};
+            front_room |= front_rooms[n] & {5{select_head[n]}};
+            front_u_length |= front_lengths[n] & {4{select_head[n]}};
+        end
+    end
     wire front_visible = flat_active && front_matches &&
                          (front_claimed || !(front_block || fetch_invalidate));
     wire [4:0] fast_raw_count = front_visible ? front_count : 5'd0;
@@ -201,13 +215,13 @@ module pcp5_system_exec (
             front_valid <= 0;
             front_claimed <= 0;
             front_reusable <= 0;
-            if (reset) front_lengths <= {8{4'd1}};
+            if (reset) begin
+                for (int n=0; n<8; n++) front_heads[n] <= 3'(n);
+                front_lengths <= {8{4'd1}};
+            end
         end else begin
             if (flat_finish) front_claimed <= 0;
-            else if (flat_start && !front_claimed) begin
-                front_claimed <= 1;
-                held_offset <= offset;
-            end
+            else if (flat_start) front_claimed <= 1;
             if (front_block || fetch_invalidate) begin
                 front_reusable <= 0;
                 if (!front_claimed || flat_finish) front_valid <= 0;
@@ -224,6 +238,7 @@ module pcp5_system_exec (
                     front_rooms <= live_rooms;
                     front_lengths <= live_lengths;
                     front_forward <= live_forward;
+                    for (int n=0; n<8; n++) front_heads[n] <= flat_fetch[2:0] + 3'(n);
                 end
             end
         end

@@ -169,6 +169,8 @@ At the same 61,437,908 Hz reference clock, the paged paired span improves from 8
 
 The focused AT tests cover taken and untaken branches, an unmapped next code page, and stalled writes through a paging alias of younger code. The new resident-line case retires two paged U/V groups on consecutive clocks. The older registered front end matches the final architectural state but fails the consecutive-clock assertion. The P5 suite passed without a full guest boot.
 
+The first successor-window fit missed the 61,437,908 Hz setup check by 0.748 ns. Its worst path started at the operand-hold register, selected the saved offset, aligned the bytes and continued to integer writeback. The revised selector pre-registers the eight low address tags and uses only the architectural EIP to select fixed byte taps. The EIP remains unchanged during a claim, so hold no longer needs to select the byte offset. The revised selector reproduced every replay counter and passed the focused AT and scalar-fetch cases. [Timing-attempt receipt](fetch-window-fit.json)
+
 ## What counts
 
 The frame probe observes two original instructions in CL_GetDemoMessage. It matches their bytes in the protected guest fetch window and requires retirement at the matching instruction address, on either integer pipe. The first confirmed event records the guest control registers and selects the expected privilege level for the installed DOS extender. The store of EDX to td_lastframe begins at EIP 3AADh, file offset 32ADh. The successful-message return begins at EIP 3BA2h, file offset 33A2h. Their linear addresses are 10003AADh and 10003BA2h in both original DPMI hosts. The QEMU plugin independently matches the same execution addresses and instruction bytes.
