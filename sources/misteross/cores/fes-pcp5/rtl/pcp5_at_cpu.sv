@@ -62,9 +62,10 @@ module pcp5_at_cpu #(
     logic boundary, cpu_inflight, protected_irq_enable, access_wait, irq_shadow, interrupt_stop, inta_pending;
     // Capture a level at a free architectural boundary. Once acknowledged by
     // the PIC the level may drop before the motherboard returns its vector.
-    wire irq_boundary = !hold && !reset && !cpu_reset && !fetch_mmio && !interrupt_stop &&
+    wire irq_eligible = !hold && !reset && !cpu_reset && !interrupt_stop &&
                         !inta_pending && intr && eflags[9] && !irq_shadow && boundary &&
-                        !cpu_inflight && !access_wait && (!FETCH_PIPELINE || fetch_class_ready);
+                        !cpu_inflight && !access_wait;
+    wire irq_boundary = irq_eligible && !fetch_mmio && (!FETCH_PIPELINE || fetch_class_ready);
     wire protected_irq = irq_boundary && cr0[0] && !protected_irq_enable;
     wire unhandled_fetch_fault = fetch_page_fault && !protected_irq_enable;
     wire fetch_exception = fetch_page_fault && protected_irq_enable && !hold &&
@@ -92,7 +93,11 @@ module pcp5_at_cpu #(
     // At a page/context transition, an older packet cannot provide
     // permission for the new head. The existing claim bypass still lets a
     // bus operand already accepted by the machine finish.
-    wire front_block = interrupt_stop || irq_boundary || inta_pending ||
+    // Executable fetch is already classified and not MMIO. For the staged
+    // front, check IRQ eligibility in parallel with that fetch check. PIC
+    // acknowledgement still uses the fully qualified architectural boundary.
+    wire front_irq = FETCH_PIPELINE ? irq_eligible : irq_boundary;
+    wire front_block = interrupt_stop || front_irq || inta_pending ||
                        (FETCH_PIPELINE && !fetch_executable);
     pcp5_system_exec engine (
         .clk,.reset(reset || cpu_reset),.pair_enable(pair_enable && !a20m),.fetch_addr(pc),.eip,.fetch_base,.insn_bytes(bytes),
