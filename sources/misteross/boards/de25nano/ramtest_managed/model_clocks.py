@@ -5,7 +5,7 @@ at one rate (#2451 S3 Stage B, docs/validation/2026-12-03-fes-sdram-s3b). The
 whole tester runs at that rate. One PLL on CLOCK1_50 makes, per model:
 
 - output 0, the machine clock, which also leaves inverted on DRAM_CLK;
-- output 1, the audio master clock, on the same VCO;
+- output 1, the audio master clock;
 - output 2, the SDRAM read-capture clock: the machine clock's rate,
   capture_ps after it.
 
@@ -35,28 +35,32 @@ CAPTURE_OUTPUT = 2
 PLL_OUTPUTS = ".outclk_2(machine_sdram_cap_clk),"
 
 MODEL_CLOCKS = {
-    # R52, the shipped tester: 50 MHz x 188/3, then /60 and /255.
+    # R52, the shipped tester.
     "sdram": {"hz": 52222222, "mhz": "52.222222", "clk_ps": 19148, "cas": 2,
               "read_sample_ps": 19148, "capture_ps": 9574,
               "audio_mhz": "12.287582",
-              "pll_ip": "machine_pll_sdram.ip", "pll_ip_sha256": None,
+              "pll_ip": "machine_pll_sdram.ip",
+              "pll_ip_sha256": "4f4f6a747e4d81e2a93be96687ec149e1e6d08d2d90be0857f11cd665ea2b159",
               "pll_outputs": PLL_OUTPUTS, "parent_sha256": None},
-    # R100c2: 50 MHz x 60, then /30 and /244 (the PC/XT's audio master).
+    # R100c2, with the PC/XT's audio master.
     "sdram100c2": {"hz": 100000000, "mhz": "100.0", "clk_ps": 10000, "cas": 2,
                    "read_sample_ps": 17500, "capture_ps": 2500,
                    "audio_mhz": "12.295082",
-                   "pll_ip": "machine_pll_sdram100c2.ip", "pll_ip_sha256": None,
+                   "pll_ip": "machine_pll_sdram100c2.ip",
+                   "pll_ip_sha256": "cec3e16956cbbd1bae648632a8eb07066ec230d95c83f7e9dd468bc2094e3bad",
                    "pll_outputs": PLL_OUTPUTS, "parent_sha256": None},
-    # R100c3: the same PLL as R100c2 apart from the capture phase.
+    # R100c3: R100c2's clocks apart from the capture phase.
     "sdram100c3": {"hz": 100000000, "mhz": "100.0", "clk_ps": 10000, "cas": 3,
                    "read_sample_ps": 15500, "capture_ps": 500,
                    "audio_mhz": "12.295082",
-                   "pll_ip": "machine_pll_sdram100c3.ip", "pll_ip_sha256": None,
+                   "pll_ip": "machine_pll_sdram100c3.ip",
+                   "pll_ip_sha256": "361f37ec7a7a6adb880a8c1add6460a570599b7c371a907abf85b246177b4c2c",
                    "pll_outputs": PLL_OUTPUTS, "parent_sha256": None},
-    # R133c3: 50 MHz x 56, then /21 and /228.
+    # R133c3.
     "sdram133c3": {"hz": 133333333, "mhz": "133.333333", "clk_ps": 7500, "cas": 3,
                    "read_sample_ps": 15500, "capture_ps": 4250,
                    "audio_mhz": "12.280702",
-                   "pll_ip": "machine_pll_sdram133c3.ip", "pll_ip_sha256": None,
+                   "pll_ip": "machine_pll_sdram133c3.ip",
+                   "pll_ip_sha256": "4437837fb0b31b5060c10c754e10832917c6ea59166d8e0065038a2cd12639a6",
                    "pll_outputs": PLL_OUTPUTS, "parent_sha256": None},
 }
