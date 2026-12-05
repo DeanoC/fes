@@ -105,8 +105,9 @@ class AudioReferenceTests(unittest.TestCase):
           .HDMI_LRCLK(HDMI_LRCLK), .HDMI_I2S(HDMI_I2S) );'''
         for core in ('fes.spectrum128', 'fes.pcxt-dos', 'fes.pc386', 'fes.ramtest'):
             with self.subTest(core=core):
+                model = {'fes.pc386': '486sx', 'fes.ramtest': 'sdram'}.get(core, 'fixture')
                 self.record['parameters'].update(core_id=core, audio_clock_reference_policy=audio.MACHINE_POLICY,
-                                                 model='486sx' if core == 'fes.pc386' else 'fixture')
+                                                 model=model)
                 pll = audio.machine_pll(self.record['parameters'])
                 sources = {**audio.MACHINE_SOURCES, pll[0]: pll[1]}
                 self.record['source_inputs'] = dict(sources)
@@ -118,7 +119,7 @@ class AudioReferenceTests(unittest.TestCase):
                     self.assertEqual(hashlib.sha256(source.read_bytes()).hexdigest(), expected)
                     # The board writes every machine's PLL IP as fes_mailbox/machine_pll.ip.
                     (self.local / (audio.COMPILED_PLL if name == pll[0] else source.name)).write_bytes(source.read_bytes())
-                self.top = wiring % audio.MACHINE_PLL_OUTPUTS.get(core, '')
+                self.top = wiring % audio.machine_pll_outputs(self.record['parameters'])
                 (self.project / 'golden_top.v').write_text(self.top)
                 self.write_record()
                 self.assertIn('golden_top.v', audio.eligible_machine(self.fit, self.record))
@@ -130,7 +131,7 @@ class AudioReferenceTests(unittest.TestCase):
                 (self.project / 'golden_top.v').write_text(self.top)
                 # Another machine with the same wiring has another PLL: its bytes are not this one's.
                 other = 'fes.pc386' if core in ('fes.spectrum128', 'fes.ramtest') else 'fes.spectrum128'
-                if audio.MACHINE_PLL_OUTPUTS.get(other, '') == audio.MACHINE_PLL_OUTPUTS.get(core, ''):
+                if audio.MACHINE_PLL_OUTPUTS.get(other, '') == audio.machine_pll_outputs(self.record['parameters']):
                     self.record['parameters']['core_id'] = other
                     self.write_record()
                     with self.assertRaises(audio.BuildError):
@@ -144,6 +145,27 @@ class AudioReferenceTests(unittest.TestCase):
         self.write_record()
         with self.assertRaises(audio.BuildError):
             audio.eligible_machine(self.fit, self.record)
+
+    def test_ramtest_models_pin_their_own_pll_and_outputs(self):
+        """fes.ramtest's pins come from ramtest_managed/model_clocks.py. Each model pins its own PLL IP,
+        whose bytes are the digest's, and its capture clock output beside the audio; a model that names
+        other outputs is reviewed against them, and a model the file does not name has no reviewed PLL."""
+        for model in ('sdram', 'sdram100c2', 'sdram100c3', 'sdram133c3'):
+            with self.subTest(model=model):
+                params = {'core_id': 'fes.ramtest', 'model': model}
+                path, digest = audio.machine_pll(params)
+                self.assertEqual(path, f'boards/de25nano/ramtest_managed/machine_pll_{model}.ip')
+                self.assertEqual(hashlib.sha256((ROOT / path).read_bytes()).hexdigest(), digest)
+                self.assertEqual(audio.machine_pll_outputs(params), '.outclk_2(machine_sdram_cap_clk),')
+        params = {'core_id': 'fes.ramtest', 'model': 'sdram'}
+        digest = audio.machine_pll(params)[1]
+        self.assertIsNone(audio.machine_pll({'core_id': 'fes.ramtest', 'model': 'other'}))
+        entry = {'pll_ip': 'machine_pll_sdram.ip', 'pll_ip_sha256': digest,
+                 'pll_outputs': '.outclk_2(machine_sdram_clk_capture),'}
+        with mock.patch.object(audio, 'model_clock', return_value=entry):
+            self.assertEqual(audio.machine_pll_outputs(params), '.outclk_2(machine_sdram_clk_capture),')
+        # pc386's models name no outputs.
+        self.assertEqual(audio.machine_pll_outputs({'core_id': 'fes.pc386', 'model': '486sx'}), '')
 
     def test_pc386_pin_is_the_selected_models_and_a_mismatch_is_refused(self):
         """pc386's PLL pin comes from pc386/model_clocks.py for the record's model. Each counterexample

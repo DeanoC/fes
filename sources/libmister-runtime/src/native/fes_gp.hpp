@@ -27,7 +27,15 @@ enum class FesGpTransport { de10_gp, de25_computer };
 constexpr int kWallClockSyncedFloorYear = 2026, kWallClockSyncedFloorMonth = 1,
 	kWallClockSyncedFloorDay = 1, kWallClockSyncedFloorWeekday = 4,
 	kWallClockSyncedFloorHour = 12;
-bool WallClockSynced(const std::tm& local);
+inline bool WallClockSynced(const std::tm& local)
+{
+	const int year = local.tm_year + 1900;
+	const int month = local.tm_mon + 1;
+	return year > kWallClockSyncedFloorYear ||
+		(year == kWallClockSyncedFloorYear &&
+			(month > kWallClockSyncedFloorMonth ||
+				(month == kWallClockSyncedFloorMonth && local.tm_mday >= kWallClockSyncedFloorDay)));
+}
 std::tm WallClockSyncedFloor();
 
 struct MediaStreamInfo {
@@ -148,12 +156,17 @@ public:
 		std::uint16_t chunk_sectors = 0, state = 0, flags = 0, epoch = 0;
 	};
 	bool AtaDiskCapable() const { return ata_disk_; }
+	bool AtaDiskPagedCapable() const { return ata_disk_paged_; }
+	std::uint32_t AtaDiskMaxBytes() const;
 	Error ReadAtaDiskInfo(std::uint64_t deadline, AtaDiskInfo*);
 	Error AtaDiskControl(std::uint16_t argument, std::uint64_t deadline);
 	// DiskCommit words 0..7 and Commit, then DiskInfo until the core's CRC
 	// pass ends: ready, or a CRC mismatch that leaves the unit loading.
+	// Word 7 carries flags (0 on DE10; CMOS 39h translation bits 1:0 on DE25
+	// paged ATA).
 	Error CommitAtaDisk(std::uint32_t sectors, std::uint16_t cylinders, std::uint16_t heads,
-		std::uint16_t sectors_per_track, std::uint32_t crc, std::uint64_t deadline);
+		std::uint16_t sectors_per_track, std::uint32_t crc, std::uint64_t deadline,
+		std::uint16_t flags = 0);
 	// After Freeze: the ascending chunk indices of the dirty map.
 	Error ReadAtaDirty(std::uint64_t deadline, std::vector<std::uint32_t>* chunks);
 	// fes.media.pc-floppy 1.0: drives A: (unit 1) and B: (unit 2) beside the
@@ -253,6 +266,7 @@ private:
 	bool pc386_machine_ = false;
 	bool pcxt_machine_ = false;
 	bool ata_disk_ = false;
+	bool ata_disk_paged_ = false;
 	bool pc_floppy_ = false;
 	bool firmware_upload_ = false;
 	// This session saw the endpoint report a ready image.

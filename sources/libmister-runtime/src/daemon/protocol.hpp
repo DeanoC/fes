@@ -10,11 +10,16 @@
 namespace mister {
 namespace daemon {
 
+std::string EncodeDreamcastLaunch(const std::string& path, const std::string& id,
+	const DreamcastLaunchFiles& files);
+
 enum class Operation {
+	native_capture,
  configure_menu,menu_frame_grant,menu_frame_begin,menu_frame_commit,session_display,
 	status,
 	inspect_core,
 	load_core,
+	load_dreamcast_core,
 	load_composed_core,
 	load_parts_core,
 	load_parts_library_core,
@@ -47,12 +52,14 @@ enum class Operation {
 	eject_media,
 	load_development_rbf,
 	stop,
+	stop_dreamcast,
 	recover_idle,
 };
 
 struct Request {
 	std::int64_t protocol = 2;
 	Operation operation = Operation::status;
+	NativeCaptureRequest capture;
 	std::string rbf;
 	std::string package_path;
 	std::string package_id;
@@ -91,6 +98,7 @@ struct Request {
 	// A launch-time upload load names the ROM source instead of a linked
 	// bitstream; exactly one of the two paths is set on a ROM load.
 	std::string firmware_path;
+	DreamcastLaunchFiles dreamcast;
 	std::string programmed_sha256;
 	CoreROMLink rom_link;
 	CoreROMLinks rom_links;
@@ -120,7 +128,7 @@ Error ParseRequest(const std::string& line, Request* request);
 std::string EncodeResponse(std::int64_t protocol, bool ok, const Status& status,
 	const std::string& version, const CorePackageInspection* inspected_package = nullptr,
 	const CoreData* core_data = nullptr,const MenuFrameReply* menu_frame = nullptr,
-	const MediaDataInspection* media_data = nullptr);
+	const MediaDataInspection* media_data = nullptr, const NativeCaptureStatus* capture = nullptr);
 
 } // namespace daemon
 } // namespace mister

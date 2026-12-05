@@ -5,6 +5,7 @@
 #include "native/atari_st_geometry.hpp"
 
 #include "libmister-runtime/runtime.h"
+#include "linux/native_capture.hpp"
 #include "native/diagnostic.hpp"
 #include "native/media_data.hpp"
 #include "native/generated/fes_simple_computer.hpp"
@@ -110,14 +111,49 @@ std::string NewRuntimeInstance()
 	return value == std::string(32, '0') ? std::string() : value;
 }
 
-std::vector<SupportedInterface> ActiveInterfaces(
-	const CoreDescriptor& descriptor, const Capabilities& capabilities)
+constexpr char PC386CaptureID[] = "fes.capture.pc386-native";
+
+bool IsDe25PC386CaptureTarget(const CoreDescriptor& descriptor)
 {
-	std::vector<SupportedInterface> result;
-	for (const SupportedABI& abi : capabilities.abis) {
+	return descriptor.target.platform == "de25_nano" &&
+		descriptor.target.programming_profile == "de25-linux-computer-v1";
+}
+
+void OfferPC386Capture(const CoreDescriptor& descriptor, const std::string& test_reader, SupportedABI& abi)
+{
+	(void)test_reader;
+	bool de10 = descriptor.target.platform == "de10_nano" &&
+		descriptor.target.programming_profile == "fes-gp-v1";
+	bool de25 = IsDe25PC386CaptureTarget(descriptor);
+#if !defined(__linux__) || !defined(__arm__)
+	de10 = de10 && !test_reader.empty();
+#endif
+#if !defined(__linux__) || !defined(__aarch64__)
+	de25 = de25 && !test_reader.empty();
+#endif
+	if ((!de10 && !de25) || abi.id != native::generated::FesComputerABIID ||
+		descriptor.abi.major != 1 || descriptor.abi.minor != 1 || descriptor.core.id != "fes.pc386") return;
+	for (const auto& declared : descriptor.interfaces) {
+		if (declared.id != PC386CaptureID || declared.required || declared.major != 1 || declared.minor != 0) continue;
+		// The protocol projects the intersection of this ABI and the package
+		// declaration. Offer the reader only for the active, eligible machine.
+		const auto position = std::lower_bound(abi.interfaces.begin(), abi.interfaces.end(), declared.id,
+			[](const SupportedInterface& item, const std::string& id) { return item.id < id; });
+		abi.interfaces.insert(position, {PC386CaptureID, 1, 0});
+		return;
+	}
+}
+
+void NegotiateActiveInterfaces(const CoreDescriptor& descriptor, const std::string& test_reader,
+	Capabilities& capabilities)
+{
+	auto& result = capabilities.active_interfaces;
+	result.clear();
+	for (SupportedABI& abi : capabilities.abis) {
 		if (abi.id != descriptor.abi.id || abi.major != descriptor.abi.major ||
 			(abi.minor != descriptor.abi.minor &&
 				!(abi.id == native::generated::FesComputerABIID && descriptor.abi.minor < abi.minor))) continue;
+		OfferPC386Capture(descriptor, test_reader, abi);
 		for (const CoreInterface& declared : descriptor.interfaces) {
 			for (const SupportedInterface& supported : abi.interfaces) {
 				if (declared.id == supported.id &&
@@ -132,7 +168,6 @@ std::vector<SupportedInterface> ActiveInterfaces(
 		[](const SupportedInterface& left, const SupportedInterface& right) {
 			return left.id < right.id;
 		});
-	return result;
 }
 
 bool DeclaresComputerInterface(const CoreDescriptor& descriptor, const char* id)
@@ -150,11 +185,12 @@ bool DeclaresComputerInterface(const CoreDescriptor& descriptor, const char* id)
 class Runtime::Impl final : public HardwareFaultSink {
  enum class FailureScope { lifecycle, menu_frame };
 public:
-	Impl(Hardware& hardware, LogSink& log, const std::string* test_instance = nullptr)
+	Impl(Hardware& hardware, LogSink& log, const std::string* test_instance = nullptr,
+		const std::string& test_capture_reader = {})
 		: mutex_(), condition_(), hardware_(hardware),
 		  log_(log), status_(), faults_(), busy_(false), started_(false),
 		  stopping_(false), next_generation_(0), active_generation_(0),
-		  pending_fault_generation_(0), fault_thread_(&Impl::DrainFaults, this)
+		  pending_fault_generation_(0), test_capture_reader_(test_capture_reader), fault_thread_(&Impl::DrainFaults, this)
 	{
 		instance_ = test_instance ? *test_instance : NewRuntimeInstance();
 		hardware_.SetFaultSink(this);
@@ -167,6 +203,7 @@ public:
 		{
 			std::lock_guard<std::mutex> lock(mutex_);
 			stopping_ = true;
+			capture_.Retire();
 			faults_.clear();
 		}
 		condition_.notify_all();
@@ -482,7 +519,8 @@ public:
 		const std::string& programmed_path = "", const std::string& programmed_sha256 = "", const CoreROMLink* rom_link = nullptr,
 		const CoreROMLinks* rom_links = nullptr, const InitialComputerMedia* initial_media = nullptr,
 		const std::string& game_id = "", const AtaDiskImage* disk = nullptr,
-		const std::string& firmware_path = "", const std::vector<InitialComputerMedia>* floppies = nullptr)
+		const std::string& firmware_path = "", const std::vector<InitialComputerMedia>* floppies = nullptr,
+		const DreamcastLaunchFiles* dreamcast = nullptr)
 	{
 		if (composition && composition->has_static_selection &&
 			(!programmed_path.empty() || rom_link || rom_links || initial_media || !game_id.empty() || disk ||
@@ -496,7 +534,7 @@ public:
 		{
 			std::unique_lock<std::mutex> lock(mutex_);
 			WaitForMenuFrame(lock);
-			if ((composition && composition->has_static_selection && status_.state != State::idle) || busy_ || !started_ || next_generation_ == std::numeric_limits<std::uint64_t>::max() || status_.state == State::starting ||
+			if (((dreamcast || (composition && composition->has_static_selection)) && status_.state != State::idle) || busy_ || !started_ || next_generation_ == std::numeric_limits<std::uint64_t>::max() || status_.state == State::starting ||
 				status_.state == State::reboot_required) {
 				rejection = {"load_core", "", "", "validate",
 					Busy("runtime mutation is busy")};
@@ -537,6 +575,20 @@ public:
 			condition_.notify_all();
 			Log("load_core", "", "", "validate", error);
 			return error;
+		}
+		if (dreamcast || package->info().declared_core == "fes.dreamcast") {
+			const auto& info = package->info();
+			const Error prepared = dreamcast && info.declared_core == "fes.dreamcast" ?
+				hardware_.PrepareDreamcast(package.get(), *dreamcast) :
+				Error{ErrorCode::unsupported_interface, "use the opt-in Dreamcast load with BIOS and GDI", "admission"};
+			if (!prepared.ok()) {
+				{
+					std::lock_guard<std::mutex> lock(mutex_);
+					busy_ = false;
+				}
+				condition_.notify_all();
+				return prepared;
+			}
 		}
 		if (!data_root.empty() && package->info().declared_core == "fes.menu") {
 			const CorePackageInfo info = package->info();
@@ -623,7 +675,7 @@ public:
 			{
 				std::lock_guard<std::mutex> lock(mutex_);
 				retired_generation = active_generation_;
-				active_generation_ = 0;
+				RetireCoreGeneration();
 			}
 			const Error saved = hardware_.FlushSave();
 			if (!saved.ok()) {
@@ -703,6 +755,8 @@ public:
 				info.descriptor.target.programming_profile != "mister-snes-v1" &&
 				info.descriptor.target.programming_profile != "mister-nes-v1" &&
 				info.descriptor.target.programming_profile != "mister-pce-v1" &&
+				info.descriptor.target.programming_profile != "mister-megacd-v1" &&
+				info.descriptor.target.programming_profile != "mister-gba-v1" &&
 				(info.descriptor.abi.id == "fes.simple-game" ||
 				info.descriptor.abi.id == "fes.simple-computer" ||
 				info.descriptor.abi.id == "fes.application" ||
@@ -710,8 +764,7 @@ public:
 				activated.active_package.observed.abi = info.descriptor.abi;
 				activated.active_package.observed.build_id = info.descriptor.build.id;
 			}
-			activated.capabilities.active_interfaces = ActiveInterfaces(
-				info.descriptor, activated.capabilities);
+			NegotiateActiveInterfaces(info.descriptor, test_capture_reader_, activated.capabilities);
 			const Capabilities observed = hardware_.capabilities();
 			activated.capabilities.media_stream = observed.media_stream;
 			activated.capabilities.media_units = observed.media_units;
@@ -1042,7 +1095,7 @@ public:
 				status_.state = State::reboot_required;
 				// The terminal recovery error owns reconciliation now. A fault queued
 				// while busy must not leave Stop permanently blocked by its marker.
-				active_generation_ = 0;
+				RetireCoreGeneration();
 				pending_fault_generation_ = 0;
 			}
 			busy_ = false;
@@ -1256,7 +1309,31 @@ public:
 		return error;
 	}
 
-	Error Stop()
+	Error NativeCapture(const NativeCaptureRequest& request, NativeCaptureStatus* result)
+	{
+		if (!result || !ValidPackageId(request.id) || !ValidPackageId(request.package_id) ||
+			(request.action == NativeCaptureAction::start && !ValidPackageId(request.ticket)))
+			return Invalid("invalid capture identity");
+		std::lock_guard<std::mutex> lock(mutex_);
+		if (!started_ || stopping_ || pending_fault_generation_ || status_.state != State::running_development)
+			return Busy("capture requires an active core");
+		if (instance_.empty() || request.instance != instance_ ||
+			!request.generation || request.generation != active_generation_ || request.generation != status_.generation ||
+			request.package_id != status_.active_package.package_id)
+			return Invalid("capture runtime, package or generation changed");
+		const auto& interfaces = status_.capabilities.active_interfaces;
+		if (std::none_of(interfaces.begin(), interfaces.end(), [](const SupportedInterface& item) {
+			return item.id == PC386CaptureID && item.major == 1 && item.minor == 0;
+		})) return {ErrorCode::unsupported_target, "active package does not offer native capture", "capture"};
+		if (request.action == NativeCaptureAction::start && busy_) return Busy("core lifecycle mutation is busy");
+		const auto error = capture_.Command(request, result, test_capture_reader_,
+			IsDe25PC386CaptureTarget(status_.active_package.descriptor) ? &hardware_ : nullptr);
+		if (request.action == NativeCaptureAction::start && !error.ok())
+			log_.Write({"capture", status_.system, status_.core, "start", error});
+		return error;
+	}
+
+	Error Stop(bool dreamcast_only = false)
 	{
 		LogRecord immediate;
 		bool return_immediately = false;
@@ -1267,6 +1344,11 @@ public:
 			if (busy_ || pending_fault_generation_ != 0 || !started_) {
 				immediate = {"stop", status_.system, status_.core, "validate",
 					Busy("runtime mutation is busy")};
+				return_immediately = true;
+			} else if (dreamcast_only && (status_.state != State::running_development ||
+				status_.active_package.descriptor.core.id != "fes.dreamcast")) {
+				immediate = {"stop", status_.system, status_.core, "validate",
+					Invalid("no running Dreamcast WIP session")};
 				return_immediately = true;
 			} else if (status_.state == State::reboot_required) {
 				immediate = {"stop", "", "", "validate",
@@ -1286,7 +1368,7 @@ public:
 				busy_ = true;
 				// Input is being retired even if persistence needs a later retry.
 				retired_generation = active_generation_;
-				active_generation_ = 0;
+				RetireCoreGeneration();
 			}
 		}
 		if (return_immediately) {
@@ -1388,6 +1470,12 @@ public:
 	}
 
 	private:
+	// All callers hold mutex_. Reap before another owner can reuse the FPGA or its DDR.
+	void RetireCoreGeneration()
+	{
+		capture_.Retire();
+		active_generation_ = 0;
+	}
  // Give one lifecycle operation a bounded chance to claim the runtime after
  // the current display transfer. New frames cannot enter while it waits.
  // Launch, core-data, ZX81 SAVE capture/ack, Stop, development load,
@@ -1492,7 +1580,7 @@ public:
 		const Error recovery = IdleFailure(restored);
 		{
 			std::lock_guard<std::mutex> lock(mutex_);
-			active_generation_ = 0;
+			RetireCoreGeneration();
 			pending_fault_generation_ = 0;
 			if (status_.core_data.mode == "persistent")
 				status_.state = State::reboot_required;
@@ -1543,7 +1631,7 @@ public:
 
 		{
 			std::lock_guard<std::mutex> lock(mutex_);
-			active_generation_ = 0;
+			RetireCoreGeneration();
 			pending_fault_generation_ = 0;
    if(scope==FailureScope::menu_frame)retained_lifecycle_error=status_.error;
 		}
@@ -1631,7 +1719,7 @@ public:
 					status_.state != State::running_development)
 					continue;
 				busy_ = true;
-				active_generation_ = 0;
+				RetireCoreGeneration();
 				pending_fault_generation_ = 0;
 				system = status_.system;
 				core = status_.core;
@@ -1713,17 +1801,24 @@ public:
  std::uint64_t prepared_generation_=0,preparations_=0;
 	std::uint64_t active_generation_;
 	std::uint64_t pending_fault_generation_;
+	const std::string test_capture_reader_;
+	NativeCaptureWorker capture_;
 	std::thread fault_thread_;
 };
 
 Runtime::Runtime(Hardware& hardware, LogSink& log)
 	: impl_(new Impl(hardware, log)) {}
 #ifdef MISTER_RUNTIME_TESTING
-Runtime::Runtime(Hardware& hardware, LogSink& log, const std::string& test_instance)
-	: impl_(new Impl(hardware, log, &test_instance)) {}
+Runtime::Runtime(Hardware& hardware, LogSink& log, const std::string& test_instance, const std::string& test_capture_reader)
+	: impl_(new Impl(hardware, log, &test_instance, test_capture_reader)) {}
 #endif
 
 Runtime::~Runtime() = default;
+
+Error Runtime::NativeCapture(const NativeCaptureRequest& request, NativeCaptureStatus* result)
+{
+	return impl_->NativeCapture(request, result);
+}
 
 Error Runtime::Start(const std::string& directory, const std::string& id) { return impl_->Start(directory, id); }
 Error Runtime::ConfigureMenuPackage(const std::string& directory,const std::string& id) {return impl_->ConfigureMenuPackage(directory,id);}
@@ -1735,6 +1830,15 @@ Error Runtime::SetSessionDisplay(const std::string& package_id,std::uint64_t gen
 Error Runtime::PresentMenuFrame(std::uint64_t generation,MenuFrame& frame,MenuDisplayInfo* output) {return impl_->PresentMenuFrame(generation,frame,output);}
 
 Status Runtime::status() const { return impl_->status(); }
+Error Runtime::LoadDreamcastCore(const std::string& directory, const std::string& id,
+	const DreamcastLaunchFiles& files)
+{
+	if (!ValidAbsolutePath(files.bios_path) || !ValidAbsolutePath(files.gdi_path) ||
+		(!files.flash_path.empty() && !ValidAbsolutePath(files.flash_path)))
+		return Invalid("Dreamcast media must use absolute paths");
+	return impl_->LoadCore(directory, id, "", nullptr, "", "", nullptr, nullptr, nullptr,
+		"", nullptr, "", nullptr, &files);
+}
 Error Runtime::LoadCore(const std::string& directory,
 	const std::string& expected_package_id, const InitialComputerMedia* initial_media)
 {
@@ -1946,6 +2050,7 @@ Error Runtime::LoadContainedDevelopmentRBF(const std::string& rbf)
 	return impl_->LoadDevelopmentRBF(rbf);
 }
 Error Runtime::Stop() { return impl_->Stop(); }
+Error Runtime::StopDreamcast() { return impl_->Stop(true); }
 Error Runtime::RecoverIdle() { return impl_->RecoverIdle(); }
 
 const char* ErrorCodeName(ErrorCode code)

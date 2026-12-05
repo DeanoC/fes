@@ -9,6 +9,8 @@ and managed-kit acceptance remain separate gates.
 """
 from __future__ import annotations
 
+QUARTUS_NEEDS_VENDOR = "de25"
+
 import argparse
 
 from contextlib import contextmanager
@@ -353,15 +355,33 @@ def timing_evidence(directory, *, async_review=None, audio_review=None, revision
         from boards.de25nano.scanout import audio_reference
         audio_proof = audio_reference.verify(directory, audio_review)
     if async_review is not None:
-        proof = async_inputs.verify(directory, async_review)
+        dreamcast = None
+        if async_inputs.managed_dreamcast(directory):
+            from boards.de25nano.dreamcast import signoff
+            dreamcast = signoff.verify(directory, async_review)
+        proof = async_inputs.verify(directory, async_review,
+                                    dreamcast_reset_rows=dreamcast['reset_rows'] if dreamcast else ())
+        if dreamcast:
+            if 'output_reset_review' not in proof:
+                raise BuildError('DE25 Dreamcast review requires the standard HDMI reset review')
+            proof['dreamcast_sidecar_review'] = dreamcast
+            for finding in dreamcast['findings']:
+                if not any(row[0] == finding['id'] and row[2:] == (str(finding['violations']), '0') for row in rows):
+                    raise BuildError('DE25 Dreamcast reviewed finding count/waivers changed')
+                reviewed.append(finding)
         if 'output_reset_review' in proof:
             # One RDC-50003 entry: the HDMI output-reset row, and with a window
             # the bridge's two named rows beside it (bridge_reset.py).
             bridge = proof.get('window_bridge_reset_review')
             reset = next(r for r in rows if r[0] == 'RDC-50003')
-            if reset[2:] != (('3', '0') if bridge else ('1', '0')):
+            if reset[2:] != (('3', '0') if bridge or dreamcast else ('1', '0')):
                 raise BuildError('DE25 output-reset RDC finding count/waivers changed')
-            reviewed.append(bridge['finding'] if bridge else proof['output_reset_review']['finding'])
+            output_reset_finding = proof['output_reset_review']['finding']
+            if dreamcast:
+                reviewed.append({'id': 'RDC-50003', 'violations': 3, 'output_reset': output_reset_finding,
+                                 'sidecar_rows': dreamcast['reset_rows'], 'basis': dreamcast['policy']})
+            else:
+                reviewed.append(bridge['finding'] if bridge else output_reset_finding)
         findings = next(r for r in rows if r[0] == 'TMC-20011')
         if int(findings[2]):
             if findings[2:] != ('2', '0'):

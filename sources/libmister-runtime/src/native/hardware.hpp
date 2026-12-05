@@ -30,6 +30,7 @@ class MenuDisplay;
 class MenuMemory;
 class DiskWindow;
 class De25HpsWindow;
+class De25PagedAtaServer;
 class FesGpCoreDriver;
 
 class Clock {
@@ -38,6 +39,8 @@ public:
 	virtual std::uint64_t NowMs() const = 0;
 	// The kit's local calendar time, for a core's wall clock.
 	virtual bool LocalTime(std::tm*) const { return false; }
+	// A single sample for battery clocks that also need elapsed wall time.
+	virtual bool WallTime(std::time_t*, std::tm*) const { return false; }
 };
 
 struct NativeTimeouts {
@@ -103,7 +106,7 @@ public:
 		DiskWindow* disk_window = nullptr,
 		NativePlatform platform = NativePlatform::de10_nano,
 		CoreDriver* de25_driver = nullptr, CoreDriver* de25_menu_driver = nullptr,
-		CoreDriver* megadrive_driver = nullptr, CoreDriver* sms_driver = nullptr, CoreDriver* gameboy_driver = nullptr, CoreDriver* snes_driver = nullptr, CoreDriver* nes_driver = nullptr, CoreDriver* pce_driver = nullptr);
+		CoreDriver* megadrive_driver = nullptr, CoreDriver* sms_driver = nullptr, CoreDriver* gameboy_driver = nullptr, CoreDriver* snes_driver = nullptr, CoreDriver* nes_driver = nullptr, CoreDriver* pce_driver = nullptr, CoreDriver* megacd_driver = nullptr, CoreDriver* gba_driver = nullptr, CoreDriver* dreamcast_driver = nullptr);
 	~NativeHardware();
 	// The DE25's fes.memory.hps-ddr: a window the kernel owner grants per
 	// session (fes.fabric.de25-hps-window). Without one, or where its owner
@@ -121,6 +124,7 @@ public:
  }
  Error SetSessionDisplay(bool visible,bool launcher_focus) override;
  Error ShareMenuWindow(int*) override;
+ Error DuplicateNativeCaptureWindow(int*) override;
  Error MenuBackSlot(std::uint8_t*) const override;
  Error PresentMenuSlot(std::uint8_t,const MenuDraw&,MenuDisplayInfo*) override;
 	Error FlushSave() override;
@@ -152,6 +156,7 @@ public:
 	Error AttachROMBitstream(AdmittedCorePackage*, const std::string&, const CoreROMLink&) override;
 	Error AttachFirmwareSource(AdmittedCorePackage*, const std::string&, const CoreROMLink&) override;
 	Error AttachROMsBitstream(AdmittedCorePackage*, const std::string&, const CoreROMLinks&) override;
+	Error PrepareDreamcast(AdmittedCorePackage*, const DreamcastLaunchFiles&) override;
 	Error RecheckProgrammedBitstream(AdmittedCorePackage*) override;
 	Capabilities capabilities() const override;
 	HardwareResult LoadCore(std::unique_ptr<AdmittedCorePackage>,
@@ -256,6 +261,10 @@ private:
 	CoreDriver* snes_driver_;
 	CoreDriver* nes_driver_;
 	CoreDriver* pce_driver_;
+	CoreDriver* megacd_driver_;
+	CoreDriver* gba_driver_;
+	Error LoadGba(const std::string&, std::uint32_t, const MediaDataQuery&);
+	Error LoadMegaCd(const std::string&, std::uint32_t, const MediaDataQuery&);
 	CoreDriver* fes_gp_driver_;
 	ContainedCoreDriver contained_driver_;
 	CoreDriverRegistry driver_registry_;
@@ -290,7 +299,9 @@ private:
 	Error LoadAtaDisk(FesGpCoreDriver&, PreparedAtaDisk&);
 	Error ClearPc386GuestMemory();
 	Error FlushAtaDiskSave();
+	Error StopPagedAtaServer();
 	void ForgetAtaDisk();
+	std::unique_ptr<De25PagedAtaServer> ata_paged_server_;
 	std::unique_ptr<AtaDeltaFile> ata_delta_file_;
 	AtaDiskDelta ata_delta_;
 	MediaDataIdentity ata_identity_;

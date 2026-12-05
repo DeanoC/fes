@@ -42,6 +42,7 @@
 #include <algorithm>
 #include <dirent.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <unistd.h>
@@ -4270,7 +4271,8 @@ void TestPc386WindowFaultRefusesTheDiskSave()
 	if (DIR* chunks = opendir(ns.c_str())) {
 		// Chunks read before the late fault are unreferenced: nothing published them.
 		while (const dirent* entry = readdir(chunks))
-			if (entry->d_name[0] != '.') assert(unlink((ns + "/" + entry->d_name).c_str()) == 0);
+			if (entry->d_name[0] != '.' || std::strncmp(entry->d_name, ".staged-", 8) == 0)
+				assert(unlink((ns + "/" + entry->d_name).c_str()) == 0);
 		closedir(chunks);
 	}
 	assert(rmdir(ns.c_str()) == 0);
@@ -7029,7 +7031,8 @@ void TestDe25FirmwareMachineUploadsBeforeRelease(bool atari_st,FirmwareTrial tri
  // advertised until this runtime has a window backend.
  for(const auto& abi:hardware.capabilities().abis)for(const auto& interface:abi.interfaces)
   assert(interface.id!="fes.memory.hps-ddr"&&interface.id!="fes.fabric.de25-hps-window"&&
-   interface.id!="fes.media.ata-disk"&&interface.id!="fes.pc386.machine");
+   interface.id!="fes.fabric.de25-ata-paged"&&interface.id!="fes.media.ata-disk"&&
+   interface.id!="fes.pc386.machine");
  CoreROMLink link;
  link.rom_id="machine-rom";link.map_sha256=hash(map);link.source_sha256=hash(image);link.source_size=bytes;
  link.programmed_sha256=hash(payload);link.programmed_size=payload.size();
@@ -7117,8 +7120,58 @@ void TestStaticDispatch() {
   StaticTrial::changed_empty,StaticTrial::changed_ram,StaticTrial::program_failure})
   TestDe25StandardComputerUsesSharedDriverAndAllocatedSession(trial);
 }
+namespace mister { namespace native {
+std::string Zx81CaptureDirectoryErrorForTest(const std::string&, std::string*);
+}}
+
+static void TestZx81CaptureDestinationDiagnostics()
+{
+ using mister::native::Zx81CaptureDirectoryErrorForTest;
+ char canonical_tmp[PATH_MAX];
+ assert(realpath("/tmp", canonical_tmp) != nullptr);
+ const std::string root_template = std::string(canonical_tmp) + "/fogcast-zx81-tape-test-XXXXXX";
+ std::vector<char> root_buffer(root_template.begin(), root_template.end());
+ root_buffer.push_back('\0');
+ char* root = mkdtemp(root_buffer.data());
+ assert(root != nullptr);
+ std::string dir(root);
+ std::string out = "unchanged";
+ const auto reject = [&](const std::string& path, const char* expected) {
+  out = "unchanged";
+  const std::string error = Zx81CaptureDirectoryErrorForTest(path, &out);
+  assert(error.find(expected) != std::string::npos);
+  assert(error.find(dir) == std::string::npos);
+  assert(out == "unchanged");
+ };
+ assert(chmod(dir.c_str(), 0700) == 0);
+ reject("", "invalid path length");
+ reject(std::string(4096, 'a'), "invalid path length");
+ reject(std::string("abc\0def", 7), "embedded NUL");
+ reject(dir + "/other.p", "invalid filename");
+ reject("/tmp/wrong-prefix/program.p", "invalid directory prefix");
+ reject(dir + "-missing/program.p", "realpath failed (errno ");
+ assert(chmod(dir.c_str(), 0000) == 0);
+ reject(dir + "/program.p", "permissions are not 0700");
+ assert(chmod(dir.c_str(), 0700) == 0);
+ const std::string link = dir + "-link";
+ assert(symlink(dir.c_str(), link.c_str()) == 0);
+ reject(link + "/program.p", "not canonical");
+ assert(unlink(link.c_str()) == 0);
+ const std::string file = dir + "-file";
+ const int fd = open(file.c_str(), O_CREAT | O_WRONLY | O_EXCL, 0600);
+ assert(fd >= 0 && close(fd) == 0);
+ reject(file + "/program.p", "not a directory");
+ assert(unlink(file.c_str()) == 0);
+ assert(Zx81CaptureDirectoryErrorForTest(dir + "/program.p", &out).empty());
+ assert(out == dir);
+ assert(rmdir(dir.c_str()) == 0);
+}
+
 int main(int argc,char** argv)
 {
+ if(argc==2&&std::strcmp(argv[1],"--zx81-capture-diagnostics")==0) {
+  TestZx81CaptureDestinationDiagnostics();return 0;
+ }
  if(argc==2&&std::strcmp(argv[1],"--menu-interface-records")==0) {
   TestMenuInterfaceRecordsMatchMenuAdmission();return 0;
  }
@@ -7149,6 +7202,7 @@ int main(int argc,char** argv)
   puts("native_hardware_test: session-display cases passed");return 0;
  }
  assert(argc==1);
+ TestZx81CaptureDestinationDiagnostics();
  TestStaticDispatch();
  TestDe25FirmwareMachines();
  TestDe25StandardComputerUsesSharedDriverAndAllocatedSession();

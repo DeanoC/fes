@@ -13,9 +13,10 @@ from scripts import sim_fes_pc386 as sim
 
 def lean_sources():
     rtl = MODULE / "cores/fes-pc386/rtl"
-    files = {"pc386_rtc.sv": (rtl / "pc386_rtc.sv").read_bytes()}
+    files = {}
     for part, transform in (("at_core", derive.retarget_at_core), ("machine", derive.retarget_machine),
-                            ("system", derive.retarget_system)):
+                            ("system", derive.retarget_system), ("rtc", derive.retarget_rtc),
+                            ("ata", derive.retarget_ata)):
         name = "pc386_" + part + ".sv"
         files[name], _ = transform((rtl / name).read_bytes())
     return lean.configure(files)
@@ -48,7 +49,6 @@ class LeanTests(unittest.TestCase):
                     rtl.append(replacement)
                 elif path.name != "pc386_fdc.sv":
                     rtl.append(path)
-            rtl.append(HERE.parent / "pc386/pc386_dma2_registers.sv")
             executable = sim.verilate("verilator", "lean", "pc386_at_core", tuple(rtl),
                                       HERE / "lean_devices_tb.cpp", [], 4)
             run = subprocess.run([executable], capture_output=True, text=True, timeout=30)

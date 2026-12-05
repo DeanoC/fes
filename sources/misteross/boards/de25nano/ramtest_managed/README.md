@@ -8,7 +8,8 @@ not whole-board acceptance or a replacement for the standalone three-bank
 [JTAG diagnostic](../ramtest/README.md).
 
 The existing scan engine performs eight write/read/byte-enable patterns and
-latency samples through the board SDRAM controller. It starts fresh on each
+latency samples through the shared SDRAM controller, `fes_sdram`, behind the
+DE25 PHY and the old controller's Avalon port (`fes_sdram_de25_avalon`, #2451 S3). It starts fresh on each
 normal computer Execution release and the controller is
 ready. A Hold request stops the scan and is forwarded to the ordinary mailbox
 only after accepted traffic drains. Missing memory responses keep Hold pending;

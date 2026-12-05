@@ -1,4 +1,5 @@
 {
+  "raw_log_archive": "ARCHIVE.md",
   "classification": "Original DOSBench whole-motherboard host simulation, stopped by the operator after recording both real Quake startup checks.",
   "dut_revision": "d5f6335b3293877197e800b03c4ab5f8de383df1",
   "clock_hz": 61437908,

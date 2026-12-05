@@ -30,6 +30,11 @@ std::string Controller::Handle(const std::string& line, Deferred& deferred)
 	const CorePackageInspection* inspected = nullptr;
 	bool idle_display_health = false;
 	switch (request.operation) {
+	case Operation::native_capture: {
+		NativeCaptureStatus capture;
+		result = runtime_.NativeCapture(request.capture, &capture);
+		return Respond(request.protocol, result, nullptr, nullptr, nullptr, nullptr, result.ok() ? &capture : nullptr);
+	}
  case Operation::configure_menu:
   result=runtime_.ConfigureMenuPackage(request.package_path,request.package_id);break;
  case Operation::session_display:
@@ -86,6 +91,9 @@ std::string Controller::Handle(const std::string& line, Deferred& deferred)
 			request.media_path, &media);
 		if (result.ok())
 			media_data = &media;
+		break;
+	case Operation::load_dreamcast_core:
+		result = runtime_.LoadDreamcastCore(request.package_path, request.package_id, request.dreamcast);
 		break;
 	case Operation::load_core:
 		result = runtime_.LoadCore(request.package_path, request.package_id,
@@ -212,6 +220,9 @@ std::string Controller::Handle(const std::string& line, Deferred& deferred)
 		result = runtime_.LoadContainedDevelopmentRBF(request.rbf);
 		EmitFifoConsume("load_development_rbf", result.ok());
 		break;
+	case Operation::stop_dreamcast:
+		result = runtime_.StopDreamcast();
+		break;
 	case Operation::stop:
 		result = runtime_.Stop();
 		EmitFifoConsume("stop", result.ok());
@@ -268,11 +279,11 @@ std::string Controller::InvalidRequest(const std::string& message)
 
 std::string Controller::Respond(std::int64_t protocol, const Error& result,
 	const CorePackageInspection* inspection, const CoreData* data,const MenuFrameReply* frame,
-	const MediaDataInspection* media)
+	const MediaDataInspection* media, const NativeCaptureStatus* capture)
 {
 	Status observed = runtime_.status();
 	if (!result.ok()) observed.error = result;
-	return EncodeResponse(protocol, result.ok(), observed, version_, inspection, data, frame, media);
+	return EncodeResponse(protocol, result.ok(), observed, version_, inspection, data, frame, media, capture);
 }
 
 } // namespace daemon

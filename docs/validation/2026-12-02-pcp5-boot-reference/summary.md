@@ -1,5 +1,7 @@
 # Pentium software boot control
 
+The receipts name their original raw logs. Retrieve the logs and verify their hashes using the [validation archive](ARCHIVE.md).
+
 QEMU 10.0.13 ran the two locked FES firmware images on an emulated Pentium with 16 MiB of RAM. The BIOS identified the IDE disk, executed the master boot record at physical `7C00h` and booted FreeDOS kernel build 2046 and FreeCom 0.86 to `C:\>`. An instruction-dispatch trace shows the VGA font copy, `NOT CX`, `REPNE SCASB`, operand-size-prefixed stack instructions, `JCXZ`, `RCR`, the BIOS `REP INSW` ATA data transfer, a segment-selector store and `DIV BX`. The receipt records the firmware PCs and bytes. [Input and capture digests](receipt.json)
 
 The working PC configuration used `-machine pc,hpet=off -cpu pentium,apic=off -accel tcg -m 16 -nodefaults`. With the default interrupt configuration the BIOS waited at `F000:0869` for its tick after printing the boot-menu prompt. The successful run used the legacy PIC. Load the locked system image with `-bios "$bios"` and add `-device "VGA,romfile=$vga" -device "loader,file=$vga,addr=0xc0000,force-raw=on"`. The generic loader maps the VGA image where this BIOS scans. QMP `pmemsave` of all 32 KiB at `C0000h` matched the locked ROM before continuing the CPU. The FreeDOS control attached its locked disk with `-drive "file=$disk,format=raw,if=ide,index=0,snapshot=on"`.

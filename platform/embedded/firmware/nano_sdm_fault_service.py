@@ -1,7 +1,7 @@
 """Exact first DATA edge, after existing verification and before mailbox post."""
 import hashlib,json,difflib
 from pathlib import Path
-INPUT_SHA256='2ecf7481fe799c84731e2a2837226bc855f807223cd497040e5aeb651de51bb9'
+INPUT_SHA256='a1c86ef498b26f8b72e9871a3d669f0d1d7c5a2717a35d493a85b80074556375'
 SCOPE='nano-first-SDM-DATA-64-and-bounded-events-v2'
 def _base_changed(data):
  if hashlib.sha256(data).hexdigest()!=INPUT_SHA256:raise ValueError('exact reviewed remap-observer service required')

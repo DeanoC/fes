@@ -8,9 +8,11 @@ import stat
 import tempfile
 from pathlib import Path, PurePosixPath
 import unittest
+from unittest.mock import patch
 
 from scripts.affected import (changed_paths, plan, LANES, CORES, MODULE_ROOTS,
-                               FPGA_SOFTWARE_TESTS, PARENT_ROOTS, CI_BROAD_INPUTS)
+                               FPGA_SOFTWARE_TESTS, PARENT_ROOTS, CI_BROAD_INPUTS,
+                               tamago_fogcast_input, tamago_fogcast_packages)
 
 
 from scripts.affected import native_compatibility_input
@@ -404,21 +406,43 @@ class AffectedTests(unittest.TestCase):
         self.assertEqual(result['cores'], [])
         self.assertFalse(any(result['test_modes'].values()))
 
+    def test_dreamcast_sources_select_the_combined_simulation(self):
+        for path in ('cores/fes-common/rtl/sh4/fes_sh4.sv',
+                     'cores/fes-common/rtl/holly/fes_holly_ta.sv',
+                     'boards/de25nano/dreamcast/build.py'):
+            with self.subTest(path=path):
+                result = plan(['sources/misteross/' + path])
+                self.assertEqual(result['cores'], ['sh4'])
+                self.assertEqual({lane for lane, selected in result['lanes'].items() if selected},
+                                 {'parent', 'fpga'})
+
+        result = plan(['sources/libmister-runtime/src/native/dreamcast/gdrom_host.h'])
+        self.assertTrue(result['lanes']['runtime'])
+        self.assertEqual(result['cores'], ['sh4'])
+
     def test_shared_sdram_controller_selects_its_bench_and_consumers(self):
         # Since #2451 S2 the DE10 RAM tester compiles fes_sdram through its
-        # DE10 PHY, so a change runs both simulations, and only the files the
-        # tester's producer reads are in its source closure.
+        # DE10 PHY, and since S3 the managed DE25 tester through its DE25
+        # PHY, so a change runs the bench and each tester that compiles it,
+        # and only the files the DE10 producer reads are in its source closure.
         import json
         closures = json.loads((Path(__file__).resolve().parents[1] /
                                'sources/misteross/scripts/source_closures.json').read_text())
-        for path in ('cores/fes-common/rtl/sdram/fes_sdram.v',
-                     'cores/fes-common/rtl/sdram/fes_sdram_de10.v',
+        self.assertEqual(plan(['sources/misteross/cores/fes-common/rtl/sdram/fes_sdram.v'])['cores'],
+                         ['de25-ramtest', 'ramtest', 'sdram'])
+        for path in ('cores/fes-common/rtl/sdram/fes_sdram_de25.v',
+                     'cores/fes-common/rtl/sdram/fes_sdram_de25_avalon.v'):
+            with self.subTest(path=path):
+                self.assertEqual(plan(['sources/misteross/' + path])['cores'], ['de25-ramtest', 'sdram'])
+        for path in ('cores/fes-common/rtl/sdram/fes_sdram_de10.v',
                      'cores/fes-common/rtl/sdram/parts.toml',
                      'cores/fes-common/sim/sdram/fes_sdram_chip.v',
                      'cores/fes-common/sim/sdram/fes_sdram_tb.cpp'):
             with self.subTest(path=path):
                 self.assertEqual(plan(['sources/misteross/' + path])['cores'], ['ramtest', 'sdram'])
         self.assertEqual(plan(['sources/misteross/scripts/sim_fes_sdram.py'])['cores'], ['sdram'])
+        self.assertEqual(plan(['sources/misteross/boards/de25nano/ramtest_managed/model_clocks.py'])['cores'],
+                         ['de25-ramtest', 'sdram'])
         compiled = {'cores/fes-common/rtl/sdram/fes_sdram.v', 'cores/fes-common/rtl/sdram/fes_sdram_de10.v'}
         for producer, roots in closures.items():
             covered = {path for path in compiled | {'cores/fes-common/rtl/sdram/parts.toml',
@@ -431,7 +455,10 @@ class AffectedTests(unittest.TestCase):
         misteross = Path(__file__).resolve().parents[1] / 'sources/misteross'
         consumers = {'cores/fes-ramtest/rtl/top.v', 'scripts/build_fes_ramtest.py',
                      'scripts/build_fes_ramtest_quartus.py', 'scripts/source_closures.json',
-                     'scripts/sim_fes_ramtest.py', 'scripts/sim_fes_sdram.py'}
+                     'scripts/sim_fes_ramtest.py', 'scripts/sim_fes_sdram.py',
+                     'boards/de25nano/ramtest/managed/fes_de25_ramtest_standard.v',
+                     'boards/de25nano/ramtest/sim.py', 'boards/de25nano/ramtest_managed/build.py',
+                     'boards/de25nano/ramtest_managed/test_build.py'}
         for path in subprocess.check_output(['git', 'ls-files', '-z', '--', '.'], cwd=misteross).split(b'\0'):
             relative = path.decode()
             if (not relative or relative in consumers or relative.startswith(('cores/fes-common/rtl/sdram/',
@@ -877,6 +904,11 @@ print('\\n'.join(sorted(str(path.relative_to(Path.cwd())) for path in paths)))
         result = plan(['sources/misteross/scripts/pc386_wfw_kit_acceptance.py'])
         self.assertEqual(result['cores'], [])
 
+    def test_quartus_host_dispatch_selects_no_cores(self):
+        result = plan(['sources/misteross/scripts/quartus_jobs.py'])
+        self.assertEqual(result['cores'], [])
+        self.assertTrue(result['lanes']['fpga'])
+
     def test_unclassified_fpga_inputs_fail_broad(self):
         for path in ('', 'Makefile', 'toolchain.lock',
                      'toolchains/zx81-expansion.lock', 'scripts/new_helper.py',
@@ -1149,8 +1181,93 @@ print('\\n'.join(sorted(str(path.relative_to(Path.cwd())) for path in paths)))
         self.assertFalse(plan(['sources/libmister-runtime/tests/unit/basic.cpp'])['lanes']['tamago'])
         self.assertFalse(plan(['image/Makefile'])['lanes']['tamago'])
 
+    def test_tamago_fogcast_closure_skips_unimported_packages_and_tests_but_fails_closed(self):
+        for path, expected_lanes in (
+            # Host-only binaries and packages not imported by tamago or fogcast-embedded-host.
+            ('sources/FogCast/cmd/mister-agent/main.go', {'parent', 'host'}),
+            ('sources/FogCast/cmd/fogcast-api/main.go', {'parent', 'host'}),
+            ('sources/FogCast/internal/input/local.go', {'parent', 'host'}),
+            ('sources/FogCast/internal/targetcache/manager.go', {'parent', 'host'}),
+            ('sources/FogCast/launcherconfig/config.go', {'parent', 'host'}),
+            # FogCast unit tests are never compiled by tamago or go build ./cmd/fogcast-embedded-host.
+            ('sources/FogCast/ui/tenfoot/app_test.go', {'parent', 'host'}),
+            ('sources/FogCast/corepackage/archive_test.go', {'parent', 'host'}),
+            ('sources/FogCast/fogcast/service_test.go', {'parent', 'host'}),
+            # Imported packages, fogcast-embedded-host, embedded assets, module files, and unknown paths select tamago.
+            ('sources/FogCast/cmd/fogcast-embedded-host/main.go', {'parent', 'host', 'tamago'}),
+            ('sources/FogCast/fogcast/service.go', {'parent', 'host', 'tamago'}),
+            ('sources/FogCast/ui/tenfoot/tape.go', {'parent', 'host', 'tamago'}),
+            ('sources/FogCast/corepackage/testdata/core-bundle-v2/manifests/valid-basic.toml', {'parent', 'host', 'tamago'}),
+            ('sources/FogCast/ui/rooms/examples/setup-folders/main.lua', {'parent', 'host', 'tamago'}),
+            ('sources/FogCast/appliance/blockprobe/probe.go', {'parent', 'host', 'tamago'}),
+            ('sources/FogCast/go.mod', {'parent', 'host', 'tamago'}),
+            ('sources/FogCast/go.sum', {'parent', 'host', 'tamago'}),
+            ('sources/FogCast/appliance/go.mod', {'parent', 'host', 'tamago'}),
+            ('sources/FogCast/appliance/go.sum', {'parent', 'host', 'tamago'}),
+            ('sources/FogCast/Makefile', {'parent', 'host', 'tamago'}),
+            ('sources/FogCast/unknown_pkg/foo.go', {'parent', 'host', 'tamago'}),
+            ('sources/FogCast/cmd/mister-agent/../../corepackage/archive.go', {'parent', 'host', 'tamago'}),
+        ):
+            with self.subTest(path=path):
+                result = plan([path])
+                self.assertEqual({k for k, v in result['lanes'].items() if v}, expected_lanes)
+                self.assertEqual(result['cores'], [])
 
 
+
+
+    def test_tamago_fogcast_closure_parses_go_import_literals_and_specs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            tamago = root / 'platform/embedded/tamago'
+            embedded_host = root / 'sources/FogCast/cmd/fogcast-embedded-host'
+            tamago.mkdir(parents=True)
+            embedded_host.mkdir(parents=True)
+            (embedded_host / 'main.go').write_text('package main\n')
+            (tamago / 'imports.go').write_text(
+                'package main\n'
+                'import `github.com/DeanoC/FogCast/rawpkg`\n'
+                'import "github.com/DeanoC/FogCast/escaped\\x50kg"\n'
+                'import (\n'
+                '    // The alias is part of this import spec.\n'
+                '    alias "github.com/DeanoC/FogCast/grouped"\n'
+                '    /* A comment between grouped specs. */\n'
+                '    . "github.com/DeanoC/FogCast/dotpkg"\n'
+                '    _ `github.com/DeanoC/FogCast/blankpkg`\n'
+                ')\n'
+                '// import "github.com/DeanoC/FogCast/commented"\n'
+                '/* import "github.com/DeanoC/FogCast/block-commented" */\n'
+                'var _ = "import \\"github.com/DeanoC/FogCast/quoted-text\\""\n')
+            packages = ('rawpkg', 'escapedPkg', 'grouped', 'dotpkg', 'blankpkg',
+                        'commented', 'block-commented', 'quoted-text')
+            for package in packages:
+                package_dir = root / 'sources/FogCast' / package
+                package_dir.mkdir(parents=True)
+                (package_dir / 'fixture.go').write_text('package fixture\n')
+
+            closure = tamago_fogcast_packages(root)
+            self.assertIsNotNone(closure)
+            imported, _ = closure
+            self.assertTrue({'cmd/fogcast-embedded-host', 'rawpkg', 'escapedPkg',
+                             'grouped', 'dotpkg', 'blankpkg'} <= imported)
+            self.assertNotIn('commented', imported)
+            self.assertNotIn('block-commented', imported)
+            self.assertNotIn('quoted-text', imported)
+
+    def test_tamago_fogcast_import_parse_errors_widen_to_tamago(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            tamago = root / 'platform/embedded/tamago'
+            embedded_host = root / 'sources/FogCast/cmd/fogcast-embedded-host'
+            tamago.mkdir(parents=True)
+            embedded_host.mkdir(parents=True)
+            (embedded_host / 'main.go').write_text('package main\n')
+            (tamago / 'bad_import.go').write_text(
+                'package main\nimport (\n alias "github.com/DeanoC/FogCast/known"\n broken\n)\n')
+            self.assertIsNone(tamago_fogcast_packages(root))
+
+        with patch('scripts.affected.tamago_fogcast_packages', return_value=None):
+            self.assertTrue(tamago_fogcast_input('sources/FogCast/internal/input/local.go'))
 
     def test_de25_combined_proof_captured_inputs_select_the_lane_that_checks_them(self):
         """Every captured input of the receipt must select the fpga lane.

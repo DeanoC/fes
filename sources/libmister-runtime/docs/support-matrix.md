@@ -2,6 +2,11 @@
 
 Hardware-supported package paths: 0.
 
+DE10 native PC capture is opt-in for the single sealed package identified in
+[Native PC capture](../ARCHITECTURE.md#native-pc-capture). Host tests exercise
+managed start, graceful stop, failure, abort and worker retirement on a core
+change or fault. The managed command path awaits exact-bundle kit qualification.
+
 Selected-MENU startup and its DE10 splash fallback have host unit coverage.
 When MENU fails and splash loads successfully, the runtime remains idle without
 a MENU display. DE25 rejects the Cyclone V splash before programming. Failure
@@ -63,6 +68,8 @@ waived only as an ordinary development-milestone blocker.
 | DE25 PR-control diagnostic: selected-base identity, freeze/drain, injected configuration and identity-probed resume | native/AArch64 protocol tests and actual-endpoint RTL co-simulation; production constructor remains closed | none; physical configuration and MMIO binding are unimplemented |
 | DE25 atomic computer-register client: selected build/exact ABI 1.0/capability and tape-limit validation, one full-word submission, held-payload/fault/ACK checks, bounded polling, no replay after uncertainty, HID and CRC/chunked tape operations | scripted-register C++ tests and native/AArch64 client against actual endpoint/machine RTL | [2026-10-30 maintenance diagnostic](../../../docs/validation/2026-10-30-de25-linux-zx81/README.md) on one identified board; production construction remains closed |
 | Explicit `de25-computer` maintenance CLI for an already configured image, selected boot/build and audited CPU resource | native build and early-refusal checks; existing protocol/MMIO consumers reused | source 24fc445a2 on TRWU8J8G with corrected FES rootfs source 24fc445a2: direct CPU probe, HOLD/RUN and observed BASIC LOAD/run/edit/reload/run pass; no production package or daemon admission |
+| DE10 `fes.pc386` native capture through optional `fes.capture.pc386-native` 1.0 | runtime negotiation and package/generation-bound worker lifecycle covered by host tests | [earlier DE10 recording evidence](../../../docs/validation/2026-12-02-pc386-fogcast-e2e.md); exact-artifact HIL for the negotiated interface pending |
+| DE25 `fes.pc386` 486SX fixed native capture through optional `fes.capture.pc386-native` 1.0 | Uses the same session-bound worker with immutable read-only views of the kernel-owned HPS window. The 486DX is not enabled. | Exact-artifact managed J8G acceptance is separate from build and software tests |
 | FES described package admission and GP activation | covered | pending for exact current artifacts |
 | GP acknowledged-response settling guard, bounded full-word sampling, fail-closed ACK/signature/MMIO handling and no command replay | covered by host fault-injection tests | none |
 | Shared standard FES driver over the DE25 atomic-register transport: bridge validation, one-write submission, HID, live cassette and SAVE acknowledgement | injected register/independent computer-model tests; sticky uncertainty and no session/realignment reset | none; production factory and standard DE25 package admission remain unconnected |
@@ -241,7 +248,33 @@ The same profile launches raw PC Engine CD BIN/CUE discs from Tenfoot with
 external SDRAM and a local Japanese System Card. It supports raw 2352-byte
 Mode 1 and stereo CD audio tracks from one or more BIN files. The bound
 disc stream limit is 900 MiB, including the track table and System Card.
-Full-size streams require mounted FESDATA3 storage. Kit A booted the
+Full-size streams require mounted FESDATA3 storage. Disc launches bind
+internal 2 KiB backup RAM to the game ID and disc stream digest. A fresh
+image has a valid empty System Card backup directory. Kit A booted the
 37-track Doraemon disc, drained 166 data sectors, matched three CD audio
 tracks over HDMI and returned to native MENU on Stop.
 [Kit A BIN/CUE evidence](../../../docs/validation/mister-pce-cue-kit-a-2026-12-01.md)
+
+### MiSTer Sega CD
+
+The experimental DE10-Nano `mister-megacd-v1` profile pins
+`MegaCD_20260603.rbf`. The library path delivers a local 128 KiB BIOS and
+a content-bound disc with a raw Mode 1 boot track. The driver implements
+drive status, data sectors, CDDA, one gamepad and internal backup RAM.
+[Kit A Lunar evidence](../../../docs/validation/mister-megacd-kit-a-2026-12-02/README.md)
+records BIN/CUE, CHD, controls, HDMI CD audio, MENU, Pong and internal
+backup RAM save/load on the identified development bundle.
+
+### MiSTer Game Boy Advance
+
+The experimental DE10-Nano `mister-gba-v1` profile pins `GBA_20260530.rbf`.
+It stages an unbound 32 KiB diagnostic, a bound 8 MiB SRAM cartridge, or a
+bound 8 or 16 MiB cartridge with 128 KiB Flash or EEPROM inside the reserved
+HPS DDR window. The EEPROM record covers the stock core's 8 KiB backup
+window. The 16 MiB Pokémon Ruby, Sapphire and Emerald cartridge families
+with 128 KiB Flash and an RTC use a distinct Flash-plus-RTC record with the
+stock core's extra 512-byte sector. The runtime samples the kit wall clock
+before cart release and the core advances its saved calendar by elapsed
+seconds after a reload. Other RTC cartridge types remain outside this
+profile. The layout and size are checked against the cartridge and bound to
+the library game and ROM digest.

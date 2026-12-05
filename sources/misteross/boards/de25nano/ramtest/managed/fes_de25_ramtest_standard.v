@@ -2,9 +2,16 @@
 // Managed DE25 board-SDRAM smoke: existing computer transport, allocated
 // session display and board SDRAM controller, with a drain-aware Hold guard.
 // The tester has no HPS DDR master and never claims either LPDDR bank.
+// fes_de25_ramtest_sdram.vh gives the model's SDRAM rate, CAS latency, read
+// capture and power-up wait; the machine clock runs at that rate.
+`include "fes_de25_ramtest_sdram.vh"
 module fes_de25_ramtest_standard #(
     parameter [127:0] BUILD_ID = 128'd0,
-    parameter integer SDRAM_POWERUP_CYCLES = 10500,
+    parameter integer SDRAM_CLK_PS = `FES_RAMTEST_SDRAM_CLK_PS,
+    parameter integer SDRAM_CAS = `FES_RAMTEST_SDRAM_CAS,
+    parameter integer SDRAM_READ_SAMPLE_PS = `FES_RAMTEST_SDRAM_READ_SAMPLE_PS,
+    parameter integer SDRAM_CAPTURE_PS = `FES_RAMTEST_SDRAM_CAPTURE_PS,
+    parameter integer SDRAM_POWERUP_CYCLES = `FES_RAMTEST_SDRAM_POWERUP_CYCLES,
     parameter [31:0] SDRAM_TEST_BYTES = 32'h08000000
 ) (
     // Board-owned releases are qualified independently in their clock domains.
@@ -44,6 +51,7 @@ module fes_de25_ramtest_standard #(
     input wire [15:0] dram_dq_i,
     output wire [15:0] dram_dq_o,
     output wire dram_dq_oe,
+    input wire dram_cap_clk,
     output wire ui_active, display_faulted, display_quiesced
 );
     wire [31:0] gpo, gpi, machine_gpo, machine_gpi;
@@ -147,10 +155,12 @@ module fes_de25_ramtest_standard #(
     fes_de25_ramtest_video status_video (
         .pixel_clk(pixel_clk), .result_flags(scan_flags), .video(machine_video)
     );
-    // The qualified ramtest controller, on the machine clock. Its refresh
-    // interval is a cycle count, so it only shortens here.
-    fes_de25_sdram #(.POWERUP_CYCLES(SDRAM_POWERUP_CYCLES)) sdram (
-        .clk(machine_clk), .reset_n(machine_reset_n),
+    // fes_sdram (#2451 S3) behind the old controller's Avalon port, on the
+    // machine clock at the model's rate, capturing reads on dram_cap_clk.
+    fes_sdram_de25_avalon #(.CLK_PS(SDRAM_CLK_PS), .CAS(SDRAM_CAS),
+        .READ_SAMPLE_PS(SDRAM_READ_SAMPLE_PS), .CAPTURE_PS(SDRAM_CAPTURE_PS),
+        .POWERUP_CYCLES(SDRAM_POWERUP_CYCLES)) sdram (
+        .clk(machine_clk), .cap_clk(dram_cap_clk), .reset_n(machine_reset_n),
         .address(sdram_address), .burstcount(sdram_burstcount), .read(sdram_read), .write(sdram_write),
         .writedata(sdram_writedata), .byteenable(sdram_byteenable),
         .waitrequest(sdram_waitrequest), .readdata(sdram_readdata),

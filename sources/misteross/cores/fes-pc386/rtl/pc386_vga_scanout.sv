@@ -45,11 +45,13 @@
 // A frame starts in a buffer that is neither the newest complete one nor the
 // one the presenter shows, and is published once its last line is written.
 module pc386_vga_scanout #(
+    parameter bit NATIVE_CAPTURE = 0,
     parameter [28:0] CAPTURE_BASE = 29'h06140000,
     parameter integer DOT0_N = 1007, DOT0_D = 4000,
     parameter integer DOT1_N = 14161, DOT1_D = 50000
 ) (
     input wire clk, reset,
+    input wire [63:0] system_clocks,
     input wire [7:0] misc,
     input wire video_enable,
     input wire crtc_written,
@@ -84,9 +86,9 @@ module pc386_vga_scanout #(
     input wire fetch_valid,
     input wire [63:0] fetch_data,
     // Port 2 capture writes
-    output reg [28:0] cap_address,
-    output reg [7:0] cap_burstcount,
-    output reg cap_write,
+    output wire [28:0] cap_address,
+    output wire [7:0] cap_burstcount,
+    output wire cap_write,
     output wire [63:0] cap_writedata,
     input wire cap_waitrequest,
     output reg [1:0] frame_buffer,
@@ -458,7 +460,10 @@ module pc386_vga_scanout #(
         .clk(clk), .reset(reset), .push(beat_push && !beat_full), .din(beat_data), .full(beat_full),
         .pop(beat_pop), .dout(beat_head), .empty(beat_empty), .count(beat_count)
     );
-    assign cap_writedata = beat_head;
+    reg [28:0] pixel_address;
+    reg [7:0] pixel_burstcount;
+    reg pixel_write;
+    wire pixel_waitrequest;
     wire [8:0] descriptor_head;
     wire descriptor_empty, descriptor_full;
     wire [3:0] descriptor_count;
@@ -476,8 +481,15 @@ module pc386_vga_scanout #(
     wire line_capturing = capture_line < 10'd600;
     // Push side: on each pixel; at each display line's end, pad and describe.
     wire line_closing = dot && line_end && line_shown;
-    wire writer_idle = descriptor_empty && beat_empty && !cap_write && !descriptor_push && !beat_push &&
+    wire writer_idle = descriptor_empty && beat_empty && !pixel_write && !descriptor_push && !beat_push &&
                        !descriptor_pending && !line_close_wait;
+    wire trailer_ready;
+    wire source_sof = dot && line_end && vnext == 0;
+    wire begin_capture = source_sof && writer_idle && !frame_open && !frame_end_pending && trailer_ready;
+    wire [1:0] next_capture_buffer = (frame_buffer != 0 && present_buffer != 0) ? 2'd0 :
+                                     (frame_buffer != 1 && present_buffer != 1) ? 2'd1 : 2'd2;
+    wire capture_pixel = capture_active && !line_close_wait && !beat_dropped &&
+                         dot && b_valid && line_capturing && pixel_x < 10'd800;
     always @(posedge clk) begin
         beat_push <= 0;
         frame_done <= 0;
@@ -496,8 +508,7 @@ module pc386_vga_scanout #(
                 capture_active <= 0;
                 if (!line_closing && !line_close_wait) line_abort_pending <= 1;
             end
-            if (capture_active && !line_close_wait && !beat_dropped &&
-                dot && b_valid && line_capturing && pixel_x < 10'd800) begin
+            if (capture_pixel) begin
                 pixel_x <= pixel_x + 10'd1;
                 if (pair) begin
                     beat_push <= 1; beat_data <= {pixel_word, low_pixel};
@@ -545,8 +556,8 @@ module pc386_vga_scanout #(
                     frame_sequence <= frame_sequence + 16'd1;
                 end
             end
-            if (dot && line_end && vnext == 0) begin
-                if (writer_idle && !frame_open && !frame_end_pending) begin
+            if (source_sof) begin
+                if (begin_capture) begin
                     capture_line <= 0;
                     width_seen <= 0;
                     line_beats <= 0;
@@ -554,8 +565,7 @@ module pc386_vga_scanout #(
                     pixel_x <= 0;
                     // A buffer that is neither the newest complete one nor
                     // the presenter's; the old writer has fully drained.
-                    capture_buffer <= (frame_buffer != 2'd0 && present_buffer != 2'd0) ? 2'd0 :
-                                      (frame_buffer != 2'd1 && present_buffer != 2'd1) ? 2'd1 : 2'd2;
+                    capture_buffer <= next_capture_buffer;
                     frame_open <= 1;
                     frame_valid <= 1;
                     capture_active <= 1;
@@ -570,35 +580,130 @@ module pc386_vga_scanout #(
     wire line_known = !descriptor_empty;
     wire [8:0] ready_beats = {1'b0, beat_count};
     wire [8:0] burst = line_known ? (line_left > 9'd16 ? 9'd16 : line_left) : 9'd16;
-    wire can_burst = !cap_write && (line_known ? (line_left != 0 && ready_beats >= burst) : ready_beats >= 9'd16);
-    wire beat_taken = cap_write && !cap_waitrequest;
+    wire can_burst = !pixel_write && (line_known ? (line_left != 0 && ready_beats >= burst) : ready_beats >= 9'd16);
+    wire beat_taken = pixel_write && !pixel_waitrequest;
     always @* begin
         beat_pop = beat_taken;
-        descriptor_pop = !cap_write && line_known && line_left == 0;
+        descriptor_pop = !pixel_write && line_known && line_left == 0;
     end
     always @(posedge clk) begin
         if (reset) begin
-            cap_write <= 0; cap_address <= 0; cap_burstcount <= 0; write_line <= 0; write_beat <= 0; burst_left <= 0;
+            pixel_write <= 0; pixel_address <= 0; pixel_burstcount <= 0; write_line <= 0; write_beat <= 0; burst_left <= 0;
         end else begin
-            if (dot && line_end && vnext == 0 && writer_idle) begin
+            if (source_sof && writer_idle) begin
                 write_line <= 0;
                 write_beat <= 0;
             end
             if (descriptor_pop) begin write_line <= write_line + 10'd1; write_beat <= 0; end
             else if (can_burst) begin
-                cap_write <= 1;
-                cap_burstcount <= burst[7:0];
+                pixel_write <= 1;
+                pixel_burstcount <= burst[7:0];
                 burst_left <= burst;
                 // Line l starts at beat 400 l: 512 l - 128 l + 16 l.
-                cap_address <= CAPTURE_BASE + {9'b0, capture_buffer, 18'b0} +
+                pixel_address <= CAPTURE_BASE + {9'b0, capture_buffer, 18'b0} +
                                {10'b0, write_line, 9'b0} - {12'b0, write_line, 7'b0} + {15'b0, write_line, 4'b0} +
                                {20'b0, write_beat};
             end
             if (beat_taken) begin
                 write_beat <= write_beat + 9'd1;
                 burst_left <= burst_left - 9'd1;
-                if (burst_left == 9'd1) cap_write <= 0;
+                if (burst_left == 9'd1) pixel_write <= 0;
             end
         end
     end
+    // Parallel IEEE CRC32. Build the linear transform at elaboration so
+    // each output is a parity tree, rather than 32 serial polynomial steps.
+    function automatic [31:0] crc_basis(input integer index);
+        reg [31:0] value;
+        integer i;
+        begin
+            value = 32'b1 << index;
+            for (i = 0; i < 32; i = i + 1)
+                value = (value >> 1) ^ (value[0] ? 32'hedb88320 : 32'b0);
+            crc_basis = value;
+        end
+    endfunction
+
+    // A trailer occupies the last cache line of each 2 MiB slot, beyond the
+    // 800 x 600 surface. Its token is cleared before reusing the slot, and
+    // written with the geometry only after all payload commands were accepted.
+    // The HPS checks the token across its copy and CRCs the active pixel bytes:
+    // the SDRAM controller can reorder physical writes across different pages.
+    generate if (NATIVE_CAPTURE) begin: native_capture
+        localparam [28:0] TRAILER = CAPTURE_BASE + 29'h3fff8;
+        localparam [2:0] CLEAR_SLOTS = 0, IDLE = 1, INVALIDATE = 2, STAMP = 3, SIGNATURE = 4, COMMIT = 5;
+        reg [2:0] state;
+        reg [1:0] slot;
+        reg [31:0] token;
+        reg [63:0] stamp;
+        reg rectangular;
+        reg [31:0] crc;
+
+        // Initialize at configuration. A machine hold must not reuse a generation.
+        initial token = 32'd0;
+
+        wire [31:0] crc_input = crc ^ pixel_word;
+        wire [31:0] next_crc;
+        for (genvar bit_out = 0; bit_out < 32; bit_out = bit_out + 1) begin: crc_bit
+            wire [31:0] terms;
+            for (genvar bit_in = 0; bit_in < 32; bit_in = bit_in + 1) begin: crc_term
+                localparam [31:0] COLUMN = crc_basis(bit_in);
+                assign terms[bit_in] = COLUMN[bit_out] && crc_input[bit_in];
+            end
+            assign next_crc[bit_out] = ^terms;
+        end
+        assign trailer_ready = state == IDLE;
+        assign pixel_waitrequest = !trailer_ready || cap_waitrequest;
+        assign cap_write = trailer_ready ? pixel_write : !reset;
+        assign cap_burstcount = trailer_ready ? pixel_burstcount : 8'd1;
+        wire [28:0] address = TRAILER + {9'b0, slot, 18'b0};
+        assign cap_address = trailer_ready ? pixel_address :
+                             state == STAMP ? address + 29'd1 :
+                             state == SIGNATURE ? address + 29'd2 : address;
+        assign cap_writedata = trailer_ready ? beat_head :
+                               state == STAMP ? stamp :
+                               state == SIGNATURE ? {~crc, 32'h31435646} :
+                               state == COMMIT ? {6'b0, frame_height, 6'b0, frame_width, token} : 64'b0;
+
+        always @(posedge clk) begin
+            if (reset) begin
+                state <= CLEAR_SLOTS;
+                slot <= 0;
+                stamp <= 0;
+                rectangular <= 0;
+                crc <= 32'hffffffff;
+            end else begin
+                if (begin_capture) begin
+                    slot <= next_capture_buffer;
+                    token <= token == 32'hffffffff ? 32'd1 : token + 32'd1;
+                    stamp <= system_clocks;
+                    crc <= 32'hffffffff;
+                    rectangular <= 1;
+                end else if (capture_pixel) crc <= next_crc;
+                if (line_closing && frame_open && capture_line != 0 && line_capturing && pixel_x != width_seen)
+                    rectangular <= 0;
+                case (state)
+                    CLEAR_SLOTS: if (!cap_waitrequest) begin
+                        if (slot == 2) state <= IDLE;
+                        else slot <= slot + 2'd1;
+                    end
+                    IDLE: if (begin_capture) state <= INVALIDATE;
+                          else if (frame_end_pending && writer_idle && frame_valid && rectangular &&
+                                   width_seen != 0 && capture_line != 0) state <= STAMP;
+                    INVALIDATE: if (!cap_waitrequest) state <= IDLE;
+                    STAMP: if (!cap_waitrequest) state <= SIGNATURE;
+                    SIGNATURE: if (!cap_waitrequest) state <= COMMIT;
+                    COMMIT: if (!cap_waitrequest) state <= IDLE;
+                    default: state <= CLEAR_SLOTS;
+                endcase
+            end
+        end
+    end else begin: hdmi_capture_only
+        assign trailer_ready = 1'b1;
+        assign pixel_waitrequest = cap_waitrequest;
+        assign cap_write = pixel_write;
+        assign cap_burstcount = pixel_burstcount;
+        assign cap_address = pixel_address;
+        assign cap_writedata = beat_head;
+    end endgenerate
 endmodule

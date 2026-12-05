@@ -822,3 +822,62 @@ func TestStageProgressStopsWhenEarlyRejectionReturns(t *testing.T) {
 		t.Fatalf("phases = %v", got)
 	}
 }
+
+func TestApplianceImagesKeepUnkeepDeleteClient(t *testing.T) {
+	good := strings.Repeat("a", 64)
+	targetHash := strings.Repeat("b", 64)
+	var kept bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/health":
+			fmt.Fprint(w, `{"target_id":"kit","boot_id":"b1"}`)
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/update":
+			if kept {
+				fmt.Fprintf(w, `{"boot_id":"b1","image_sha256":%q,"good":%q,"kept_images":[%q]}`, good, good, targetHash)
+			} else {
+				fmt.Fprintf(w, `{"boot_id":"b1","image_sha256":%q,"good":%q}`, good, good)
+			}
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/update/images":
+			fmt.Fprintf(w, `{"images":[{"image_sha256":%q,"image_size":4096,"kept":true,"protected":true,"protection_reasons":["kept"]}]}`, targetHash)
+		case r.Method == http.MethodPost && r.URL.Path == "/v1/kit/claim":
+			fmt.Fprint(w, `{"token":"lease-1","status":{"state":"held","generation":"g1","expires_in_ms":60000}}`)
+		case r.Method == http.MethodPost && r.URL.Path == "/v1/kit/release":
+			fmt.Fprint(w, `{}`)
+		case r.Method == http.MethodPost && r.URL.Path == "/v1/update/keep":
+			if r.Header.Get(KitLeaseHeader) != "lease-1" {
+				t.Error("keep lacked lease")
+			}
+			kept = true
+			fmt.Fprintf(w, `{"boot_id":"b1","image_sha256":%q,"good":%q,"kept_images":[%q]}`, good, good, targetHash)
+		case r.Method == http.MethodPost && r.URL.Path == "/v1/update/unkeep":
+			kept = false
+			fmt.Fprintf(w, `{"boot_id":"b1","image_sha256":%q,"good":%q}`, good, good)
+		case r.Method == http.MethodPost && r.URL.Path == "/v1/update/delete":
+			fmt.Fprintf(w, `{"boot_id":"b1","image_sha256":%q,"good":%q}`, good, good)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	u, _ := url.Parse(srv.URL)
+	c := NewClient(u, "secret", srv.Client()).WithKitLease(NewKitLease(u, "secret", srv.Client(), "test", "manage"))
+	ctx := context.Background()
+
+	imgs, err := c.InspectApplianceImages(ctx, "kit", nil)
+	if err != nil || len(imgs.Images) != 1 || imgs.Images[0].ImageSHA256 != targetHash || !imgs.Images[0].Kept {
+		t.Fatalf("InspectApplianceImages = %+v %v", imgs, err)
+	}
+	st, err := c.KeepApplianceImage(ctx, "kit", targetHash, nil)
+	if err != nil || !slices.Equal(st.KeptImages, []string{targetHash}) {
+		t.Fatalf("KeepApplianceImage = %+v %v", st, err)
+	}
+	if _, err := c.UnkeepApplianceImage(ctx, "kit", targetHash, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.DeleteApplianceImage(ctx, "kit", targetHash, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.KeepApplianceImage(ctx, "kit", "bad", nil); err == nil {
+		t.Fatal("accepted invalid hash")
+	}
+}

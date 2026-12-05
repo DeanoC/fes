@@ -53,6 +53,80 @@ LEASED = re.compile(r"\bquartus_(" + "|".join(qt.LEASED_PROGRAMS) + r")\b(?!_)")
 LAUNCH = re.compile(r"subprocess\.|\bPopen\(|os\.exec|os\.system\(|os\.spawn|os\.posix_spawn")
 PROBE = re.compile(r"^\s*(--version|-v|--help|-h)\b")
 
+# The DE25 archive consumers that declared the vendor requirement at the
+# reviewed PR head. Keep this set as a floor when the AST scanner evolves.
+DE25_VENDOR_DECLARATION_FLOOR = frozenset("""
+boards/de25nano/atari-st/build.py
+boards/de25nano/c64/build.py
+boards/de25nano/combined/build.py
+boards/de25nano/display/build.py
+boards/de25nano/hps/build.py
+boards/de25nano/link-proof/build.py
+boards/de25nano/machine/board.py
+boards/de25nano/pc386/build.py
+boards/de25nano/pcxt/build.py
+boards/de25nano/producers/build_atari_st_package.py
+boards/de25nano/producers/build_c64_package.py
+boards/de25nano/producers/build_machine_package.py
+boards/de25nano/producers/build_menu_package.py
+boards/de25nano/producers/build_pc386_package.py
+boards/de25nano/producers/build_pcxt_package.py
+boards/de25nano/producers/build_ramtest_package.py
+boards/de25nano/producers/build_spectrum_package.py
+boards/de25nano/producers/build_zx81_package.py
+boards/de25nano/producers/build_zx81_static_package.py
+boards/de25nano/producers/review_audio_clocks.py
+boards/de25nano/ramtest/build.py
+boards/de25nano/ramtest_managed/build.py
+boards/de25nano/scanout/build.py
+boards/de25nano/spectrum/build.py
+boards/de25nano/spectrum/native_hps.py
+boards/de25nano/zx81-hps/build.py
+boards/de25nano/zx81/build.py
+prototypes/de25_board_control/build.py
+""".split())
+
+
+def _imports_build_machine_package(path: Path, tree: ast.AST) -> bool:
+    """Whether AST imports resolve to the shared DE25 machine producer."""
+    target = ("boards", "de25nano", "producers", "build_machine_package")
+    package = path.relative_to(MISTEROSS).with_suffix("").parts[:-1]
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            if any(tuple(alias.name.split(".")) == target for alias in node.names):
+                return True
+        elif isinstance(node, ast.ImportFrom):
+            if node.level:
+                keep = len(package) - node.level + 1
+                base = package[:keep]
+            else:
+                base = ()
+            if node.module:
+                base += tuple(node.module.split("."))
+            if base == target or any(base + (alias.name,) == target for alias in node.names):
+                return True
+    return False
+
+
+def _de25_archive_consumers() -> set[str]:
+    """DE25 modules that parse a vendor archive or import its shared producer."""
+    roots = (MISTEROSS / "boards/de25nano", MISTEROSS / "prototypes/de25_board_control")
+    found = set()
+    for root in roots:
+        for path in sorted(root.rglob("*.py")):
+            tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+            takes_archive = any(
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Attribute)
+                and node.func.attr == "add_argument"
+                and any(isinstance(arg, ast.Constant) and arg.value == "--vendor-archive"
+                        for arg in node.args)
+                for node in ast.walk(tree)
+            )
+            if takes_archive or _imports_build_machine_package(path, tree):
+                found.add(path.relative_to(MISTEROSS).as_posix())
+    return found
+
 
 # ---------------------------------------------------------------------------
 # Static rule
@@ -512,7 +586,7 @@ def unleased_quartus(root: Path, files: list[str], misteross: Path | None = None
         return False
 
     for name in files:
-        if name.startswith("docs/validation/") or "/tests/" in f"/{name}":
+        if name.startswith(("docs/validation/", "sources/misteross/docs/validation/")) or "/tests/" in f"/{name}":
             continue
         base = name.rsplit("/", 1)[-1]
         if base.startswith("test_") or base.endswith("_test.py") or name.endswith("scripts/quartus_tools.py"):
@@ -1365,18 +1439,37 @@ class JobsTests(unittest.TestCase):
         self.directory = tempfile.TemporaryDirectory()
         self.addCleanup(self.directory.cleanup)
         root = Path(self.directory.name)
+        # Don't let an agent's real host config change which mocked hosts the
+        # jobs tests discover. This valid config names a different instance,
+        # so fes-gcp-burst remains disabled unless a test explicitly enables
+        # it through its existing mocks.
+        burst_config = root / "gcp-burst.toml"
+        burst_config.write_text(
+            'project = "fes-test-project"\n'
+            'zone = "europe-west3-a"\n'
+            'instance = "fes-test-burst-disabled"\n'
+            'key_file = "unused-test-key.json"\n',
+            encoding="utf-8",
+        )
+        isolated_burst_config = mock.patch.dict(
+            os.environ, {"FES_GCP_BURST_CONFIG": str(burst_config)}, clear=False,
+        )
+        isolated_burst_config.start()
+        self.addCleanup(isolated_burst_config.stop)
         self.pools = {"pro": (str(root / "pro.lock"),), "lite": (str(root / "lite.lock"),)}
         # The temp directories live on /tmp, which a build host may keep under
         # the 30 GiB run refuses; the disk rule has its own test.
         plenty = shutil.disk_usage("/")._replace(free=500 * 1024 ** 3)
         for patch in (mock.patch.object(qt, "LEASE_POOLS", {}), mock.patch.object(qt, "DEFAULT_POOL", self.pools),
                       mock.patch.dict(qt._process_held, clear=True),
+                      mock.patch.object(quartus_jobs, "active_burst_hosts", return_value=()),
                       mock.patch.object(quartus_jobs.shutil, "disk_usage", return_value=plenty),
                       mock.patch.object(quartus_jobs, "_mem_available_kib", return_value=500 * 1024 ** 2),
                       mock.patch.object(quartus_jobs, "ADMISSION_LOCK", str(root / "admission.lock")),
                       mock.patch.object(quartus_jobs, "ADMISSION_WAITERS", str(root / "waiting"))):
             patch.start()
             self.addCleanup(patch.stop)
+        self.jobs._VENDOR_BLOCK.clear()
 
     def test_run_holds_the_lease_for_the_job_and_records_its_peak(self):
         run_dir = Path(self.directory.name) / "run"
@@ -1393,6 +1486,79 @@ class JobsTests(unittest.TestCase):
         self.assertEqual(record["slot"], self.pools["lite"][0])
         self.assertGreater(record["peak_rss_kib"], 64 * 1024)
         self.assertIsNone(qt.held_quartus_lease("lite"))
+
+    def test_cli_run_accepts_standard_as_lite_alias(self):
+        marker = Path(self.directory.name) / "standard-started"
+        command = "from pathlib import Path; Path(%r).touch()" % str(marker)
+        self.assertEqual(self.jobs.main([
+            "run", "--edition", "standard", "--", sys.executable, "-c", command,
+        ]), 0)
+        self.assertTrue(marker.exists(), "standard alias was rejected before the command started")
+
+    def test_the_job_keeps_the_lease_if_the_wrapper_is_killed(self):
+        root = Path(self.directory.name)
+        started = root / "abrupt-wrapper-child-started"
+        finished = root / "abrupt-wrapper-child-finished"
+        child_script = root / "abrupt-wrapper-child.py"
+        child_script.write_text(
+            "import os, sys, time\n"
+            "from pathlib import Path\n"
+            "Path(sys.argv[1]).write_text(str(os.getpid()))\n"
+            "time.sleep(2)\n"
+            "Path(sys.argv[2]).touch()\n"
+        )
+        wrapper_script = root / "abrupt-wrapper.py"
+        wrapper_script.write_text(
+            "import shutil, sys\n"
+            f"sys.path.insert(0, {str(MISTEROSS)!r})\n"
+            "from scripts import quartus_jobs, quartus_tools\n"
+            f"pools = {{'pro': ({self.pools['pro'][0]!r},), 'lite': ({self.pools['lite'][0]!r},)}}\n"
+            "quartus_tools.LEASE_POOLS = {}\n"
+            "quartus_tools.DEFAULT_POOL = pools\n"
+            "quartus_jobs.ADMISSION_LOCK = " + repr(str(root / "abrupt-admission.lock")) + "\n"
+            "quartus_jobs.ADMISSION_WAITERS = " + repr(str(root / "abrupt-waiters")) + "\n"
+            "plenty = shutil.disk_usage('/')._replace(free=500 * 1024 ** 3)\n"
+            "quartus_jobs.shutil.disk_usage = lambda _path: plenty\n"
+            "quartus_jobs._mem_available_kib = lambda: 500 * 1024 ** 2\n"
+            f"command = [sys.executable, {str(child_script)!r}, {str(started)!r}, {str(finished)!r}]\n"
+            "raise SystemExit(quartus_jobs.run('lite', 'abrupt-wrapper-test', command, sample_seconds=0.05))\n"
+        )
+        wrapper = subprocess.Popen([sys.executable, str(wrapper_script)],
+                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        child_pid = None
+        try:
+            deadline = time.monotonic() + 10
+            while not started.exists() and time.monotonic() < deadline:
+                if wrapper.poll() is not None:
+                    self.fail("run wrapper exited before starting its child")
+                time.sleep(0.02)
+            self.assertTrue(started.exists(), "run wrapper did not start its child")
+            child_pid = int(started.read_text())
+            wrapper.kill()
+            wrapper.wait(timeout=5)
+
+            busy = subprocess.run(["flock", "-n", self.pools["lite"][0], "true"], check=False)
+            self.assertNotEqual(busy.returncode, 0, "the child lost the slot when its wrapper died")
+            deadline = time.monotonic() + 10
+            while not finished.exists() and time.monotonic() < deadline:
+                time.sleep(0.02)
+            self.assertTrue(finished.exists(), "the child did not finish after its wrapper died")
+            deadline = time.monotonic() + 5
+            while True:
+                free = subprocess.run(["flock", "-n", self.pools["lite"][0], "true"], check=False)
+                if free.returncode == 0 or time.monotonic() >= deadline:
+                    break
+                time.sleep(0.02)
+            self.assertEqual(free.returncode, 0, "the child left its inherited lease locked after exit")
+        finally:
+            if wrapper.poll() is None:
+                wrapper.kill()
+                wrapper.wait(timeout=5)
+            if child_pid is not None and not finished.exists():
+                try:
+                    os.kill(child_pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
 
     def test_the_peak_counts_descendants_in_their_own_sessions(self):
         # The counterexample for a process-group sum: the memory is held by a
@@ -1535,8 +1701,8 @@ class JobsTests(unittest.TestCase):
         while not qt.flock_holders(other) and time.monotonic() < deadline:
             time.sleep(0.05)
         gib = 1024 ** 2
-        # 12 GiB available, a Pro holder that has not grown yet (reserves ~9),
-        # and a Lite job needing 6: not admitted until memory frees up.
+        # 12 GiB available, a Pro holder that has not grown yet (reserves its
+        # peak), and a Lite job needing 6: not admitted until memory frees up.
         memory = iter([12 * gib, 12 * gib, 40 * gib])
         with mock.patch.object(self.jobs, "_mem_available_kib", lambda: next(memory)), \
                 mock.patch.object(self.jobs, "ADMISSION_RETRY_SECONDS", 0):
@@ -1794,10 +1960,10 @@ class JobsTests(unittest.TestCase):
 
     def test_pick_subtracts_other_jobs_memory_reservations(self):
         gib = 1024 ** 2
-        probes = self.probes(1, 16 * gib, 1, 14 * gib)
+        probes = self.probes(1, 40 * gib, 1, 30 * gib)
         # Chip has more raw free memory, but its existing Pro job reserves
         # enough that it cannot admit another Pro job. Powerboat can.
-        probes["chip-30x0-ai-dev"]["reserved_kib"] = 8 * gib
+        probes["chip-30x0-ai-dev"]["reserved_kib"] = 32 * gib
         self.assertEqual(self.pick("pro", probes), "powerboat")
 
     def test_probe_reports_reservations_from_the_other_edition_pool(self):
@@ -1870,12 +2036,13 @@ class JobsTests(unittest.TestCase):
         probes = self.probes(1, 30 * gib, 1, 36 * gib)
         probes["chip-30x0-ai-dev"]["reserved_kib"] = 25 * gib
         probes["powerboat"]["reserved_kib"] = 30 * gib
-        need = qt.PEAK_RSS_GIB["pro"]
+        need_chip = qt.peak_rss_gib("pro", "chip-30x0-ai-dev")
+        need_boat = qt.peak_rss_gib("pro", "powerboat")
         line = self.wait_message("pro", probes)
         self.assertIn("chip-30x0-ai-dev: not enough unreserved memory: 5 GiB unreserved "
-                      f"(30 GiB available, 25 GiB reserved), {need} GiB needed", line)
+                      f"(30 GiB available, 25 GiB reserved), {need_chip} GiB needed", line)
         self.assertIn("powerboat: not enough unreserved memory: 6 GiB unreserved "
-                      f"(36 GiB available, 30 GiB reserved), {need} GiB needed", line)
+                      f"(36 GiB available, 30 GiB reserved), {need_boat} GiB needed", line)
         self.assertNotIn("slot", line)
 
     def test_the_wait_message_names_a_probe_error(self):
@@ -2153,6 +2320,527 @@ class JobsTests(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 self.jobs.resolve_pushed("HEAD")
 
+    def test_pick_keeps_local_first_and_spills_to_configured_burst_host(self):
+        gib = 1024 ** 2
+        probed = []
+        table = {
+            "chip-30x0-ai-dev": {"host": "chip-30x0-ai-dev", "free": 1, "available_kib": 15 * gib},
+            "powerboat": {"host": "powerboat", "free": 0, "available_kib": 40 * gib},
+            "fes-gcp-burst": {"host": "fes-gcp-burst", "free": 2, "available_kib": 54 * gib},
+        }
+
+        def fake_probe(host, _edition, timeout=60):
+            probed.append(host)
+            return dict(table[host])
+
+        with mock.patch.object(self.jobs, "probe", side_effect=fake_probe), \
+                mock.patch.object(self.jobs, "active_burst_hosts", return_value=("fes-gcp-burst",)):
+            host, _, ready = self.jobs.pick("pro")
+        self.assertEqual(host, "chip-30x0-ai-dev")
+        self.assertTrue(ready)
+        self.assertNotIn("fes-gcp-burst", probed, "burst host must not be probed while a local slot is free")
+
+        probed.clear()
+        table["chip-30x0-ai-dev"]["free"] = 0
+        with mock.patch.object(self.jobs, "probe", side_effect=fake_probe), \
+                mock.patch.object(self.jobs, "active_burst_hosts", return_value=("fes-gcp-burst",)):
+            host, _, ready = self.jobs.pick("pro")
+        self.assertEqual(host, "fes-gcp-burst")
+        self.assertTrue(ready)
+
+        probed.clear()
+        with mock.patch.object(self.jobs, "probe", side_effect=fake_probe), \
+                mock.patch.object(self.jobs, "active_burst_hosts", return_value=("fes-gcp-burst",)):
+            host, _, ready = self.jobs.pick("pro", allow_burst=False)
+        self.assertEqual(host, "powerboat")
+        self.assertFalse(ready)
+        self.assertNotIn("fes-gcp-burst", probed)
+
+    def test_remote_wakes_burst_host_when_local_hosts_are_full(self):
+        gib = 1024 ** 2
+        awake = {"flag": False}
+
+        def fake_probe(host, _edition, timeout=60):
+            if host in ("powerboat", "chip-30x0-ai-dev"):
+                return {"host": host, "free": 0, "available_kib": 30 * gib, "home": "/home/u"}
+            if awake["flag"]:
+                return {"host": host, "free": 2, "available_kib": 54 * gib, "home": "/home/u"}
+            return {"host": host, "error": "probe failed: offline"}
+
+        def fake_wake(host, deadline):
+            awake["flag"] = True
+            return True
+
+        with mock.patch.object(self.jobs, "probe", side_effect=fake_probe), \
+                mock.patch.object(self.jobs, "active_burst_hosts", return_value=("fes-gcp-burst",)), \
+                mock.patch.object(self.jobs, "_wake_burst_host", side_effect=fake_wake) as woke, \
+                mock.patch.object(self.jobs, "REPROBE_SECONDS", 0), \
+                mock.patch.object(self.jobs, "resolve_pushed", return_value="e" * 40), \
+                mock.patch.object(self.jobs, "local_host", return_value="powerboat"), \
+                mock.patch.object(self.jobs.subprocess, "check_output", return_value="https://github.com/DeanoC/fes\n"), \
+                mock.patch.object(self.jobs, "_dispatch", side_effect=lambda target, script="": fake_dispatch(0)) as launched:
+            code = self.jobs.remote("pro", "auto", "HEAD", "", ["true"])
+        self.assertEqual(code, 0)
+        woke.assert_called_once()
+        self.assertIn("fes-gcp-burst", launched.call_args.args[0])
+
+    def test_the_de25_vendor_pin_is_read_from_both_board_locks(self):
+        filename, digest = self.jobs.load_de25_vendor_archive()
+        self.assertEqual(filename, "DE25-Nano_revB_v.1.0.0_ResourcePackage.zip")
+        display = tomllib.loads((self.jobs.REPO / self.jobs.DE25_VENDOR_LOCKS[0]).read_text())
+        hps = tomllib.loads((self.jobs.REPO / self.jobs.DE25_VENDOR_LOCKS[1]).read_text())
+        self.assertEqual((filename, digest), (display["archive"]["file"], display["archive"]["sha256"]))
+        self.assertEqual((filename, digest), (hps["archive"]["file"], hps["archive"]["sha256"]))
+        root = Path(self.directory.name) / "vendor-repo"
+        for relative in self.jobs.DE25_VENDOR_LOCKS:
+            destination = root / relative
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            destination.write_text((self.jobs.REPO / relative).read_text())
+        disagreed = root / self.jobs.DE25_VENDOR_LOCKS[1]
+        disagreed.write_text(disagreed.read_text().replace(digest, "ab" * 32, 1))
+        with self.assertRaisesRegex(ValueError, "different resource archives"):
+            self.jobs.load_de25_vendor_archive(root)
+
+    def test_the_vendor_probe_compares_the_lock_digest_on_the_vm(self):
+        filename, digest = self.jobs.load_de25_vendor_archive()
+        remote = f"{self.jobs.DE25_VENDOR_DIR}/{filename}"
+        seen = {}
+
+        def fake_run(command, input=None, capture_output=None, text=None, timeout=None):
+            seen["command"] = command
+            seen["program"] = input
+            return subprocess.CompletedProcess(command, 0, "ok\n", "")
+
+        with mock.patch.object(self.jobs.subprocess, "run", side_effect=fake_run):
+            ok, reason = self.jobs.burst_has_de25_vendor("fes-gcp-burst", timeout=5)
+        self.assertTrue(ok)
+        self.assertEqual(reason, "")
+        self.assertEqual(seen["command"][-3:], ["python3", "-", remote, digest][-3:])
+        self.assertEqual(seen["command"][-2:], [remote, digest])
+        self.assertIn("hashlib", seen["program"])
+        self.assertNotIn(digest, seen["program"])
+
+    def test_the_vendor_probe_checks_the_current_host_archive_without_ssh(self):
+        root = Path(self.directory.name) / "local-vendor"
+        root.mkdir()
+        archive = root / "fixture.zip"
+        archive.write_bytes(b"hermetic DE25 vendor archive")
+        digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+        with mock.patch.object(self.jobs, "local_host", return_value="injected-local-host"), \
+                mock.patch.object(self.jobs, "DE25_VENDOR_DIR", str(root)), \
+                mock.patch.object(self.jobs, "load_de25_vendor_archive", return_value=(archive.name, digest)), \
+                mock.patch.object(self.jobs.subprocess, "run") as ssh:
+            ok, reason = self.jobs.burst_has_de25_vendor("injected-local-host", timeout=5)
+        self.assertTrue(ok)
+        self.assertEqual(reason, "")
+        ssh.assert_not_called()
+
+    def test_the_local_vendor_probe_rejects_mismatched_and_missing_archives_without_ssh(self):
+        root = Path(self.directory.name) / "local-vendor"
+        root.mkdir()
+        archive = root / "fixture.zip"
+        archive.write_bytes(b"wrong archive")
+        digest = hashlib.sha256(b"locked archive").hexdigest()
+        with mock.patch.object(self.jobs, "local_host", return_value="injected-local-host"), \
+                mock.patch.object(self.jobs, "DE25_VENDOR_DIR", str(root)), \
+                mock.patch.object(self.jobs, "load_de25_vendor_archive", return_value=(archive.name, digest)), \
+                mock.patch.object(self.jobs.subprocess, "run") as ssh:
+            ok, mismatch = self.jobs.burst_has_de25_vendor("injected-local-host", timeout=5)
+            archive.unlink()
+            ok_missing, missing = self.jobs.burst_has_de25_vendor("injected-local-host", timeout=5)
+        self.assertFalse(ok)
+        self.assertIn("sha256 ", mismatch)
+        self.assertIn("does not match vendor.lock.toml", mismatch)
+        self.assertFalse(ok_missing)
+        self.assertIn("missing:", missing)
+        self.assertIn("does not match vendor.lock.toml", missing)
+        ssh.assert_not_called()
+
+    def test_the_vendor_probe_reports_a_mismatch_or_a_missing_file(self):
+        filename, digest = self.jobs.load_de25_vendor_archive()
+        mismatch = f"sha256 {'cd' * 32} != lock {digest}"
+        with mock.patch.object(self.jobs.subprocess, "run",
+                               return_value=subprocess.CompletedProcess([], 1, mismatch, "")):
+            ok, reason = self.jobs.burst_has_de25_vendor("fes-gcp-burst", timeout=5)
+        self.assertFalse(ok)
+        self.assertIn(f"{self.jobs.DE25_VENDOR_DIR}/{filename}", reason)
+        self.assertIn("does not match vendor.lock.toml", reason)
+        self.assertNotIn("could not check", reason)
+        with mock.patch.object(self.jobs.subprocess, "run",
+                               return_value=subprocess.CompletedProcess([], 1, "missing: no such file", "")):
+            ok, missing = self.jobs.burst_has_de25_vendor("fes-gcp-burst", timeout=5)
+        self.assertFalse(ok)
+        self.assertIn("does not match vendor.lock.toml", missing)
+        with mock.patch.object(self.jobs.subprocess, "run", side_effect=subprocess.TimeoutExpired("ssh", 5)):
+            ok, offline = self.jobs.burst_has_de25_vendor("fes-gcp-burst", timeout=5)
+        self.assertFalse(ok)
+        self.assertTrue(offline.startswith("could not check "))
+
+    def test_a_de25_producer_skips_hosts_when_the_vendor_zip_does_not_match(self):
+        gib = 1024 ** 2
+        probed = []
+        table = {
+            "chip-30x0-ai-dev": {"host": "chip-30x0-ai-dev", "free": 0, "available_kib": 20 * gib, "home": "/home/u"},
+            "powerboat": {"host": "powerboat", "free": 0, "available_kib": 40 * gib, "home": "/home/u"},
+            "fes-gcp-burst": {"host": "fes-gcp-burst", "free": 2, "available_kib": 54 * gib, "home": "/home/u"},
+        }
+
+        def fake_probe(host, _edition, timeout=60):
+            probed.append(host)
+            return dict(table[host])
+
+        mismatch = (f"{self.jobs.DE25_VENDOR_DIR}/DE25-Nano_revB_v.1.0.0_ResourcePackage.zip on fes-gcp-burst "
+                    "does not match vendor.lock.toml (sha256 aa != lock bb)")
+        command = ["python3", "boards/de25nano/producers/build_menu_package.py"]
+        with mock.patch.object(self.jobs, "probe", side_effect=fake_probe), \
+                mock.patch.object(self.jobs, "active_burst_hosts", return_value=("fes-gcp-burst",)), \
+                mock.patch.object(self.jobs, "burst_has_de25_vendor", return_value=(False, mismatch)), \
+                contextlib.redirect_stderr(io.StringIO()) as logged:
+            host, _, ready = self.jobs.pick("pro", command=command)
+        self.assertIsNone(host)
+        self.assertFalse(ready)
+        self.assertNotIn("fes-gcp-burst", probed)
+        self.assertEqual(set(probed), {"chip-30x0-ai-dev", "powerboat"})
+        self.assertIn("not picking fes-gcp-burst for this DE25 producer", logged.getvalue())
+        self.assertIn("waiting for an eligible burst host", logged.getvalue())
+
+    def test_a_ready_local_3090_with_the_vendor_zip_is_selected_for_a_de25_job(self):
+        gib = 1024 ** 2
+        process_table = {
+            "chip-30x0-ai-dev": {"host": "chip-30x0-ai-dev", "free": 1,
+                                 "available_kib": 54 * gib, "home": "/home/u"},
+            "powerboat": {"host": "powerboat", "free": 1,
+                          "available_kib": 54 * gib, "home": "/home/u"},
+            "fes-gcp-burst": {"host": "fes-gcp-burst", "free": 1,
+                              "available_kib": 54 * gib, "home": "/home/u"},
+        }
+        probed = []
+
+        def injected_process_table(host, _edition, timeout=60):
+            probed.append(host)
+            return dict(process_table[host])
+
+        command = ["python3", "boards/de25nano/producers/build_menu_package.py"]
+        with mock.patch.object(self.jobs, "probe", side_effect=injected_process_table), \
+                mock.patch.object(self.jobs, "active_burst_hosts", return_value=("fes-gcp-burst",)), \
+                mock.patch.object(self.jobs, "burst_has_de25_vendor", return_value=(True, "")):
+            host, _, ready = self.jobs.pick("pro", command=command)
+        self.assertEqual((host, ready), ("powerboat", True))
+        self.assertEqual(set(probed), {"powerboat", "chip-30x0-ai-dev"})
+
+    def test_a_de25_producer_uses_burst_when_the_vendor_zip_matches(self):
+        gib = 1024 ** 2
+        probed = []
+        table = {
+            "chip-30x0-ai-dev": {"host": "chip-30x0-ai-dev", "free": 0, "available_kib": 20 * gib, "home": "/home/u"},
+            "powerboat": {"host": "powerboat", "free": 0, "available_kib": 40 * gib, "home": "/home/u"},
+            "fes-gcp-burst": {"host": "fes-gcp-burst", "free": 2, "available_kib": 54 * gib, "home": "/home/u"},
+        }
+
+        def fake_probe(host, _edition, timeout=60):
+            probed.append(host)
+            return dict(table[host])
+
+        command = ["python3", "-m", "boards.de25nano.x87.build"]
+        def vendor_status(host, timeout=60):
+            return (host == "fes-gcp-burst", "archive is unavailable locally")
+
+        with mock.patch.object(self.jobs, "probe", side_effect=fake_probe), \
+                mock.patch.object(self.jobs, "active_burst_hosts", return_value=("fes-gcp-burst",)), \
+                mock.patch.object(self.jobs, "burst_has_de25_vendor", side_effect=vendor_status) as checked:
+            host, _, ready = self.jobs.pick("pro", command=command, needs_vendor="de25")
+        self.assertEqual((host, ready), ("fes-gcp-burst", True))
+        self.assertIn("fes-gcp-burst", probed)
+        checked.assert_called()
+
+    def test_a_non_de25_job_does_not_check_the_vendor_zip(self):
+        gib = 1024 ** 2
+        table = {
+            "chip-30x0-ai-dev": {"host": "chip-30x0-ai-dev", "free": 0, "available_kib": 20 * gib},
+            "powerboat": {"host": "powerboat", "free": 0, "available_kib": 40 * gib},
+            "fes-gcp-burst": {"host": "fes-gcp-burst", "free": 2, "available_kib": 54 * gib},
+        }
+        with mock.patch.object(self.jobs, "probe", lambda host, _edition, timeout=60: dict(table[host])), \
+                mock.patch.object(self.jobs, "active_burst_hosts", return_value=("fes-gcp-burst",)), \
+                mock.patch.object(self.jobs, "burst_has_de25_vendor") as checked:
+            host, _, ready = self.jobs.pick("pro", command=["true"])
+        self.assertEqual((host, ready), ("fes-gcp-burst", True))
+        checked.assert_not_called()
+        self.assertEqual(self.jobs.resolve_vendor_need(None, ["python3", "-m", "boards.de25nano.x87.build"]), "")
+        self.assertEqual(self.jobs.resolve_vendor_need(None, ["bash", "-c", "de25-fit-remote"]), "")
+        self.assertEqual(self.jobs.resolve_vendor_need(
+            None, ["python3", "boards/de25nano/producers/build_menu_package.py"]), "de25")
+
+    def test_de25_board_control_prototype_declares_vendor_archive(self):
+        command = ["python3", "prototypes/de25_board_control/build.py"]
+        self.assertEqual(self.jobs.resolve_vendor_need(None, command), "de25")
+
+    def test_hash_sealed_vendor_entrypoints_are_registered_for_both_command_forms(self):
+        expected = {
+            "boards/de25nano/display/build.py": "de25",
+            "boards/de25nano/dreamcast/build.py": "de25",
+            "boards/de25nano/hps/build.py": "de25",
+            "boards/de25nano/link-proof/build.py": "de25",
+            "boards/de25nano/scanout/build.py": "de25",
+            "boards/de25nano/zx81-hps/build.py": "de25",
+            "boards/de25nano/zx81/build.py": "de25",
+        }
+        self.assertEqual(self.jobs._VENDOR_ENTRYPOINTS, expected)
+        with mock.patch.dict(os.environ, {"FES_QUARTUS_NEEDS_VENDOR": ""}):
+            for relative, vendor in expected.items():
+                path = MISTEROSS / relative
+                self.assertTrue(path.is_file(), relative)
+                self.assertIsNone(self.jobs._VENDOR_DECL.search(path.read_text(encoding="utf-8")), relative)
+                module = relative.removesuffix(".py").replace("/", ".")
+                path_command = ["python3", relative]
+                module_command = ["python3", "-m", module]
+                named_paths = [self.jobs._command_python_files(command)[0].resolve()
+                               for command in (path_command, module_command)]
+                self.assertEqual(named_paths, [path.resolve(), path.resolve()], relative)
+                self.assertEqual(self.jobs.resolve_vendor_need(None, path_command), vendor, relative)
+                self.assertEqual(self.jobs.resolve_vendor_need(None, module_command), vendor, relative)
+
+    def test_all_de25_vendor_archive_consumers_are_covered(self):
+        consumers = _de25_archive_consumers()
+        self.assertEqual(len(DE25_VENDOR_DECLARATION_FLOOR), 28)
+        roots = (MISTEROSS / "boards/de25nano", MISTEROSS / "prototypes/de25_board_control")
+        declared = {
+            path.relative_to(MISTEROSS).as_posix()
+            for root in roots for path in root.rglob("*.py")
+            if self.jobs._VENDOR_DECL.search(path.read_text(encoding="utf-8"))
+        }
+        covered = declared | set(self.jobs._VENDOR_ENTRYPOINTS)
+        self.assertTrue(consumers)
+        self.assertFalse(consumers - covered, sorted(consumers - covered))
+        self.assertFalse(DE25_VENDOR_DECLARATION_FLOOR - covered,
+                         sorted(DE25_VENDOR_DECLARATION_FLOOR - covered))
+
+        example = MISTEROSS / "boards/de25nano/producers/example.py"
+        for source in ("from .build_machine_package import Machine", "from . import build_machine_package"):
+            self.assertTrue(_imports_build_machine_package(example, ast.parse(source)), source)
+
+    def test_machine_package_wrappers_declare_the_vendor_zip(self):
+        """Every producer that hands off to build_machine_package declares the zip.
+
+        A new wrapper that imports the shared machine producer and omits the
+        declaration would be sent to a burst VM that does not have the archive.
+        """
+        producers = self.jobs.REPO / "sources/misteross/boards/de25nano/producers"
+        found = []
+        for path in sorted(producers.glob("*.py")):
+            if path.name == "build_machine_package.py":
+                continue
+            text = path.read_text(encoding="utf-8")
+            tree = ast.parse(text, filename=str(path))
+            if not _imports_build_machine_package(path, tree):
+                continue
+            found.append(path.name)
+            self.assertIsNotNone(self.jobs._VENDOR_DECL.search(text), path.name)
+            relative = "boards/de25nano/producers/" + path.name
+            self.assertEqual(
+                self.jobs.resolve_vendor_need(None, ["python3", relative]), "de25", path.name)
+        self.assertTrue({
+            "build_atari_st_package.py",
+            "build_c64_package.py",
+            "build_pc386_package.py",
+            "build_pcxt_package.py",
+            "build_ramtest_package.py",
+            "build_spectrum_package.py",
+        }.issubset(found), found)
+
+    def test_a_named_burst_host_mismatch_falls_back_to_a_local_slot(self):
+        gib = 1024 ** 2
+
+        def fake_probe(host, _edition, timeout=60):
+            free = 2 if host == "fes-gcp-burst" else 1 if host == "powerboat" else 0
+            return {"host": host, "free": free, "available_kib": 40 * gib, "home": "/home/u"}
+
+        mismatch = "archive on fes-gcp-burst does not match vendor.lock.toml (missing: absent)"
+
+        def vendor_status(host, timeout=60):
+            return (host in self.jobs.LOCAL_HOSTS, mismatch)
+
+        command = ["python3", "boards/de25nano/producers/build_menu_package.py"]
+        with mock.patch.object(self.jobs, "probe", side_effect=fake_probe), \
+                mock.patch.object(self.jobs, "active_burst_hosts", return_value=("fes-gcp-burst",)), \
+                mock.patch.object(self.jobs, "burst_has_de25_vendor", side_effect=vendor_status), \
+                contextlib.redirect_stderr(io.StringIO()) as logged:
+            selected = self.jobs._select_host(
+                "pro", "fes-gcp-burst", time.monotonic() + .01, "menu", command, "e" * 40)
+        self.assertEqual(selected[0], "powerboat")
+        self.assertIn("not picking fes-gcp-burst", logged.getvalue())
+
+    def test_an_explicit_local_host_is_allowed_when_it_has_the_locked_vendor_archive(self):
+        command = ["python3", "boards/de25nano/producers/build_menu_package.py"]
+        gib = 1024 ** 2
+        with mock.patch.object(self.jobs, "probe", return_value={
+                "host": "chip-30x0-ai-dev", "free": 1, "available_kib": 54 * gib, "home": "/home/u"}), \
+                mock.patch.object(self.jobs, "burst_has_de25_vendor", return_value=(True, "")), \
+                contextlib.redirect_stderr(io.StringIO()) as logged:
+            selected = self.jobs._select_host(
+                "pro", "chip-30x0-ai-dev", time.monotonic() + 30, "menu", command, "e" * 40)
+        self.assertEqual(selected[0], "chip-30x0-ai-dev")
+        self.assertIn("chip-30x0-ai-dev: 1 free pro slot(s)", logged.getvalue())
+
+    def test_de25_local_fallback_works_without_burst_config_no_burst_and_cached_mismatch(self):
+        gib = 1024 ** 2
+        process_table = {
+            "powerboat": {"host": "powerboat", "free": 1, "available_kib": 54 * gib, "home": "/home/u"},
+            "chip-30x0-ai-dev": {"host": "chip-30x0-ai-dev", "free": 1,
+                                 "available_kib": 54 * gib, "home": "/home/u"},
+            "fes-gcp-burst": {"host": "fes-gcp-burst", "free": 1,
+                              "available_kib": 54 * gib, "home": "/home/u"},
+        }
+        command = ["python3", "boards/de25nano/producers/build_menu_package.py"]
+
+        def injected_process_table(host, _edition, timeout=60):
+            return dict(process_table[host])
+
+        filename, _digest = self.jobs.load_de25_vendor_archive()
+        expected_export = f"export FES_DE25_VENDOR_ARCHIVE={self.jobs.DE25_VENDOR_DIR}/{filename}"
+        scenarios = (
+            ("unconfigured burst", (), True),
+            ("--no-burst", ("fes-gcp-burst",), False),
+            ("cached mismatch", ("fes-gcp-burst",), True),
+        )
+        for label, burst_hosts, allow_burst in scenarios:
+            with self.subTest(label=label):
+                self.jobs._VENDOR_BLOCK.clear()
+                if label == "cached mismatch":
+                    self.jobs._VENDOR_BLOCK["fes-gcp-burst"] = "cached archive mismatch"
+                with mock.patch.object(self.jobs, "probe", side_effect=injected_process_table), \
+                        mock.patch.object(self.jobs, "active_burst_hosts", return_value=burst_hosts), \
+                        mock.patch.object(self.jobs, "burst_has_de25_vendor",
+                                          side_effect=lambda host, timeout=60: (host in self.jobs.LOCAL_HOSTS, "")), \
+                        mock.patch.object(self.jobs, "REPROBE_SECONDS", 0):
+                    selected = self.jobs._select_host(
+                        "pro", "auto", time.monotonic() + 5, "menu", command, "e" * 40,
+                        allow_burst=allow_burst)
+                self.assertEqual(selected[0], "powerboat")
+                script, _run = self.jobs.remote_script(
+                    commit="e" * 40, host=selected[0], home="/home/u", edition="pro", label="menu",
+                    command=command, stamp="20261204T000000Z", origin="https://github.com/DeanoC/fes")
+                self.assertIn(expected_export, script)
+
+    def test_remote_de25_mismatch_waits_without_dispatching_locally(self):
+        gib = 1024 ** 2
+        def fake_probe(host, _edition, timeout=60):
+            free = 1 if host in ("powerboat", "chip-30x0-ai-dev") else 2
+            return {"host": host, "free": free, "available_kib": 40 * gib, "home": "/home/u"}
+
+        mismatch = "archive on fes-gcp-burst does not match vendor.lock.toml (sha256 aa != lock bb)"
+        command = ["python3", "boards/de25nano/producers/build_menu_package.py"]
+        with mock.patch.object(self.jobs, "probe", side_effect=fake_probe), \
+                mock.patch.object(self.jobs, "active_burst_hosts", return_value=("fes-gcp-burst",)), \
+                mock.patch.object(self.jobs, "burst_has_de25_vendor", return_value=(False, mismatch)), \
+                mock.patch.object(self.jobs, "REPROBE_SECONDS", 0), \
+                mock.patch.object(self.jobs, "resolve_pushed", return_value="e" * 40), \
+                mock.patch.object(self.jobs, "local_host", return_value="chip-30x0-ai-dev"), \
+                mock.patch.object(self.jobs.subprocess, "check_output",
+                                  return_value="https://github.com/DeanoC/fes\n"), \
+                mock.patch.object(self.jobs, "_dispatch",
+                                  side_effect=lambda target, script="": fake_dispatch(0)) as launched, \
+                contextlib.redirect_stderr(io.StringIO()) as logged:
+            code = self.jobs.remote("pro", "auto", "HEAD", "", command, cap_minutes=.001)
+        self.assertEqual(code, 2)
+        launched.assert_not_called()
+        self.assertIn("no build host has the locked DE25 vendor archive", logged.getvalue())
+
+    def test_a_de25_burst_script_exports_the_locked_vendor_archive(self):
+        filename, _digest = self.jobs.load_de25_vendor_archive()
+        command = ["python3", "boards/de25nano/producers/build_menu_package.py"]
+        script, _run = self.jobs.remote_script(
+            commit="a" * 40, host="fes-gcp-burst", home="/home/u", edition="pro", label="menu",
+            command=command, stamp="20261121T000000Z", origin="https://github.com/DeanoC/fes")
+        self.assertIn(f"export FES_DE25_VENDOR_ARCHIVE={self.jobs.DE25_VENDOR_DIR}/{filename}", script)
+        local, _run = self.jobs.remote_script(
+            commit="a" * 40, host="powerboat", home="/home/u", edition="pro", label="menu",
+            command=command, stamp="20261121T000000Z", origin="https://github.com/DeanoC/fes")
+        self.assertIn(f"export FES_DE25_VENDOR_ARCHIVE={self.jobs.DE25_VENDOR_DIR}/{filename}", local)
+        plain, _run = self.jobs.remote_script(
+            commit="a" * 40, host="fes-gcp-burst", home="/home/u", edition="pro", label="",
+            command=["true"], stamp="s", origin="https://github.com/DeanoC/fes")
+        self.assertNotIn("FES_DE25_VENDOR_ARCHIVE", plain)
+        local, _run = self.jobs.remote_script(
+            commit="a" * 40, host="powerboat", home="/home/u", edition="pro", label="",
+            command=command, stamp="s", origin="https://github.com/DeanoC/fes")
+        self.assertIn(f"FES_DE25_VENDOR_ARCHIVE={self.jobs.DE25_VENDOR_DIR}/{filename}", local)
+        wrapper, _run = self.jobs.remote_script(
+            commit="a" * 40, host="fes-gcp-burst", home="/home/u", edition="pro", label="",
+            command=["bash", "-c", "exec de25-fit-remote"], stamp="s",
+            origin="https://github.com/DeanoC/fes", needs_vendor="de25")
+        self.assertIn(f"export FES_DE25_VENDOR_ARCHIVE={self.jobs.DE25_VENDOR_DIR}/{filename}", wrapper)
+        unmarked, _run = self.jobs.remote_script(
+            commit="a" * 40, host="fes-gcp-burst", home="/home/u", edition="pro", label="",
+            command=["bash", "-c", "exec de25-fit-remote"], stamp="s", origin="https://github.com/DeanoC/fes")
+        self.assertNotIn("FES_DE25_VENDOR_ARCHIVE", unmarked)
+
+    def _full_locals(self, gib):
+        return {
+            "chip-30x0-ai-dev": {"host": "chip-30x0-ai-dev", "free": 0, "available_kib": 20 * gib},
+            "powerboat": {"host": "powerboat", "free": 0, "available_kib": 40 * gib},
+            "fes-gcp-burst": {"host": "fes-gcp-burst", "free": 2, "available_kib": 54 * gib},
+        }
+
+    def test_an_x87_fit_does_not_require_the_vendor_zip(self):
+        gib = 1024 ** 2
+        command = ["python3", "-m", "boards.de25nano.x87.build"]
+        with mock.patch.object(self.jobs, "probe", lambda host, _edition, timeout=60: dict(self._full_locals(gib)[host])), \
+                mock.patch.object(self.jobs, "active_burst_hosts", return_value=("fes-gcp-burst",)), \
+                mock.patch.object(self.jobs, "burst_has_de25_vendor") as checked:
+            host, _, ready = self.jobs.pick("pro", command=command)
+        self.assertEqual((host, ready), ("fes-gcp-burst", True))
+        checked.assert_not_called()
+
+    def test_a_wrapper_needs_the_vendor_zip_only_when_it_is_declared(self):
+        gib = 1024 ** 2
+        command = ["bash", "-c", "exec de25-fit-remote"]
+        mismatch = "archive on fes-gcp-burst does not match vendor.lock.toml (missing: absent)"
+        table = self._full_locals(gib)
+
+        def pick_with(**kwargs):
+            with mock.patch.object(self.jobs, "probe", lambda host, _edition, timeout=60: dict(table[host])), \
+                    mock.patch.object(self.jobs, "active_burst_hosts", return_value=("fes-gcp-burst",)), \
+                    mock.patch.object(self.jobs, "burst_has_de25_vendor", return_value=(False, mismatch)) as checked, \
+                    contextlib.redirect_stderr(io.StringIO()) as logged:
+                host, _, ready = self.jobs.pick("pro", command=command, **kwargs)
+            return host, ready, checked, logged.getvalue()
+
+        host, ready, checked, logged = pick_with()
+        self.assertEqual((host, ready), ("fes-gcp-burst", True))
+        checked.assert_not_called()
+        self.assertNotIn("falling back", logged)
+
+        host, ready, checked, logged = pick_with(needs_vendor="de25")
+        self.assertIsNone(host)
+        self.assertFalse(ready)
+        checked.assert_called()
+        self.assertIn("waiting for an eligible burst host", logged)
+
+        self.jobs._VENDOR_BLOCK.clear()
+        with mock.patch.dict(os.environ, {"FES_QUARTUS_NEEDS_VENDOR": "de25"}, clear=False):
+            host, ready, checked, logged = pick_with()
+        self.assertIsNone(host)
+        self.assertFalse(ready)
+        checked.assert_called()
+        self.assertIn("waiting for an eligible burst host", logged)
+
+    def test_pick_honours_needs_vendor_de25(self):
+        with mock.patch.object(self.jobs, "pick", return_value=("powerboat", [], False)) as picked:
+            self.jobs.main(["pick", "--edition", "pro", "--needs-vendor", "de25"])
+        self.assertEqual(picked.call_args.kwargs["needs_vendor"], "de25")
+        gib = 1024 ** 2
+        mismatch = "archive on fes-gcp-burst does not match vendor.lock.toml (sha256 aa != lock bb)"
+        with mock.patch.object(self.jobs, "probe",
+                               lambda host, _edition, timeout=60: dict(self._full_locals(gib)[host])), \
+                mock.patch.object(self.jobs, "active_burst_hosts", return_value=("fes-gcp-burst",)), \
+                mock.patch.object(self.jobs, "burst_has_de25_vendor", return_value=(False, mismatch)), \
+                contextlib.redirect_stderr(io.StringIO()) as logged:
+            host, _, ready = self.jobs.pick("pro", needs_vendor="de25")
+        self.assertIsNone(host)
+        self.assertFalse(ready)
+        self.assertIn("waiting for an eligible burst host", logged.getvalue())
+
 
 class PoolTests(unittest.TestCase):
     def test_every_committed_quartus_lock_names_a_licensed_digest(self):
@@ -2166,18 +2854,41 @@ class PoolTests(unittest.TestCase):
     def test_each_host_pool_fits_its_ram_budget(self):
         for host, pools in qt.LEASE_POOLS.items():
             ram, reserve = qt.HOST_RAM_GIB[host]
+            budget = ram - reserve
             # A slot shared by both editions (chip's legacy lock) is one job.
             peak = {}
             for edition in ("lite", "pro"):
                 for path in pools[edition]:
-                    peak[path] = max(peak.get(path, 0), qt.PEAK_RSS_GIB[edition])
-            self.assertLessEqual(sum(peak.values()), ram - reserve, host)
+                    peak[path] = max(peak.get(path, 0), qt.HOST_PEAK_RSS_GIB[host][edition])
+            for path, gib in peak.items():
+                self.assertLessEqual(gib, budget, f"{host} {path} does not fit beside the reserve")
+            pro_sum = sum(peak[path] for path in pools["pro"])
+            # Every Pro slot at the measured peak fits in physical RAM.
+            self.assertLessEqual(pro_sum, ram, host)
+            full = sum(peak.values())
+            if host == "chip-30x0-ai-dev":
+                self.assertLessEqual(full, budget, host)
+            elif host == "fes-gcp-burst":
+                # Two DE25 Pro jobs (26 GiB each) fit beside the 8 GiB reserve.
+                # The full mix with every Lite slot does not; admit() refuses it.
+                self.assertLessEqual(pro_sum, budget, host)
+                self.assertGreater(full, budget, host)
+            elif host == "powerboat":
+                # Two DE25 Pro jobs fit in RAM (checked above) and not beside
+                # the 24 GiB harness reserve. admit() uses live MemAvailable,
+                # so the second waits while that reserve is actually in use.
+                self.assertGreater(pro_sum, budget, host)
+                self.assertGreater(full, budget, host)
 
     def test_every_pool_ends_with_its_legacy_lander_lock(self):
         self.assertEqual(qt.LEASE_POOLS["chip-30x0-ai-dev"]["pro"][-1], "/tmp/lander-quartus-3090.lock")
         self.assertEqual(qt.LEASE_POOLS["chip-30x0-ai-dev"]["lite"][-1], "/tmp/lander-quartus-3090.lock")
         self.assertEqual(qt.LEASE_POOLS["powerboat"]["pro"][-1], "/tmp/lander-quartus-powerboat-pro.lock")
         self.assertEqual(qt.LEASE_POOLS["powerboat"]["lite"][-1], "/tmp/lander-quartus-lite.lock")
+
+    def test_burst_host_is_protected_by_ssh_audit_hook(self):
+        with self.assertRaises(qt.QuartusLeaseError):
+            qt._check_remote_quartus(["ssh", "fes-gcp-burst", "/data/altera_pro/26.3/quartus/bin/quartus_fit", "top"])
 
 
 if __name__ == "__main__":

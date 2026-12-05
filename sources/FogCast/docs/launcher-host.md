@@ -1,7 +1,7 @@
 # Paired kit launcher connection
 
 The host process can serve a second, authenticated HTTP listener for a kit
-launcher. The normal browser API remains bound to loopback and retains its Host
+launcher. The primary host API remains bound to loopback and retains its Host
 header restriction. Both listeners share the same library services, session
 coordinator, and target/input lease owner.
 
@@ -75,9 +75,9 @@ settings updates and admitted launcher operations are serialized so an
 address/selection edit cannot redirect an in-flight launch.
 Each paired kit has its own foreground session and input/media lifecycle.
 `POST /api/v1/session/stop` is scoped to the paired kit; an optional `target`
-in the stop body must name that same kit. Explicit browser/API launches replace
-only the requested target. Unscoped browser Stop keeps its active-then-selected
-behavior. Health, `rom_cached`, and `/api/v1/library/cache` stay target-scoped (#289).
+in the stop body must name that same kit. Explicit host API launches replace
+only the requested target. Unscoped Stop on the primary host API keeps its
+active-then-selected behavior. Health, `rom_cached`, and `/api/v1/library/cache` stay target-scoped (#289).
 On the public host API, `GET /api/v1/session?target=name`,
 `GET /api/v1/status?target=name`, and target-bound
 `POST /api/v1/session/launch` accept a configured target name. Stop accepts a

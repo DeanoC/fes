@@ -134,9 +134,9 @@ class TestChangedTest(unittest.TestCase):
         self.assertEqual([c["cwd"] for c in host], ["."])
         self.assertEqual(set(result["impact"]["skipped"]), {"runtime", "contracts", "fpga"})
         self.assertEqual(host[0]["host_ui"]["target"], "test-ui")
-        self.assertIn("node", host[0]["tools"])
+        self.assertNotIn("node", host[0]["tools"])
 
-    def test_verified_unrelated_go_tests_skip_node_and_show_boundary_target(self):
+    def test_ui_checks_do_not_require_node_and_preserve_target_selection(self):
         self.change("sources/FogCast/fogcast/service_test.go", commit=True)
         boundary_plan = {
             "required": False, "scheduled": False, "boundary_scheduled": True,
@@ -157,19 +157,18 @@ class TestChangedTest(unittest.TestCase):
                           side_effect=lambda name: None if name == "node" else "/usr/bin/" + name):
             test_changed.preflight({"root": str(self.root), "commands": [host]})
 
-        browser_plan = {
+        ui_plan = {
             "required": True, "scheduled": True, "boundary_scheduled": False,
             "command_scheduled": True, "target": "test-ui", "reason": "UI/API changes",
         }
-        with patch.object(test_changed.host_tests, "plan_ui", return_value=browser_plan):
+        with patch.object(test_changed.host_tests, "plan_ui", return_value=ui_plan):
             result = self.plan()
         host = next(command for command in result["commands"] if command["lane"] == "host")
         self.assertEqual(host["host_ui"]["target"], "test-ui")
-        self.assertIn("node", host["tools"])
+        self.assertNotIn("node", host["tools"])
         with patch.object(test_changed.shutil, "which",
                           side_effect=lambda name: None if name == "node" else "/usr/bin/" + name):
-            with self.assertRaisesRegex(ValueError, "command node"):
-                test_changed.preflight({"root": str(self.root), "commands": [host]})
+            test_changed.preflight({"root": str(self.root), "commands": [host]})
 
     def test_expansion_changes_test_linker_and_downstream_host_without_rtl(self):
         self.change("sources/misteross/expansion/rbf.go", commit=True)

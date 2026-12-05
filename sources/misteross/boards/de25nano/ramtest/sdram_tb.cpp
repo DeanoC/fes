@@ -1,12 +1,29 @@
-#include "Vfes_de25_sdram.h"
+// The same pin model checks the old controller and fes_sdram's drop-in
+// wrapper: sim.py builds it once per top (DUT, DUT_HEADER).
+#ifndef DUT
+#define DUT Vfes_de25_sdram
+#define DUT_HEADER "Vfes_de25_sdram.h"
+#endif
+#include DUT_HEADER
+#define DUT_STR2(x) #x
+#define DUT_STR(x) DUT_STR2(x)
+#define DUT_NAME DUT_STR(DUT)
 #include "verilated.h"
 #include <array>
 #include <map>
 #include <stdexcept>
 #include <iostream>
 static void check(bool ok,const char *message){if(!ok)throw std::runtime_error(message);}
+// fes_sdram_de25 captures DQ on its cap_clk; at its default phase (half a
+// clock) that is the inverted machine clock, the falling edge this pin model
+// answers on. sim.py sets CAP_CLK for that top; the old controller has no such port.
+#ifdef CAP_CLK
+#define SET_CLK(d,v) do{(d).clk=(v);(d).cap_clk=!(v);}while(0)
+#else
+#define SET_CLK(d,v) do{(d).clk=(v);}while(0)
+#endif
 struct Rig {
- Vfes_de25_sdram d;
+ DUT d;
  std::array<std::array<int,4>,2> rows;
  std::array<unsigned,2> refresh{},modes{},extended{};
  std::map<uint32_t,uint16_t> memory;
@@ -18,7 +35,7 @@ struct Rig {
   // previously valid DQ first (including T2+hold), then expire it before the
   // next rising edge. Make new data valid after T1 before its following rising
   // edge. No analogue tAC transition, PCB/skew or receiver timing is modeled.
-  d.clk=0;d.eval();++edge;
+  SET_CLK(d,0);d.eval();++edge;
   if(dq_valid&&edge==expires){dq_valid=false;d.dq_i=0xdead;d.eval();}
   if(have_pending&&edge==due){d.dq_i=pending;have_pending=false;dq_valid=true;expires=edge+1;d.eval();}
   unsigned command=(d.dram_ras_n<<2)|(d.dram_cas_n<<1)|d.dram_we_n;
@@ -41,10 +58,10 @@ struct Rig {
    }else check(command==7,"unsupported chip command");
   }
   bool accepted=(d.read||d.write)&&!d.waitrequest;
-  d.clk=1;d.eval();if(d.writeresponsevalid)++responses;if(d.readdatavalid)++reads;
+  SET_CLK(d,1);d.eval();if(d.writeresponsevalid)++responses;if(d.readdatavalid)++reads;
   return accepted;
  }
- void wait_idle(){for(unsigned n=0;n<200;n++){d.clk=0;d.eval();if(!d.waitrequest)return;cycle();}throw std::runtime_error("SDRAM did not become idle");}
+ void wait_idle(){for(unsigned n=0;n<200;n++){SET_CLK(d,0);d.eval();if(!d.waitrequest)return;cycle();}throw std::runtime_error("SDRAM did not become idle");}
  void write(uint32_t address,uint16_t value,unsigned mask=3,unsigned burst=1){
   auto before=responses;d.address=address;d.writedata=value;d.byteenable=mask;d.burstcount=burst;d.write=1;
   bool accepted=false;for(unsigned n=0;n<200&&!accepted;n++)accepted=cycle();check(accepted,"WRITE stalled");d.write=0;
@@ -72,5 +89,5 @@ int main(int argc,char **argv){Verilated::commandArgs(argc,argv);try{
  unsigned seen=0;for(int n=0;n<500&&seen<4;n++){r.cycle();if(r.d.readdatavalid){check(r.d.readdata==0x1111*(seen+1),"read burst ordering");++seen;}}check(seen==4,"read burst incomplete");
  refresh=r.refresh;for(int n=0;n<800;n++)r.cycle();check(r.refresh[0]>refresh[0]&&r.refresh[1]>refresh[1],"idle refresh stopped");
  r.d.reset_n=0;r.cycle();check(!r.d.dq_oe&&!r.d.initialized&&r.d.dram_cs_n==3,"reset containment");
- std::cout<<"PASS DE25 SDRAM pin model: initialization/CAS2, both chips, bank/row/column, burst crossing, byte masks, refresh and reset\n";return 0;
+ std::cout<<"PASS DE25 SDRAM pin model ("<<DUT_NAME<<"): initialization/CAS2, both chips, bank/row/column, burst crossing, byte masks, refresh and reset\n";return 0;
  }catch(const std::exception &e){std::cerr<<"FAIL: "<<e.what()<<"\n";return 1;}}

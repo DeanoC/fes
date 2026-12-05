@@ -16,6 +16,7 @@
 // video is the plane's output in pixel_clk, ready for HDMI. The plane reports
 // the picture rectangle (160, 0, 960, 720).
 module pc386_machine #(
+    parameter bit NATIVE_CAPTURE = 0,
     parameter integer ISA_N = 1, ISA_D = 12,
     parameter integer PIT_N = 21, PIT_D = 880,
     parameter integer RTC_N = 256, RTC_D = 781250,
@@ -26,6 +27,7 @@ module pc386_machine #(
     parameter integer ATA_RESET_CLOCKS = 1000
 ) (
     input wire clk, reset, port2_reset,
+    input wire [63:0] system_clocks,
     input wire pixel_clk, pixel_locked,
     // CPU I/O and interrupt acknowledge
     input wire io_valid, io_write,
@@ -291,7 +293,8 @@ module pc386_machine #(
     wire [63:0] capture_writedata;
     wire [1:0] present_buffer;
     wire [15:0] frame_sequence;
-    pc386_vga #(.DOT0_N(DOT0_N), .DOT0_D(DOT0_D), .DOT1_N(DOT1_N), .DOT1_D(DOT1_D)) vga (
+    pc386_vga #(.NATIVE_CAPTURE(NATIVE_CAPTURE), .DOT0_N(DOT0_N), .DOT0_D(DOT0_D), .DOT1_N(DOT1_N), .DOT1_D(DOT1_D)) vga (
+        .system_clocks(system_clocks),
         .clk(clk), .reset(reset),
         .io_valid(vga_valid), .io_write(vga_write), .io_port(vga_port), .io_wdata(vga_wdata),
         .io_done(vga_done), .io_rdata(vga_rdata),

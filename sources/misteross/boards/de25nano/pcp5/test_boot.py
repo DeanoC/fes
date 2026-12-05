@@ -139,13 +139,21 @@ class BootTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             directory = Path(temp)
             sim_files = {path.name: path for path in sim.sources(directory / "simulation")}
-            standard = sim.board.derived_sources(directory / "base")
-            files = {derived.name: derived.read_bytes() for derived in standard.values()}
-            files["pc386_dma2_registers.sv"] = sim_files["pc386_dma2_registers.sv"].read_bytes()
-            files[fit.pc.DX_READ_CACHE] = b"unused"
-            keys = [fit.pc.DERIVE] + [fit.pc.MISTEROSS + "cores/fes-pc386/rtl/" + name
-                                     for name in ("pc386_system.sv", "pc386_rtc.sv")]
+            self.assertLess(list(sim_files).index("pcp5_fp.sv"), list(sim_files).index("pcp5_exec.sv"))
+            pc = fit.pc
+            names = ("machine", "system", "at_core", "ata", "rtc", "presenter")
+            keys = [pc.DERIVE, pc.BOARD + "pc386/pc386_de25_ata_paged.sv",
+                    pc.MISTEROSS + "cores/fes-common/rtl/fes_computer_storage.v",
+                    *(pc.MISTEROSS + f"cores/fes-pc386/rtl/pc386_{name}.sv" for name in names)]
             sources = {k: (fit.MODULE.parents[1] / k).read_bytes() for k in keys}
+            # Use the hardware producer's independent motherboard derivation.
+            # The P5 adapter replaces the DX-specific system, CPU and cache.
+            files, _, _ = pc.elaboration(sources, "486sx")
+            files[pc.DX_READ_CACHE] = b"unused"
+            self.assertNotIn("pc386_disk.sv", sim_files)
+            dma2 = "cores/fes-pc386/rtl/pc386_dma2_registers.sv"
+            self.assertIn(dma2, pc.sealer.MACHINE_SOURCES)
+            self.assertEqual(sim_files[Path(dma2).name], fit.MODULE / dma2)
             cpu = {"pcp5_at_cpu.sv": sim_files["pcp5_at_cpu.sv"].read_bytes()}
             digests = {}
 
@@ -161,7 +169,8 @@ class BootTests(unittest.TestCase):
                               connect=sim.at_machine.connect, bus=sim.at_machine.CONNECTION.read_bytes(), core=cpu,
                               lean_configure=lean.configure, elaborate=elaborate, derivations=digests)
             self.assertEqual(set(digests), {"pc386_system.sv", "pc386_machine.sv", "pc386_rtc.sv",
-                                            "pc386_at_core.sv", "pc386_presenter.sv", "pc386_dma2_registers.sv"})
+                                            "pc386_at_core.sv", "pc386_presenter.sv", "pc386_ata.sv",
+                                            "fes_computer_storage.v", "pc386_de25_ata_paged.sv"})
 
 
 if __name__ == "__main__":

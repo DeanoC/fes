@@ -2,13 +2,44 @@ import io
 from pathlib import Path
 import tarfile
 import tempfile
+from types import SimpleNamespace
 import unittest
+from unittest.mock import Mock, call, patch
 
 from scripts import de25_conformance  # Adds the sibling scripts directory to sys.path.
 from scripts import de25_pc386_smoke as smoke
 
 
 class Pc386SmokeTests(unittest.TestCase):
+    def test_dos_command_clears_input_without_changing_normal_command(self):
+        run = smoke.Smoke.__new__(smoke.Smoke)
+        run.keys = Mock()
+        with patch.object(smoke.time, "sleep"):
+            run.dos_command("cls")
+            run.command("quit")
+        self.assertEqual(run.keys.call_args_list, [
+            call("escape"), call("c", "l", "s", "enter"), call("q", "u", "i", "t", "enter"),
+        ])
+
+    def test_quake_console_does_not_clear_dos_input_until_after_exit(self):
+        run = smoke.Smoke.__new__(smoke.Smoke)
+        run.entry = Mock(return_value="bench")
+        run.boot = Mock()
+        run.dos_command = Mock()
+        run.command = Mock()
+        run.keys = Mock()
+        run.wait_for = Mock(return_value={})
+        run.record = Mock()
+        run.stop = Mock()
+        with patch.object(smoke.time, "sleep"):
+            run.quake()
+        self.assertEqual(run.command.call_args_list, [call("vid_describecurrentmode"), call("quit")])
+        self.assertEqual(run.dos_command.call_args_list, [
+            call("cd marks"), call("cd quakes"), call(smoke.QUAKE_COMMAND), call("cls"),
+            call(r"type id1\qconsole.log"),
+        ])
+        run.keys.assert_called_once_with("y")
+
     def test_timedemo_requires_complete_consistent_result_and_mode(self):
         score = "969 frames 122.6 seconds   7.9 fps"
         mode = "\nlvid_describecurrentmode\n320x200"
@@ -39,14 +70,58 @@ class Pc386SmokeTests(unittest.TestCase):
                     member = tarfile.TarInfo("manifest.toml")
                     member.size = len(content)
                     archive.addfile(member, io.BytesIO(content))
-                self.assertEqual(smoke.package_model(package, "head", f"fes.pc386-{model}"), model)
+                self.assertEqual(smoke.package_contract(package, "head", f"fes.pc386-{model}"), (model, False))
                 with self.assertRaisesRegex(RuntimeError, "disagrees"):
-                    smoke.package_model(package, "head", "fes.pc386-other")
+                    smoke.package_contract(package, "head", "fes.pc386-other")
                 with self.assertRaisesRegex(RuntimeError, "revision"):
-                    smoke.package_model(package, "base", f"fes.pc386-{model}")
+                    smoke.package_contract(package, "base", f"fes.pc386-{model}")
+
+    def test_pcp5_contract_never_uses_the_native_486sx_capture(self):
+        case = {'build': {'revision': 'head'}, 'target': {'platform': 'de25_nano'},
+                'core': {'id': 'fes.pcp5'}}
+        with patch.object(smoke.tarfile, 'open'), patch.object(smoke.tomllib, 'loads', return_value=case):
+            self.assertEqual(smoke.package_contract(None, 'head', 'fes.pcp5'), ('pcp5', False))
+            with self.assertRaisesRegex(RuntimeError, 'pcp5 package and slug'):
+                smoke.package_contract(None, 'head', 'fes.pc386')
+            case['interfaces'] = [smoke.CAPTURE]
+            with self.assertRaisesRegex(RuntimeError, 'fixed DE25 486SX contract'):
+                smoke.package_contract(None, 'head', 'fes.pcp5')
+            case['core'] = {'id': 'fes.pc386', 'description': '486SX'}
+            self.assertEqual(smoke.package_contract(None, 'head', 'fes.pc386-486sx'), ('486sx', True))
+
+    def test_only_fixed_read_only_capture_views_with_no_setup_fd(self):
+        maps = ("reader 22 456\n"
+                "00100000-00700000 r--s 00a00000 00:01 123 [anon_inode:fes-de25-window]\n"
+                "00800000-00811000 r--s 01005000 00:01 123 [anon_inode:fes-de25-window]\n")
+        self.assertEqual(smoke.capture_views(maps)["start_ticks"], 456)
+        for wrong in ("", maps.replace("r--s", "rw-s"), maps + "fd anon_inode:fes-de25-window\n",
+                      maps.replace("01005000", "00000000"), maps + "reader 30 543\n"):
+            with self.subTest(wrong=wrong), self.assertRaises(RuntimeError):
+                smoke.capture_views(wrong)
 
 
 class QuakeBenchmarkTests(unittest.TestCase):
+    def test_pcp5_quake_uses_dos_escape_only_before_the_console(self):
+        run = smoke.Smoke.__new__(smoke.Smoke)
+        run.args = SimpleNamespace(console_timing=False)
+        run.receipt = {'model': 'pcp5'}
+        run.entry = Mock(return_value='bench')
+        run.boot = Mock()
+        run.command = Mock(return_value=10.0)
+        run.dos_command = Mock(return_value=4.0)
+        run.keys = Mock()
+        run.wait_for = Mock(side_effect=[{}, {'captured_by_monotonic': 58.0}, {}])
+        run.record = Mock()
+        run.sample_quake_audio = Mock(return_value=4)
+        run.record_quake_arm = Mock()
+        run.quake('sound_on')
+        start = smoke.QUAKE_SOUND_ON.removesuffix(' +timedemo demo1') + ' +map start +toggleconsole +echo benchready'
+        self.assertEqual(run.dos_command.call_args_list, [call('cd marks'), call('cd quakes'),
+                                                          call('time /t > clocka.log', timestamp=True), call(start)])
+        self.assertEqual(run.command.call_args_list, [call(smoke.benchmark.CONSOLE_DEMO, timestamp=True),
+                                                      call('soundinfo'), call('vid_describecurrentmode'), call('quit')])
+        run.record_quake_arm.assert_called_once_with('quake_sound_on', 'bench', start, 48.0, 4, True, 4.0, True)
+
     def test_quake_ready_waits_for_engine_console(self):
         self.assertFalse(smoke.quake_console_ready("C:\\>quake +echo benchready"))
         self.assertFalse(smoke.quake_console_ready("toggleconsole +echo benchready"))

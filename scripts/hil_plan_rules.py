@@ -31,6 +31,12 @@ def load_sibling(module_name, package=None):
     return module
 
 
+# Files with an explicit rule that more than one packaged core compiles: the
+# rule names one, and these are the others.
+SHARED_CONSUMERS = {
+    'sources/misteross/cores/fes-common/rtl/sdram/fes_sdram.v': ('core:de25-ramtest',),
+}
+
 RULES = [
     ('scripts/parent_affected.py', 'none', None),
     # Development/checking tools produce no deployed bytes. Keep this list
@@ -51,6 +57,7 @@ RULES = [
         'scripts/consistency.py', 'scripts/generate.py',
         'scripts/host_affected.py', 'scripts/runtime_tests.py', 'scripts/input_diagnostic.py',
         'scripts/bundle.py', 'scripts/core_catalog.py', 'scripts/nightly_qualification.py',
+        'scripts/archive_validation.py',
     )],
     # This offline capture classifier reads saved frames and does not access a kit.
     ('scripts/de25_boot_screen.py', 'none', None),
@@ -82,6 +89,8 @@ RULES = [
     ('config/core-library.toml', 'none', None),
     # Checked-in development inventory; it is not a deployed image input.
     ('config/hil-go-consumers.json', 'none', None),
+    # Python workspace metadata and linter/test tool configuration only.
+    ('pyproject.toml', 'none', None),
     ('config/**', 'full', 'config'), ('Makefile', 'full', 'build-system'),
     ('scripts/build.py', 'full', 'build-system'),
     ('scripts/environment.py', 'full', 'build-system'),
@@ -228,10 +237,13 @@ RULES = [
     ('sources/misteross/toolchain.lock', 'overlay', 'core:ALL'),
     ('sources/misteross/toolchains/*.lock', 'overlay', 'core:{lock}'),
     # The shared SDRAM controller's packaged consumers (#2451): the DE10 RAM
-    # tester since S2. A core that adopts it adds itself here. Its benches
-    # and part tables deploy nothing.
+    # tester since S2, the managed DE25 RAM tester since S3 (SHARED_CONSUMERS
+    # below adds it to the controller). A core that adopts it adds itself
+    # here. Its benches and part tables deploy nothing.
     ('sources/misteross/cores/fes-common/rtl/sdram/fes_sdram.v', 'overlay', 'core:ramtest'),
     ('sources/misteross/cores/fes-common/rtl/sdram/fes_sdram_de10.v', 'overlay', 'core:ramtest'),
+    ('sources/misteross/cores/fes-common/rtl/sdram/fes_sdram_de25.v', 'overlay', 'core:de25-ramtest'),
+    ('sources/misteross/cores/fes-common/rtl/sdram/fes_sdram_de25_avalon.v', 'overlay', 'core:de25-ramtest'),
     ('sources/misteross/cores/fes-common/rtl/sdram/**', 'none', None),
     ('sources/misteross/cores/fes-common/sim/sdram/**', 'none', None),
     ('sources/misteross/cores/fes-common/**', 'overlay', 'core:ALL'),

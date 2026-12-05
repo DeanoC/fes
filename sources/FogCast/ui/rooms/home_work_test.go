@@ -14,6 +14,7 @@ import (
 
 	"github.com/DeanoC/FogCast/hostclient"
 	"github.com/DeanoC/FogCast/internal/localcores"
+	lua "github.com/yuin/gopher-lua"
 )
 
 // homeWorkOptions is a kit Home showing all cores: eight kit cores, their
@@ -151,6 +152,7 @@ func homeCallbackWorkCeiling(t *testing.T, withRecent bool) {
 	storePath := filepath.Join(t.TempDir(), "home.state.json")
 	w := &workMeter{}
 	var r *Instance
+	recentPending := false
 	open := func() {
 		options := homeWorkOptions(storePath)
 		if !withRecent {
@@ -158,6 +160,30 @@ func homeCallbackWorkCeiling(t *testing.T, withRecent bool) {
 		}
 		r = newRoom(t, examplePack(t, "example.fes-cores"), options)
 		r.work = w
+		// Observe when the actual recents callback runs on the UI thread.
+		// A successful family refresh can leave the old recents visible
+		// until this independent query returns.
+		library := r.L.GetGlobal("library").(*lua.LTable)
+		query := library.RawGetString("query")
+		library.RawSetString("query", r.L.NewFunction(func(l *lua.LState) int {
+			options, callback := l.CheckTable(1), l.CheckFunction(2)
+			var result lua.LValue = callback
+			if options.RawGetString("collection") == lua.LString("recents") {
+				recentPending = true
+				result = l.NewFunction(func(l *lua.LState) int {
+					args := l.GetTop()
+					l.Insert(callback, 1)
+					l.Call(args, 0)
+					recentPending = false
+					return 0
+				})
+			}
+			l.Push(query)
+			l.Push(options)
+			l.Push(result)
+			l.Call(2, 1)
+			return 1
+		}))
 		if err := r.Load(); err != nil {
 			t.Fatal(err)
 		}
@@ -180,8 +206,23 @@ func homeCallbackWorkCeiling(t *testing.T, withRecent bool) {
 	}
 	settle := func() {
 		phase = "paint"
-		homeSettledFully(t, r)
-		take()
+		families := r.modules["families"].(*lua.LTable)
+		stepUntil(t, r, func(Frame) bool {
+			last := w.calls[len(w.calls)-1]
+			take()
+			if recentPending || last.kind != "draw" || last.ops != 0 ||
+				last.instructions > idleInstructions || !homeSettled(r) {
+				return false
+			}
+			// The previous frame and a recent destination can still look
+			// settled while a new family load is pending after Resume.
+			if err := r.L.CallByParam(lua.P{Fn: families.RawGetString("settled"), NRet: 1, Protect: true}); err != nil {
+				t.Fatal(err)
+			}
+			settled := lua.LVAsBool(r.L.Get(-1))
+			r.L.Pop(1)
+			return settled
+		})
 	}
 	idle := func(what string) {
 		t.Helper()
@@ -367,21 +408,21 @@ func BenchmarkHomeFocusChange(b *testing.B) {
 // must paint the same pixels and hit regions. A deliberate visual change to
 // Home records them again from this test's failure output.
 var homeTourFrames = []string{
-	"10285482ff1f2418", "b0eafd68538cee03", "2ae79d0aa615a35d", "2ae79d0aa615a35d",
-	"c265350e9c92e864", "8ef62f97eb2dfab9", "8df5e5b37a165506", "0857cd19f7edd297",
-	"3988e36e2bbac26d", "6c33cf06318c7a75", "38f8ccc66a35a9de", "153e5cc6b70c3863",
-	"3c32399c22889742", "9f630bfb4fac5f57", "55149c1bae015613", "8e70f5a15fe57e07",
-	"72632a2a56e6a70a", "8e70f5a15fe57e07", "55149c1bae015613", "9f630bfb4fac5f57",
-	"3c32399c22889742", "153e5cc6b70c3863", "38f8ccc66a35a9de", "6c33cf06318c7a75",
-	"3988e36e2bbac26d", "0857cd19f7edd297", "8df5e5b37a165506", "8ef62f97eb2dfab9",
-	"c265350e9c92e864", "2ae79d0aa615a35d", "b0eafd68538cee03", "4843f9e5628e611c",
-	"4843f9e5628e611c", "4843f9e5628e611c", "9096d8041f39f99d", "b0eafd68538cee03",
-	"c265350e9c92e864", "8ef62f97eb2dfab9", "8df5e5b37a165506", "4142ba012274c34d",
-	"8a5734fc5bce1e17", "c5c3a1e4975ed179", "4142ba012274c34d", "c265350e9c92e864",
-	"0857cd19f7edd297", "85b6851d81eae39c", "8ecb81d06867a996", "6b511d11c5b0ff86",
-	"8ecb81d06867a996", "392308fd9c1ac552", "a92cd4d9fabb6285", "a0bc045e70225548",
-	"2039d045bf824319", "20aa471274d9b993", "d37bbc0f8c73accf", "590832583f518879",
-	"4219931f7bc2e5fc", "b4086fe5712ee1dc", "2935edea693ba764",
+	"c1153cc605a4b042", "8016c605168194ac", "cb588b46a5a5058f", "cb588b46a5a5058f",
+	"bdcde43e2ebc49d9", "193144f69a833720", "7cedf2a11124d8ac", "556e2c57d7dfa511",
+	"3ac1ef28fcc5543a", "793263ee7590cc1e", "7ca5401a0f41ba42", "3e7276f2bff2764d",
+	"e0555a32d9bb701f", "3809693e7cfa241f", "53d9316f9def7900", "f6d31a46e0c08aa4",
+	"ddd417f25c864d36", "f6d31a46e0c08aa4", "53d9316f9def7900", "3809693e7cfa241f",
+	"e0555a32d9bb701f", "3e7276f2bff2764d", "7ca5401a0f41ba42", "793263ee7590cc1e",
+	"3ac1ef28fcc5543a", "556e2c57d7dfa511", "7cedf2a11124d8ac", "193144f69a833720",
+	"bdcde43e2ebc49d9", "cb588b46a5a5058f", "8016c605168194ac", "580677c412e3d9ab",
+	"580677c412e3d9ab", "580677c412e3d9ab", "594bc7332cce4d60", "8016c605168194ac",
+	"bdcde43e2ebc49d9", "193144f69a833720", "7cedf2a11124d8ac", "ca16f12707e82633",
+	"e8226d90c11548dc", "40fead674712644f", "ca16f12707e82633", "bdcde43e2ebc49d9",
+	"556e2c57d7dfa511", "85b6851d81eae39c", "8ecb81d06867a996", "6b511d11c5b0ff86",
+	"8ecb81d06867a996", "5112ea8d1b9e177b", "3cdffd4414fb7f00", "0d3d6737436ca7e2",
+	"520c0e48cde4c59d", "2f273f69d43936c7", "3f658849bffd080d", "a54471e71a1736a2",
+	"b295ea77b0545c10", "b4086fe5712ee1dc", "2935edea693ba764",
 }
 
 // TestHomeTourFramesMatchRecorded holds Home's settled picture and every

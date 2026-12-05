@@ -55,7 +55,7 @@ nothing by itself.
 | `fes.ramtest` | `cores/fes-ramtest` | `fes.application` with `fes.memory.hps-ddr` | `cores/fes-ramtest/toolchain.lock` (100 MHz) | `make build-fes-ramtest-100` | supported; 100 MHz catalog utility, not in the bootstrap image |
 | `fes.atari-st` | `cores/fes-atari-st` | `fes.computer` | `cores/fes-atari-st/toolchain.lock` | `make build-fes-atari-st` | experimental; Atari 520ST firmware shell and Direct/Scanlines parts |
 | `fes.riscv` | `cores/fes-riscv` | `fes.application` with `fes.gamepad` | `cores/fes-riscv/toolchain.lock` | `make build-fes-riscv` | experimental; original RV32I CPU from `cores/fes-common/rtl/riscv` |
-| `fes.pc386` | `cores/fes-pc386` | `fes.computer` with session display and HPS DDR; `fes_i386_cpu`; the HPS stages the disk and settings in the DDR window until M0 | `cores/fes-pc386/toolchain.lock` (Yosys only; Quartus 17.0.2 fits) | `python3 cores/fes-pc386/tools/build_pc386_product.py --with-lockstep` (Quartus, registered producer) | experimental; pc386 M5 bring-up |
+| `fes.pc386` | `cores/fes-pc386` | `fes.computer` with session display and HPS DDR; `fes_i386_cpu`; the HPS stages the disk and settings in the DDR window until M0 | `cores/fes-pc386/toolchain.lock` (Yosys only; Quartus 17.0.2 fits) | `python3 cores/fes-pc386/tools/build_pc386_product.py --with-lockstep` (Quartus, registered producer); DE25 uses the GPU-off (`OFF`) Yosys slot | experimental; pc386 M5 bring-up |
 | splash / idle | `cores/fes-splash` | none | generic `toolchain.lock`, GPU router off | `make build-fes-splash` | not a play package; pinned as `sealed/fes-splash.rbf` |
 
 The Pong producer returns a package only after reading both the content-addressed
@@ -96,7 +96,7 @@ registered VDP source at its fractional raster cadence. Its optional
 `FES_COLECO_NATIVE_VIDEO_PART_DEV` to seal the source adapter, clock crossing and
 vacant physical socket. The shell needs one native video part to produce HDMI.
 `make sim-fes-native-socket` tests Direct and Scanlines through that socket.
-See [the architecture](architecture.md#video-parts) for that boundary and the
+See [the architecture](architecture/identity-and-lanes.md#video-parts) for that boundary and the
 new native contract. `make synth-fes-native-video CACHE_ROOT=/absolute/cache`
 checks Direct and Scanlines RAM mapping with the locked compiler and writes
 diagnostics beneath `build/synth/fes-native-video/`; it accepts working-tree
@@ -128,7 +128,7 @@ both raster and native parts use `build_video_part.py`. The standalone
 `make build-fes-coleco` default still
 builds the CPU-only socket.
 The [fabric contract](../../mister-packages/docs/video-parts.md) describes
-the public RTL ports; [the architecture](architecture.md#video-parts)
+the public RTL ports; [the architecture](architecture/identity-and-lanes.md#video-parts)
 describes physical containment and composition.
 
 From a clean committed `sources/misteross` tree:
@@ -434,3 +434,13 @@ Compiler source-read auditing retains bounded traces: 128 MiB per process and
 RAM-heavy Atari ST synthesis and its ABC partitions. Overflow cancels the
 private compiler process group; excluded-source and completion checks remain
 required before package qualification.
+
+The experimental DE10 Sega CD profile wraps the pinned upstream Mega-CD RBF
+in a format-2 package with `scripts/package_mister_megacd.py`. The recipe
+verifies the published bytes and records upstream provenance without
+building or repacking the RBF itself.
+
+The experimental DE10 Game Boy Advance profile wraps
+`GBA_20260530.rbf` with `scripts/package_mister_gba.py` without modifying
+the upstream payload. The original 32 KiB diagnostic source is
+`tests/fixtures/gba/diagnostic.S`. It targets the built-in homebrew BIOS.

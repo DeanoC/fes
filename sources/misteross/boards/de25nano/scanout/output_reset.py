@@ -30,7 +30,7 @@ def selected(directory):
     return policy == POLICY
 
 
-def findings(drc, bridge=False, *, native_spectrum=False):
+def findings(drc, bridge=False, *, native_spectrum=False, dreamcast_reset_rows=()):
     from boards.de25nano.scanout import async_inputs as a
     sections = [s for s in drc.split('Status:')[1:] if '; RDC-50003 -' in s]
     a.require(len(sections) == 1, 'missing/ambiguous output-reset RDC detail')
@@ -44,6 +44,11 @@ def findings(drc, bridge=False, *, native_spectrum=False):
         from boards.de25nano.scanout import bridge_reset
         admitted = bridge_reset.bridge_rows(rows)
         rows = [r for r in rows if r not in admitted]
+    if dreamcast_reset_rows:
+        a.require(not bridge and len(dreamcast_reset_rows) == 2 and
+                  all(rows.count(row) == 1 for row in dreamcast_reset_rows),
+                  'Dreamcast companion reset rows differ from the fitted report')
+        rows = [row for row in rows if row not in dreamcast_reset_rows]
     a.require(len(rows) == 1, 'only one output-reset RDC domain is reviewed')
     clock, count, heads, sources, waived = rows[0]
     # Native Spectrum splits the identical first-lock assertion into a
@@ -120,7 +125,7 @@ def collect(directory, copied_project, output, quartus_sta):
     (output / 'receipt.json').write_text(json.dumps(receipt, indent=2, sort_keys=True) + '\n')
 
 
-def verify(directory, output):
+def verify(directory, output, *, dreamcast_reset_rows=()):
     from boards.de25nano.scanout import async_inputs as a
     output = Path(output); receipt = json.loads((output / 'receipt.json').read_text())
     a.require(receipt['bindings'] == bindings(directory), 'output-reset fitted binding changed')
@@ -139,4 +144,5 @@ def verify(directory, output):
     from boards.de25nano.scanout import bridge_reset
     params = json.loads((Path(directory).parent / 'build-inputs.json').read_bytes())['parameters']
     return dict(result, finding=findings(drc, bridge=bridge_reset.selected(directory),
-                                         native_spectrum=a.native_upload_shell(params)))
+                                         native_spectrum=a.native_upload_shell(params),
+                                         dreamcast_reset_rows=dreamcast_reset_rows))

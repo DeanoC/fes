@@ -89,7 +89,7 @@ help:
 		"  sim-fes-zx81-expansion  Test vacant 1 KiB and validation-cart RAMTOP on the Z80-like edge" \
 		"  sim-fes-zx81-variants  Probe family variants and verify the ZX80 tape load address" \
 		"  zx81-openrom  Assemble the open ZX81 ROM: build/zx81-openrom/zx81-openrom.bin (8192 bytes)" \
-		"  sim-fes-zx81-openrom  Run the open ZX81 ROM on 1 KiB, 16 KiB and NTSC TS1000 machines: display, keys, BASIC, SAVE, LOAD" \
+		"  sim-fes-zx81-openrom  Run the open ZX81 ROM on 1 KiB, 16 KiB and NTSC TS1000 machines: display, keys, BASIC, SAVE, LOAD, autostarted system-variable code" \
 		"  zx80-openrom  Assemble the open ZX80 ROM: build/zx80-openrom/zx80-openrom.bin (4096 bytes)" \
 		"  sim-fes-zx80-openrom  Replay Sinclair probes and the prog3.o LOAD fixture on ZX80 RTL with the open ROM" \
 		"  sim-fes-coleco  Test the FES application ColecoVision slice and native controller ports" \
@@ -103,6 +103,7 @@ help:
 		"  sim-fes-z80  Test original NMOS and documented fast Z80 RTL" \
 		"  sim-fes-pcp5  Exercise the DE25 Pentium-class integer and x87 execution engine" \
 		"  sim-fes-de25-x87  Check the standalone DE25 x87 arithmetic pipeline against host x87" \
+		"  sim-fes-sh4  Test the Dreamcast SH-4 and Holly simulations" \
 		"  sim-fes-riscv  Test the original RV32I CPU, the fes.riscv system and its board shell" \
 		"  build-fes-riscv  Seal FES RISC-V (CACHE_ROOT= for shared cache, GPU_ROUTER=HIP|CUDA, default HIP)" \
 		"  sim-fes-tms9918-timing  Check the shared ~60 Hz NTSC raster enable across Coleco clock rates" \
@@ -590,6 +591,9 @@ sim-fes-zx81-openrom: zx81-openrom
 	done
 	@for spec in 1 0 ts1000; do \
 		$(ZX81_OPENROM_SIM_DIR)-$$spec/Vzx81_machine new-boundary "$(CURDIR)/build/zx81-openrom/zx81-openrom.sym" || exit 1; \
+	done
+	@for spec in 1 ts1000; do \
+		$(ZX81_OPENROM_SIM_DIR)-$$spec/Vzx81_machine sysvar-code || exit 1; \
 	done
 	@$(ZX81_OPENROM_SIM_DIR)-1/Vzx81_machine check & one=$$!; \
 		$(ZX81_OPENROM_SIM_DIR)-ts1000/Vzx81_machine check & ntsc=$$!; \
@@ -2251,6 +2255,12 @@ sim-fes-z80-pin-trace:
 sim-fes-z80: sim-fes-z80-pin-trace
 	$(require_local_sim)
 	$(PYTHON) scripts/sim_fes_z80.py --verilator "$(VERILATOR)"
+
+.PHONY: sim-fes-sh4
+sim-fes-sh4:
+	$(require_local_sim)
+	$(MAKE) -C cores/fes-common/rtl/sh4 test VERILATOR="$(VERILATOR)"
+	$(MAKE) -C cores/fes-common/rtl/holly test VERILATOR="$(VERILATOR)"
 
 # Original RV32I CPU lane and the fes.riscv package built on it.
 .PHONY: sim-fes-riscv build-fes-riscv

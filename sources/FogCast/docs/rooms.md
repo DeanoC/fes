@@ -282,7 +282,9 @@ chains of small rects (see `widgets.nodemap`).
 
 `image.load("assets/x.png") -> img` decodes a pack PNG/JPEG on a background
 goroutine. `image.cover(game_id) -> img` asks the launcher for the catalog
-cover. Handles expose `ready`, `w`, `h`, `err`. Draw nothing until `ready`.
+cover. `image.stdlib("icons/x.png") -> img` synchronously returns a cached handle
+for an embedded stdlib PNG (used by built-in rooms for v1 family icons). Handles
+expose `ready`, `w`, `h`, `err`. Draw nothing until `ready`.
 While a room is open the launcher does not prefetch covers for the hidden
 library grid; grid cover decodes already started when the room opened finish.
 
@@ -294,6 +296,10 @@ library grid; grid cover decodes already started when the room opened finish.
 | `library.platforms(fn(platforms, err))` | `{id, label, game_count, online, launchable, tags}` |
 | `library.collections(fn(collections, err))` | `{id, name}` |
 | `library.game(id, fn(game, err))` | one game. A cached list row is returned immediately. When `variant_count` is greater than one and that row has no `variants`, the call loads the detail row so grouped editions are present. |
+| `library.folders_state(fn(state, err))` | `{libraries, suggestions, scan}` when the launcher provides `FolderScanServices` (host-local launchers). |
+| `library.save_folders(roots, fn(result, err))` | saves `{id, system, root}` rows and returns `{libraries}`; only the embedded `example.setup-folders` room can call it. Settings › Games folders saves through Tenfoot. |
+| `library.start_scan(fn(scan, err))` | starts an async library scan and returns `{generation, running, started_at, completed_at, error, roots, by_system}`. |
+| `library.scan_status(fn(scan, err))` | polls the current or most recent scan status. |
 
 Home-family response conversion runs in batches; the callback still receives
 one complete result. Home and setup reduce its title counts across bounded
@@ -346,7 +352,8 @@ catalog rows the room already cached.
 
 `kind = "action"` is a launcher-internal operation, not a shell command.
 The allowlisted ids are `settings`, `controllers` (Settings › Controllers,
-whose Back returns to the room), the first-run setup moves
+whose Back returns to the room), `games_folders` (Settings › Games folders on
+host-local launchers, returning to the room on close), the first-run setup moves
 `setup_continue`, `setup_back`, `setup_skip`, `setup_finish` and
 `setup_resume`, and the Controllers step's `setup_swap_ab` (Swap A / B on
 the first listed pad, Player 1's when attached) (see Built-in rooms):
@@ -642,6 +649,7 @@ packs still use the same authoring, install, rollback and nested-room APIs.
 | `example.system` | Internal **System setup** template for registered families and their hardware variants, including PC/XT and PC 386. Next system changes family; Variant chooses the model. Entry, edition, media and expansion selections keep exact core/package identities. |
 | `example.welcome` | **First-run setup, step 1** (#1345): what FES is, the six default computer families and what is built in. Continue (`setup_continue`) or Skip setup (`setup_skip`). `destination_panel = "none"`. |
 | `example.setup-controllers` | **First-run setup, step 2** (#980): waits for a pad (Continue with keyboard), then lists each pad with its player, connection, layout, and `Tested` badge (`tested` from `room.pads()`, #1348), lights the shown pad's held buttons, and offers Continue, Swap A / B (`setup_swap_ab`) and Controller settings (`controllers`). Bluetooth pads pair by holding their pairing button; the step says so. |
+| `example.setup-folders` | **First-run setup, step 3** (#1346): shows the five computer families (`zx81`, `spectrum`, `atari-st`, `c64`, `pcxt`) with configured folders or host suggestions, lets `X` skip a family or `Choose folders` (`games_folders`) open Settings › Games folders, saves chosen roots (`library.save_folders`), starts a scan (`library.start_scan`), polls `library.scan_status` (files checked, no percentages), and summarizes game and unrecognised counts. |
 | `example.setup-ready` | **First-run setup, last step**: each family's chip, games and firmware need; Finish (`setup_finish`) or Back (`setup_back`, also B). |
 | `example.hardware` | Internal **Sinclair setup** template with the rear-connector shelf and cassette controls for ZX81, ZX80, TS1000 and TS1500. |
 | `example.coleco-arcade` | Internal Coleco title browser opened from Home. It lists installed `fes.coleco` entries matching the arcade titles and skips titles absent from the library. |

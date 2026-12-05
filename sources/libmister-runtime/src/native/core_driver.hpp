@@ -25,10 +25,13 @@ enum class ProgrammingProfile {
 	snes_mister,
 	nes_mister,
 	pce_mister,
+	megacd_mister,
+	gba_mister,
 	development_contained_v1,
 	// Selected by the DE25-only shared programming-profile row.
 	de25_hps_first_v1,
 	de25_linux_menu_v1,
+	de25_linux_dreamcast_v1,
 	de25_linux_computer_v1,
 	de25_linux_static_computer_v1,
 };
@@ -123,7 +126,7 @@ public:
 	CoreDriverRegistry(CoreDriver* fes_gp,
 		CoreDriver& contained, CoreDriver* de25 = nullptr,
 		NativePlatform platform = NativePlatform::de10_nano,
-		CoreDriver* de25_menu = nullptr, CoreDriver* megadrive = nullptr, CoreDriver* sms = nullptr, CoreDriver* gameboy = nullptr, CoreDriver* snes = nullptr, CoreDriver* nes = nullptr, CoreDriver* pce = nullptr);
+		CoreDriver* de25_menu = nullptr, CoreDriver* megadrive = nullptr, CoreDriver* sms = nullptr, CoreDriver* gameboy = nullptr, CoreDriver* snes = nullptr, CoreDriver* nes = nullptr, CoreDriver* pce = nullptr, CoreDriver* megacd = nullptr, CoreDriver* gba = nullptr, CoreDriver* dreamcast = nullptr);
 	Error Resolve(const CoreDescriptor&, ProgrammingProfile*, CoreDriver**) const;
 	CoreDriver* Resolve(ProgrammingProfile) const;
 
@@ -131,12 +134,15 @@ private:
 	NativePlatform platform_;
 	CoreDriver* de25_;
 	CoreDriver* de25_menu_;
+	CoreDriver* dreamcast_;
 	CoreDriver* megadrive_;
 	CoreDriver* sms_;
 	CoreDriver* gameboy_;
 	CoreDriver* snes_;
 	CoreDriver* nes_;
 	CoreDriver* pce_;
+	CoreDriver* megacd_;
+	CoreDriver* gba_;
 	CoreDriver* fes_gp_;
 	CoreDriver& contained_;
 };
@@ -146,7 +152,8 @@ inline bool IsMisterCartridgeProfile(ProgrammingProfile profile)
 	return profile == ProgrammingProfile::megadrive_mister ||
 		profile == ProgrammingProfile::sms_mister || profile == ProgrammingProfile::gameboy_mister ||
 		profile == ProgrammingProfile::snes_mister || profile == ProgrammingProfile::nes_mister ||
-		profile == ProgrammingProfile::pce_mister;
+		profile == ProgrammingProfile::pce_mister || profile == ProgrammingProfile::megacd_mister ||
+		profile == ProgrammingProfile::gba_mister;
 }
 
 Error ParseProgrammingProfile(const std::string&, ProgrammingProfile*);

@@ -1,4 +1,5 @@
 {
+  "raw_log_archive": "ARCHIVE.md",
   "classification": "Host simulation of the lean P5 AT motherboard, DOS boot and program launch on the original DOSBench image",
   "dut_revision": "ac27c61cee4c6d26257b57c4cc5d9bb61bdf0c9f",
   "clock_hz": 61437908,

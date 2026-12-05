@@ -17,7 +17,7 @@ import (
 
 func (s *Service) launchCoreEntry(parent context.Context, gameID string, snap launchSnapshot) (result protocol.CachedLaunchResponse, resultErr error) {
 	budget := s.uploadTimeout
-	if snap.pceCD != nil {
+	if snap.directCD != nil {
 		budget = max(budget, 5*time.Minute)
 	}
 	ctx, cancel := serviceTimeout(parent, budget)
@@ -55,8 +55,8 @@ func (s *Service) launchCoreEntry(parent context.Context, gameID string, snap la
 		}
 	}()
 	status, err := s.loadCoreLocked(ctx, parent, func(ctx context.Context) (coreLoadSource, error) {
-		if snap.pceCD != nil {
-			entry = *snap.pceCD
+		if snap.directCD != nil {
+			entry = *snap.directCD
 		} else {
 			selected, err := s.CoreEntry(ctx, gameID)
 			if err != nil {
@@ -84,7 +84,7 @@ func (s *Service) launchCoreEntry(parent context.Context, gameID string, snap la
 			return coreLoadSource{}, &protocol.APIError{Code: protocol.CodeBadRequest, Phase: "admission",
 				Message: "a package with a hard disk or a pc386 machine record cannot link a ROM"}
 		}
-		if protocol.RequiresCoreMedia(inspection.Descriptor) && !(inspection.Descriptor.ROM != nil && inspection.Descriptor.ROM.Role == "cartridge") && entry.MediaID == "" && snap.pceCD == nil {
+		if protocol.RequiresCoreMedia(inspection.Descriptor) && !(inspection.Descriptor.ROM != nil && inspection.Descriptor.ROM.Role == "cartridge") && entry.MediaID == "" && snap.directCD == nil {
 			return coreLoadSource{}, &protocol.APIError{Code: protocol.CodeBadRequest, Phase: "admission",
 				Message: "application requires selected library media before launch"}
 		}
@@ -154,7 +154,7 @@ func (s *Service) launchCoreEntry(parent context.Context, gameID string, snap la
 			if entry.MediaRole == protocol.FloppyRole && protocol.DeclaresPcFloppy(inspection.Descriptor) {
 				floppy, err = s.readLaunchFloppy(ctx, entry)
 			} else if protocol.DeclaresAtaDisk(inspection.Descriptor) {
-				hardDisk, err = s.readHardDisk(ctx, entry)
+				hardDisk, err = s.readHardDisk(ctx, entry, protocol.AtaDiskMaxBytesFor(inspection.Descriptor))
 			} else if entry.MediaID != "" {
 				err = protocol.HardDiskRequestError()
 			}
@@ -162,20 +162,22 @@ func (s *Service) launchCoreEntry(parent context.Context, gameID string, snap la
 				return coreLoadSource{}, err
 			}
 			machine := &protocol.LibraryMachineBinding{GameID: entry.GameID}
+			budget := hardDiskActivationBudget
 			if hardDisk != nil {
 				disk := hardDisk.disk
 				machine.Disk = &disk
+				budget = max(budget, HardDiskImportBudget(disk.Size))
 			}
 			if floppy != nil {
 				machine.Floppies = []protocol.StagedFloppy{floppy.floppy}
 			}
-			return coreLoadSource{activationBudget: hardDiskActivationBudget, size: int64(len(data)), body: bytes.NewReader(data),
+			return coreLoadSource{activationBudget: budget, size: int64(len(data)), body: bytes.NewReader(data),
 				entry: &entry, machine: machine, hardDisk: hardDisk, floppy: floppy}, nil
 		}
 		disk := s.pcxtStartDisk(inspection.Descriptor, entry)
-		if snap.pceCD != nil {
+		if snap.directCD != nil {
 			var digest string
-			media, digest, err = s.readPceCD(ctx, entry.GameID)
+			media, digest, err = s.readDirectCD(ctx, entry.GameID)
 			entry.MediaID, entry.MediaRole = digest, "blob"
 		} else {
 			media, err = s.readCoreEntryMedia(ctx, inspection.Descriptor, disk.MediaRole, disk.MediaID)
@@ -197,7 +199,7 @@ func (s *Service) launchCoreEntry(parent context.Context, gameID string, snap la
 				if protocol.DeclaresPcxtMachine(inspection.Descriptor) {
 					machine = &protocol.LibraryMachineBinding{GameID: entry.GameID}
 				}
-				return coreLoadSource{activationBudget: 300 * time.Second, size: int64(len(transport)), body: bytes.NewReader(transport), entry: &entry, initialMedia: initial, machine: machine}, nil
+				return coreLoadSource{activationBudget: 300 * time.Second, size: int64(len(transport)), body: bytes.NewReader(transport), entry: &entry, initialMedia: initial, machine: machine, pcxtFloppy: machine != nil}, nil
 			}
 		}
 		if inspection.Descriptor.Format == 5 {
@@ -248,7 +250,7 @@ func (s *Service) launchCoreEntry(parent context.Context, gameID string, snap la
 		if protocol.DeclaresPcxtMachine(inspection.Descriptor) {
 			machine = &protocol.LibraryMachineBinding{GameID: entry.GameID}
 		}
-		return coreLoadSource{size: int64(len(data)), body: bytes.NewReader(data), entry: &entry, machine: machine}, nil
+		return coreLoadSource{size: int64(len(data)), body: bytes.NewReader(data), entry: &entry, machine: machine, pcxtFloppy: machine != nil}, nil
 	})
 	status = retainImageSHA(status, imageSHA)
 	response := protocol.CachedLaunchResponse{Status: status}
@@ -293,7 +295,8 @@ func (s *Service) launchCoreEntry(parent context.Context, gameID string, snap la
 	}
 	binding := s.libraryDevelopmentMediaBinding(*status.CorePackage)
 	binding.Stream = media.stream
-	if media.stream && (status.CorePackage.CoreID == "mister.megadrive" || status.CorePackage.CoreID == "mister.gameboy" || status.CorePackage.CoreID == "mister.snes" || status.CorePackage.CoreID == "mister.nes" || status.CorePackage.CoreID == "mister.pce") {
+	if media.stream && (status.CorePackage.CoreID == "mister.megadrive" || status.CorePackage.CoreID == "mister.gameboy" || status.CorePackage.CoreID == "mister.snes" || status.CorePackage.CoreID == "mister.nes" || status.CorePackage.CoreID == "mister.pce" || status.CorePackage.CoreID == "mister.megacd" ||
+		(status.CorePackage.CoreID == "mister.gba" && (media.size == protocol.GbaRetailROMBytes || media.size == protocol.GbaFlashROMBytes))) {
 		binding.GameID, binding.BaseMediaID = entry.GameID, entry.MediaID
 	}
 	mediaCtx := ctx
@@ -420,8 +423,11 @@ type coreLoadSource struct {
 	entry             *catalog.CoreEntry
 	// machine binds a pc386 library launch to its game and staged disk;
 	// hardDisk uploads that disk when the kit does not hold it yet.
-	machine  *protocol.LibraryMachineBinding
-	hardDisk *hardDiskSource
+	machine *protocol.LibraryMachineBinding
+	// pcxtFloppy says the machine's unit 0 is the PC/XT floppy rather than
+	// an ATA disk, from the package's declared machine interface.
+	pcxtFloppy bool
+	hardDisk   *hardDiskSource
 	// floppy uploads a floppy entry's disk 1 for its drive.
 	floppy *floppySource
 }

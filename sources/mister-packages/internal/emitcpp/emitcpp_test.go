@@ -170,6 +170,7 @@ func TestGenerateProgrammingProfilesPreservesDiagnosticWithoutABI(t *testing.T) 
 		`"fes-gp-v1", "fes.computer", 1, false`,
 		`"mister-sms-v1", "fes.application", 1, false`,
 		`"mister-pce-v1", "fes.application", 1, false`,
+		`"mister-megacd-v1", "fes.application", 1, false`,
 		`"development-contained-v1", nullptr, 0, true`,
 		`kDe10NanoProgrammingPlatform = "de10_nano"`, `kDe10NanoProgrammingDevice = "5CSEBA6U23I7"`,
 	} {
@@ -183,9 +184,10 @@ func TestGenerateProgrammingProfilesPreservesDiagnosticWithoutABI(t *testing.T) 
 	}
 	source := `#include "programming.hpp"
 using namespace mister::native::generated;
-static_assert(kDe10NanoProgrammingProfilePairCount == 11, "registry rows");
+static_assert(kDe10NanoProgrammingProfilePairCount == 13, "registry rows");
 static_assert(!kDe10NanoProgrammingProfilePairs[7].diagnostic_only, "SNES pair");
-static_assert(kDe10NanoProgrammingProfilePairs[10].diagnostic_only, "diagnostic");
+static_assert(!kDe10NanoProgrammingProfilePairs[10].diagnostic_only, "Sega CD pair");
+static_assert(kDe10NanoProgrammingProfilePairs[12].diagnostic_only, "diagnostic");
 `
 	if err := os.WriteFile(filepath.Join(dir, "test.cpp"), []byte(source), 0600); err != nil {
 		t.Fatal(err)
@@ -271,15 +273,17 @@ func TestRealProgrammingRegistriesCoexist(t *testing.T) {
 	source := `#include "de10_nano.hpp"
 #include "de25_nano.hpp"
 using namespace mister::native::generated;
-static_assert(kDe10NanoProgrammingProfilePairCount == 11, "DE10 profile rows");
-static_assert(kDe25NanoProgrammingProfilePairCount == 4, "DE25 BRAM, MENU, standard and gated static computer rows");
+static_assert(kDe10NanoProgrammingProfilePairCount == 13, "DE10 profile rows");
+static_assert(kDe25NanoProgrammingProfilePairCount == 5, "DE25 BRAM, MENU, Dreamcast, standard and gated static computer rows");
 static_assert(kDe25NanoProgrammingProfilePairs[0].major == 1, "ABI major");
 static_assert(!kDe25NanoProgrammingProfilePairs[0].diagnostic_only, "described core pair");
 static_assert(kDe25NanoProgrammingProfilePairs[1].major == 1, "MENU ABI major");
 static_assert(!kDe25NanoProgrammingProfilePairs[1].diagnostic_only, "described MENU pair");
-static_assert(!kDe25NanoProgrammingProfilePairs[2].diagnostic_only, "standard computer pair");
-static_assert(kDe25NanoProgrammingProfilePairs[3].major == 1, "static computer ABI major");
-static_assert(!kDe25NanoProgrammingProfilePairs[3].diagnostic_only, "static computer pair; runtime feature gate owns enablement");
+static_assert(kDe25NanoProgrammingProfilePairs[2].major == 1, "Dreamcast ABI major");
+static_assert(!kDe25NanoProgrammingProfilePairs[2].diagnostic_only, "explicit Dreamcast WIP pair");
+static_assert(!kDe25NanoProgrammingProfilePairs[3].diagnostic_only, "standard computer pair");
+static_assert(kDe25NanoProgrammingProfilePairs[4].major == 1, "static computer ABI major");
+static_assert(!kDe25NanoProgrammingProfilePairs[4].diagnostic_only, "static computer pair; runtime feature gate owns enablement");
 `
 	if err := os.WriteFile(filepath.Join(dir, "test.cpp"), []byte(source), 0600); err != nil {
 		t.Fatal(err)

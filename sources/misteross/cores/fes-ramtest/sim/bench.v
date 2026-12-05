@@ -156,8 +156,8 @@ module bench (
     // sample time for this rate, to the half clock at or before it. It is
     // fixed here, so a core built for another sample time misses it.
     localparam integer READ_SAMPLE_PS =
-        MHZ == 50 ? 19179 : MHZ == 100 ? 14167 : MHZ == 120 ? 13345 :
-        MHZ == 133 ? 12929 : MHZ == 143 ? 12679 : MHZ == 167 ? 11879 : 0;
+        MHZ == 50 ? 19167 : MHZ == 100 ? 14167 : MHZ == 120 ? 13194 :
+        MHZ == 133 ? 12812 : MHZ == 143 ? 12542 : MHZ == 167 ? 12000 : 0;
     localparam integer BOARD_HALF_CLOCKS = (2 * READ_SAMPLE_PS - CLK_PS) / CLK_PS;
     wire [15:0] board_dq;
     wire board_drive;

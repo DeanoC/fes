@@ -62,6 +62,8 @@ Atari ST is still the only optional recipe (`FES_SKIP_OPTIONAL_CORES`). That fla
 | pc386 | Bring-up | Quartus | Quartus | disk, keys, mouse, HDMI | [README](../sources/misteross/cores/fes-pc386/README.md) |
 | PCP5 (DE25 diagnostic) | Bring-up | — | — | U/V, x87, AT sim | [README](../sources/misteross/cores/fes-pcp5/README.md) |
 | `fes_i386_cpu` | Shared | — | — | — | [design](../sources/misteross/docs/i386-cpu-design.md) |
+| SH-4 / SH7091 | Shared | — | — | — | [README](../sources/misteross/cores/fes-common/rtl/sh4/README.md) |
+| Dreamcast Holly | Shared | — | — | — | [README](../sources/misteross/cores/fes-common/rtl/holly/README.md) |
 | `fes_z80_nmos` / `fes_z80_fast` | Shared | — | — | — | [README](../sources/misteross/cores/fes-common/rtl/z80/README.md) |
 | `cpu6502` | Shared | — | — | — | [README](../sources/misteross/cores/fes-common/rtl/cpu6502/README.md) |
 | `fx68k` | Shared | — | — | — | [README](../sources/misteross/cores/fes-common/rtl/fx68k/README.md) |
@@ -140,7 +142,7 @@ The levels never lower a gate on work being done to a core: a netlist that is no
 
 - **Full checks:** `fes.menu`, splash / idle, `fes.zx81`, `fes.zx80`, `fes.ts1000`, `fes.ts1500`, `fes.c64`, C64 early NTSC, C64 PAL-N, C64C PAL, C64C NTSC, `fes.spectrum`, `fes.spectrum128`, `fes.spectrum-plus3`, `fes.pentagon`, `fes.atari-st`, `fes.pcxt-dos`, `fes.pc386`, PCP5 (DE25 diagnostic)
 - **Reduced checks:** `fes.pong`, `fes.ramtest`, `fes.coleco`, `fes.sms`, `fes.sg1000`, `fes.apple2`, `fes.riscv`
-- **Via consumer checks:** `fes_i386_cpu`, `fes_z80_nmos` / `fes_z80_fast`, `cpu6502`, `fx68k`, TV80, `fes_sdram`
+- **Via consumer checks:** `fes_i386_cpu`, SH-4 / SH7091, Dreamcast Holly, `fes_z80_nmos` / `fes_z80_fast`, `cpu6502`, `fx68k`, TV80, `fes_sdram`
 - **None checks:** C64 NTSC, Atari STE, `cores/pong` simulation
 
 ## Open

@@ -35,6 +35,10 @@ def build_parser(root, doc):
     parser.add_argument("--c64-package", type=Path, help="sealed native C64 archive")
     parser.add_argument("--c64-rom", type=Path, help="36 KiB C64 firmware bundle")
     parser.add_argument("--c64-d64", type=Path, help="optional read-only 35-track D64")
+    parser.add_argument("--c64-network-scope", action="store_true",
+                        help="pair the MAC client with one source-verified C64 control endpoint")
+    parser.add_argument("--paired-ethernet", action="store_true",
+                        help="build the matched C64 PIO launcher MAC0 client; requires --network-dhcp")
     parser.add_argument("--spectrum48-build", type=Path, help="native Spectrum FPGA producer build with its signoff fit")
     parser.add_argument("--spectrum48-package", type=Path, help="sealed native Spectrum companion archive")
     parser.add_argument("--spectrum48-rom", type=Path, help="16 KiB ROM for the native Spectrum companion")
@@ -154,7 +158,7 @@ def parse_and_validate_args(root, require_experiment, doc, argv=None):
             or args.ddr_read or args.menu_present or args.computer_control or args.computer_reload or args.computer_storage_return
             or args.selected_programs or args.tenfoot_serial or args.retain_configuration or args.initial_tape or args.lifecycle_trace
             or args.watchdog_timeout or args.watchdog_clock_hz or args.hdmi_bus is not None or args.hdmi_clock_hz or args.hdmi_addr
-            or args.hdmi_audio or args.network_dhcp or args.network_dhcp_hostname or args.network_sntp_server or args.network_sntp_port
+            or args.hdmi_audio or args.c64_network_scope or args.paired_ethernet or args.network_dhcp or args.network_dhcp_hostname or args.network_sntp_server or args.network_sntp_port
             or args.network_allow_100m or args.network_recover_link_flap or args.agent_port or args.agent_target_id
             or args.agent_allow_unauthenticated or args.agent_mdns or args.agent_instance or args.agent_host or args.agent_ota or args.agent_packages):
         parser.error("--profile, --package-id and --hps-first-project require --board de25-nano")

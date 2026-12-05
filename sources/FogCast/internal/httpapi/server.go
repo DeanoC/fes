@@ -132,6 +132,7 @@ func New(controller Controller, token string, version string, logger *slog.Logge
 		handler = guardUpdateAdmission(handler, token, settings.update)
 	}
 	if settings.kitLease != nil {
+		mux.Handle("POST /v1/session/recording", authenticate(token, nativeCaptureHandler(controller)))
 		registerKitLeaseRoutes(mux, token, settings.kitLease)
 		handler = guardKitLease(handler, token, settings.kitLease)
 	}

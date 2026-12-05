@@ -24,9 +24,6 @@ def sources(output):
     # Select the motherboard without adding a 486 execution engine or read cache.
     swap = board.derived_sources(output)
     selected = {path.name: dest.read_bytes() for path, dest in swap.items()}
-    rtc = sim.CORE / 'rtl/pc386_rtc.sv'
-    swap[rtc] = output / rtc.name
-    selected[rtc.name] = rtc.read_bytes()
     selected = lean.configure(selected)
     selected['pc386_system.sv'] = at_machine.connect(selected['pc386_system.sv'], at_machine.CONNECTION.read_bytes())
     for original, derived in swap.items():
@@ -36,8 +33,12 @@ def sources(output):
     shared = ROOT / 'cores/fes-common/rtl/i386'
     packages = [shared/'fes_i386_pkg.sv', shared/'fes_i386_tlb.sv', *(shared/f'fes_x87_{part}.sv'
                 for part in ('pkg', 'fast', 'slow', 'core', 'round', 'trans_pkg', 'trans_rom', 'trans'))]
-    motherboard = [swap.get(p,p) for p in sim.SYSTEM_RTL if p not in sim.CPU_RTL]
-    return (*packages, *sorted((CORE/'rtl').glob('*.sv')), *motherboard, *board.DE25_RTL, guard)
+    # pcp5_exec.sv imports the memory format type declared in pcp5_fp.sv.
+    fp = CORE/'rtl/pcp5_fp.sv'
+    cpu = (fp, *sorted(path for path in (CORE/'rtl').glob('*.sv') if path != fp))
+    disk = sim.CORE / 'rtl/pc386_disk.sv'
+    motherboard = [swap.get(p,p) for p in sim.SYSTEM_RTL if p not in sim.CPU_RTL and p != disk]
+    return (*packages, *cpu, *motherboard, *board.DE25_RTL, guard)
 
 
 def main():

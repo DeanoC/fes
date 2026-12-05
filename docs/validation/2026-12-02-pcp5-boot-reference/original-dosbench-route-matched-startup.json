@@ -1,4 +1,5 @@
 {
+  "raw_log_archive": "ARCHIVE.md",
   "classification": "Original DOSBench whole-motherboard host simulation of d5cf3bf2db, a 61.438 MHz candidate selected before the x87 operand-handshake change.",
   "dut_revision": "d5cf3bf2db02138259036f6a5563265451c03dab",
   "observer_base_revision": "ac27c61cee4c6d26257b57c4cc5d9bb61bdf0c9f",

@@ -2,14 +2,9 @@
 #include "native/mister_pce_cd.hpp"
 #include "native/diagnostic.hpp"
 #include "native/hardware.hpp"
-#include "native/sha256.hpp"
 
 #include <algorithm>
 #include <array>
-#include <cerrno>
-#include <fcntl.h>
-#include <sys/stat.h>
-#include <unistd.h>
 
 namespace mister {
 namespace native {
@@ -18,28 +13,6 @@ namespace {
 constexpr std::array<std::uint8_t, 8> kHeader{{'F', 'E', 'S', 'P', 'C', 'D', '1', 0}};
 constexpr std::uint16_t kCdReadRequest = 0x34;
 constexpr std::uint16_t kCdSendStatus = 0x35;
-constexpr std::array<std::uint8_t, 8> kRawHeader{{'F', 'E', 'S', 'P', 'C', 'D', '2', 0}};
-constexpr std::uint32_t kRawSectorBytes = 2352;
-constexpr std::uint32_t kMaxLba = 100 * 60 * 75 - 151;
-
-std::uint32_t Little32(const std::uint8_t* p)
-{
-	return std::uint32_t(p[0]) | (std::uint32_t(p[1]) << 8) |
-		(std::uint32_t(p[2]) << 16) | (std::uint32_t(p[3]) << 24);
-}
-
-bool ReadAt(int fd, std::uint8_t* out, std::size_t size, std::uint32_t offset)
-{
-	while (size) {
-		const auto read_count = pread(fd, out, size, offset);
-		if (read_count < 0 && errno == EINTR) continue;
-		if (read_count <= 0) return false;
-		out += read_count;
-		offset += read_count;
-		size -= read_count;
-	}
-	return true;
-}
 
 unsigned Unbcd(unsigned value)
 {
@@ -121,76 +94,29 @@ MisterPceCd::MisterPceCd(Spi& spi, const std::vector<std::uint8_t>& media)
 {
 }
 
-MisterPceCd::MisterPceCd(Spi& spi, std::uint32_t sectors) : sectors_(sectors), spi_(spi) {}
-
-MisterPceCd::~MisterPceCd()
-{
-	if (raw_fd_ >= 0) close(raw_fd_);
-}
+MisterPceCd::MisterPceCd(Spi& spi, std::unique_ptr<RawCdFile> raw)
+	: sectors_(raw->sectors()), tracks_(raw->tracks()), raw_(std::move(raw)), spi_(spi) {}
 
 Error MisterPceCd::OpenRaw(Spi& spi, const std::string& path, std::uint32_t size,
 	const std::string& digest, Clock& clock, std::uint64_t deadline,
 	std::vector<std::uint8_t>* bios, std::unique_ptr<MisterPceCd>* output)
 {
-	const Error invalid{ErrorCode::invalid_request, "invalid PC Engine raw disc", "request"};
-	std::unique_ptr<MisterPceCd> disc;
-	const int fd = open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
-	if (fd < 0) return invalid;
-	struct stat file{};
-	std::array<std::uint8_t, 16> header{};
-	if (fstat(fd, &file) != 0 || !S_ISREG(file.st_mode) || file.st_size != size ||
-		!ReadAt(fd, header.data(), header.size(), 0)) {
-		close(fd);
-		return invalid;
+	std::vector<std::uint8_t> firmware;
+	std::unique_ptr<RawCdFile> raw;
+	auto error = RawCdFile::Open("FESPCD2", kPceCdBiosBytes, path, size,
+		digest, clock, deadline, &firmware, &raw);
+	if (error.ok() && raw) {
+		bios->assign(kHeader.begin(), kHeader.end());
+		bios->insert(bios->end(), firmware.begin(), firmware.end());
+		output->reset(new MisterPceCd(spi, std::move(raw)));
 	}
-	if (!std::equal(kRawHeader.begin(), kRawHeader.end(), header.begin())) {
-		close(fd);
-		return {};
-	}
-	const auto count = Little32(header.data() + 8);
-	const auto sectors = Little32(header.data() + 12);
-	disc.reset(new MisterPceCd(spi, sectors));
-	disc->raw_fd_ = fd;
-	if (!count || count > 99 || !sectors || sectors > kMaxLba || size > kPceCdMaximumBytes)
-		return invalid;
-	const std::uint32_t bios_offset = header.size() + count * 12;
-	disc->raw_offset_ = bios_offset + kPceCdBiosBytes;
-	if (size != disc->raw_offset_ + sectors * kRawSectorBytes)
-		return invalid;
-	for (unsigned i = 0; i < count; ++i) {
-		std::array<std::uint8_t, 12> entry{};
-		if (!ReadAt(fd, entry.data(), entry.size(), header.size() + i * entry.size())) return invalid;
-		const auto gap = Little32(entry.data());
-		const auto start = Little32(entry.data() + 4);
-		const auto mode = Little32(entry.data() + 8);
-		if (gap > start || start >= sectors || mode > 1 ||
-			(i == 0 ? gap != 0 : gap <= disc->tracks_.back().start)) return invalid;
-		disc->tracks_.push_back({gap, start, mode == 1});
-	}
-	bios->resize(kPceCdDiscOffset);
-	std::copy(kHeader.begin(), kHeader.end(), bios->begin());
-	if (!ReadAt(fd, bios->data() + kHeader.size(), kPceCdBiosBytes, bios_offset)) return invalid;
-	// Hash the retained file before starting the BIOS. The agent unlinks
-	// its private staged path after the request and this descriptor remains open.
-	Sha256 hash;
-	std::vector<std::uint8_t> block(128u << 10);
-	for (std::uint32_t offset = 0; offset < size;) {
-		const auto n = std::min<std::size_t>(block.size(), size - offset);
-		if (clock.NowMs() >= deadline)
-			return {ErrorCode::io_failed, "PC Engine CD verification timed out", "request"};
-		if (!ReadAt(fd, block.data(), n, offset)) return invalid;
-		hash.Update(block.data(), n);
-		offset += n;
-	}
-	if (Sha256Hex(hash.Final()) != digest) return invalid;
-	*output = std::move(disc);
-	return {};
+	return error;
 }
 
 std::size_t MisterPceCd::TrackIndex(std::uint32_t lba) const
 {
 	const auto next = std::upper_bound(tracks_.begin(), tracks_.end(), lba,
-		[](std::uint32_t address, const Track& track) { return address < track.pregap; });
+		[](std::uint32_t address, const CdTrack& track) { return address < track.pregap; });
 	return (next - tracks_.begin()) - 1;
 }
 
@@ -207,10 +133,7 @@ bool MisterPceCd::DataRange(std::uint32_t lba, unsigned count) const
 bool MisterPceCd::ReadSector(std::uint32_t lba, bool audio, std::uint8_t* out) const
 {
 	if (lba >= sectors_ || tracks_[TrackIndex(lba)].data == audio) return false;
-	if (raw_fd_ >= 0) {
-		return ReadAt(raw_fd_, out, audio ? kRawSectorBytes : kPceCdSectorBytes,
-			raw_offset_ + lba * kRawSectorBytes + (audio ? 0 : 16));
-	}
+	if (raw_) return raw_->Read(lba, out, audio ? kRawSectorBytes : kPceCdSectorBytes, audio ? 0 : 16);
 	std::copy_n(disc_.data() + std::size_t(lba) * kPceCdSectorBytes, kPceCdSectorBytes, out);
 	return true;
 }
@@ -328,7 +251,7 @@ Error MisterPceCd::ReportSense(std::uint8_t key, std::uint8_t code, std::uint64_
 {
 	remaining_ = 0;
 	status_due_ = ready_for_sector_ = false;
-	if (raw_fd_ >= 0 && (sense_key_ != key || sense_code_ != code)) {
+	if (bool(raw_) && (sense_key_ != key || sense_code_ != code)) {
 		EmitDiagnostic(kDiagnosticLayerFpga, "mister_pce.cd.sense", "info",
 			{DiagnosticInt("key", key), DiagnosticInt("code", code)});
 	}
@@ -363,7 +286,7 @@ Error MisterPceCd::Command(const std::vector<std::uint16_t>& words, std::uint64_
 	const std::uint8_t track = words[2] & 0xff;
 	// Directory and sub-Q calls can repeat at video rate during play.
 	// Sample their activity without serializing every response.
-	const bool frequent_query = raw_fd_ >= 0 && (op == 0xdd || op == 0xde);
+	const bool frequent_query = bool(raw_) && (op == 0xdd || op == 0xde);
 	if (!frequent_query || now >= next_query_trace_) {
 		EmitDiagnostic(kDiagnosticLayerFpga, "mister_pce.cd.command", "info",
 			{DiagnosticInt("opcode", op), DiagnosticInt("argument", arg),
@@ -391,7 +314,7 @@ Error MisterPceCd::Command(const std::vector<std::uint16_t>& words, std::uint64_
 		audio_interrupt_ = false;
 		if (!DataRange(address, count))
 			return ReportSense(5, 0x21, deadline);
-		const auto seek = raw_fd_ >= 0 && !(words[7] & 0x8000) ? SeekTicks(lba_, address) : 0u;
+		const auto seek = bool(raw_) && !(words[7] & 0x8000) ? SeekTicks(lba_, address) : 0u;
 		lba_ = read_start_ = address;
 		remaining_ = count;
 		next_sector_ = now + kReadTickMs + seek * 1000 / 75;
@@ -405,7 +328,7 @@ Error MisterPceCd::Command(const std::vector<std::uint16_t>& words, std::uint64_
 		std::uint32_t address;
 		if (!AudioAddress(words, &address) || address >= sectors_)
 			return ReportSense(5, 0x21, deadline);
-		const std::uint64_t seek = raw_fd_ >= 0 && !(words[7] & 0x8000) ?
+		const std::uint64_t seek = bool(raw_) && !(words[7] & 0x8000) ?
 			std::max(16u, SeekTicks(lba_, address)) : 0u;
 		lba_ = audio_start_ = address;
 		audio_end_ = sectors_;
@@ -500,7 +423,7 @@ Error MisterPceCd::Poll(std::uint64_t now, std::uint64_t deadline)
 			ready_for_sector_ = true;
 			break;
 		default:
-			if (raw_fd_ >= 0)
+			if (bool(raw_))
 				EmitDiagnostic(kDiagnosticLayerFpga, "mister_pce.cd.reset", "info", {});
 			Reset();
 			break;
@@ -514,7 +437,7 @@ Error MisterPceCd::Poll(std::uint64_t now, std::uint64_t deadline)
 		// free. Let the guest drain the last sector before asserting
 		// status, with a bound for raw guests already waiting for it.
 		const bool drained = ready_for_sector_;
-		if (!drained && (raw_fd_ < 0 || now < next_sector_ + kFinalSectorWaitMs)) return {};
+		if (!drained && (!raw_ || now < next_sector_ + kFinalSectorWaitMs)) return {};
 		status_due_ = ready_for_sector_ = false;
 		EmitDiagnostic(kDiagnosticLayerFpga, "mister_pce.cd.read_complete", "info",
 			{DiagnosticInt("start_lba", read_start_), DiagnosticInt("next_lba", lba_),
@@ -524,10 +447,10 @@ Error MisterPceCd::Poll(std::uint64_t now, std::uint64_t deadline)
 	// The SCSI FIFO holds two data sectors. With one sector left,
 	// sending it after a bounded wait is safe even if the previous
 	// sector is still queued and its drain notification never arrived.
-	const bool queue_final_sector = raw_fd_ >= 0 && remaining_ == 1 &&
+	const bool queue_final_sector = bool(raw_) && remaining_ == 1 &&
 		now >= next_sector_ + kFinalSectorWaitMs;
 	if (!ready_for_sector_ && !queue_final_sector) {
-		if (raw_fd_ >= 0 && !logged_read_wait_ && now > next_sector_ + 300) {
+		if (bool(raw_) && !logged_read_wait_ && now > next_sector_ + 300) {
 			logged_read_wait_ = true;
 			EmitDiagnostic(kDiagnosticLayerFpga, "mister_pce.cd.waiting_for_drain", "info",
 				{DiagnosticInt("next_lba", lba_), DiagnosticInt("remaining", remaining_),
@@ -537,7 +460,7 @@ Error MisterPceCd::Poll(std::uint64_t now, std::uint64_t deadline)
 	}
 	// Normal raw reads follow the stock drive's one sector per ready
 	// request. Keep the two-sector burst for the cooked boot diagnostic.
-	const unsigned sectors = raw_fd_ >= 0 ? 1u : std::min(remaining_, 2u);
+	const unsigned sectors = bool(raw_) ? 1u : std::min(remaining_, 2u);
 	std::array<std::uint8_t, 2 * kPceCdSectorBytes> data{};
 	for (unsigned i = 0; i < sectors; ++i) {
 		if (!ReadSector(lba_ + i, false, data.data() + i * kPceCdSectorBytes))
@@ -545,7 +468,7 @@ Error MisterPceCd::Poll(std::uint64_t now, std::uint64_t deadline)
 	}
 	error = SendData(data.data(), sectors * kPceCdSectorBytes, deadline);
 	if (!error.ok()) return error;
-	if (raw_fd_ < 0 || lba_ == read_start_ || remaining_ == sectors) {
+	if (!raw_ || lba_ == read_start_ || remaining_ == sectors) {
 		EmitDiagnostic(kDiagnosticLayerFpga, "mister_pce.cd.read_data", "info",
 			{DiagnosticInt("lba", lba_), DiagnosticInt("sectors", sectors)});
 	}

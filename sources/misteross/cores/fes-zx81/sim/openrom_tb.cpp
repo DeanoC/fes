@@ -7,6 +7,8 @@
 //                                    (PAL, or NTSC on the TS1000 build)
 //   Vzx81_machine new-boundary SYMBOLS  observe NEW stopping the frame engine
 //   Vzx81_machine load TAPE.p        LOAD a tape and print its listing
+//   Vzx81_machine sysvar-code        LOAD and autostart code kept in the system
+//                                    variables (1 or 2 KiB)
 //   Vzx81_machine shot OUT.pgm KEYS [FRAMES]  type KEYS, wait, save the picture
 #include "Vzx81_machine.h"
 #include "verilated.h"
@@ -279,7 +281,7 @@ void shift_image_pointers(std::vector<uint8_t> &image, uint16_t at, uint16_t old
                           unsigned amount) {
     static constexpr uint16_t pointers[] = {
         0x400c, 0x400e, 0x4010, 0x4012, 0x4014, 0x4016,
-        0x4018, 0x401a, 0x401c, 0x4029, 0x407b};
+        0x4018, 0x401a, 0x401c, 0x4029};
     for (uint16_t address : pointers) {
         const uint16_t value = image_word(image, address);
         if (value >= at && (value <= old_end || value == uint16_t(old_end + 1)))
@@ -405,13 +407,67 @@ std::string row_text(Machine &m, int row) {
     return s;
 }
 
+// A 1K program that keeps its code in the system variables, as some 1K
+// titles do, with the tricks they use: VERSN is not 0; NXTLIN autostarts a
+// "line" at VERSN itself, whose text runs over D_FILE..E_LINE: RAND USR 0
+// with the hidden number's last two bytes being E_LINE (it rounds to the
+// printer buffer). D_FILE is therefore not a display file until that code
+// sets it, so no row may be drawn before the line runs. The code then
+// checks FRAMES counted one frame sync, and runs on through MEMBOT, SPARE2
+// and SPARE1/DF_SZ: bytes the Sinclair ROM leaves alone from LOAD to USR.
+// It shows OK and stops; any of those bytes rewritten, or another frame,
+// and it hangs or crashes before that.
+std::vector<uint8_t> sysvar_code_image() {
+    constexpr uint16_t display = kProgram;            // collapsed: NL, " ", " ", NL, 23 NL
+    constexpr uint16_t eline = display + 27;
+    std::vector<uint8_t> image(eline - kTapeBase, 0);
+    auto put = [&](uint16_t address, std::initializer_list<uint8_t> bytes) {
+        for (uint8_t b : bytes) image.at(address++ - kTapeBase) = b;
+    };
+    put(0x4009, {0x26, 0x00, 0x00, 0x00,                // line $2600, length (E_PPC, D_FILE low)
+                 0xf9, 0xd4, 0x1c, 0x7e,                // RAND USR 0, number:
+                 0x8f, 0x00, 0x78, eline & 0xff, eline >> 8});  // $403C + E_LINE / 2^17
+    put(0x4016, {0x00, 0x00});                          // CH_ADD
+    put(0x4021, {0x18, 0xfe});                          // SPARE1, DF_SZ: JR $ (done)
+    put(0x4025, {0xff, 0xff, 0x00, 55});                // LAST_K, DB_ST, MARGIN
+    put(0x4029, {0x09, 0x40});                          // NXTLIN = VERSN
+    put(0x4034, {0x50, 0xc0});                          // FRAMES
+    put(0x403b, {0x40});                                // CDFLAG: SLOW
+    put(0x403c, {0x21, display & 0xff, display >> 8,    // PRBUFF: LD HL,display
+                 0x22, 0x0c, 0x40,                      // LD (D_FILE),HL
+                 0x3a, 0x34, 0x40,                      // LD A,(FRAMES)
+                 0xfe, 0x4f,                            // CP $4F: one sync since LOAD
+                 0x20, 0xfe,                            // JR NZ,$
+                 0xc3, 0x5d, 0x40});                    // JP MEMBOT
+    put(0x405d, {0x2a, 0x0c, 0x40,                      // MEMBOT: LD HL,(D_FILE)
+                 0x23, 0x36, 0x34,                      // INC HL; LD (HL),"O"
+                 0x23, 0x36, 0x30,                      // INC HL; LD (HL),"K"
+                 0xc3, 0x7b, 0x40});                    // JP SPARE2
+    put(0x407b, {0x18, 0xa4});                          // SPARE2: JR SPARE1
+    put(display, {0x76, 0x00, 0x00, 0x76});
+    for (uint16_t a = display + 4; a != eline; ++a) put(a, {0x76});
+    return image;
+}
+
+void test_sysvar_code_autostart(Machine &m) {
+    load_image(m, sysvar_code_image());
+    m.run_frames(20);
+    if (row_text(m, 0) != "OK")
+        std::cerr << "sysvar code: row0='" << row_text(m, 0) << "' D_FILE=" << std::hex
+                  << m.word(0x400c) << " FRAMES=" << m.word(0x4034) << " pc=" << m.dut.cpu_addr
+                  << std::dec << '\n';
+    require(row_text(m, 0) == "OK",
+            "a program running code from its system variables did not autostart intact");
+    std::cout << "LOAD autostarts code kept in VERSN, PRBUFF, MEMBOT, SPARE2 and SPARE1\n";
+}
+
 void test_low_memory_report(Machine &m) {
     require(m.word(0x4004) == 0x4400, "low-memory test needs the 1 KiB ZX81 profile");
     m.acknowledge_keys = true;
     type(m, "A NL");
     type(m, "1 0 E A NL");
     type(m, "2 0 D A SHIFT+I 1 0 0 SHIFT+O NL");
-    const int free_before = int(m.word(0x4004) - 4) - int(m.word(0x407b));
+    const int free_before = int(m.word(0x4004) - 4) - int(m.word(0x401a));
     require(free_before > 100, "low-memory fixture has insufficient base room");
     const unsigned extra = unsigned(free_before - 73);
     auto low_memory_tape = grow_first_rem_line(m, extra, true);
@@ -425,7 +481,7 @@ void test_low_memory_report(Machine &m) {
     if (row_text(m, 23) != "4/20")
         std::cerr << "low-memory report row23='" << row_text(m, 23)
                   << "' ERR_NR=" << unsigned(m.peek(0x4000))
-                  << " WORKSP=" << std::hex << m.word(0x407b)
+                  << " STKBOT=" << std::hex << m.word(0x401a)
                   << " STKEND=" << m.word(0x401c) << std::dec << '\n';
     require(row_text(m, 23) == "4/20",
             "1 KiB out-of-memory report did not return as 4/20");
@@ -452,10 +508,10 @@ void test_loaded_input_key(Machine &m) {
     while (m.dut.tape_busy && m.ticks < tape_deadline) m.tick();
     require(!m.dut.tape_busy, "autorun tape did not finish while NEWLINE was held");
     m.run_frames(6);             // keep NEWLINE down for about 120 ms after LOAD
-    const bool waiting_for_input = (m.peek(0x4021) & 0x02) != 0;
+    const bool waiting_for_input = (m.peek(0x401e) & 0x02) != 0;
     if (!waiting_for_input)
         std::cerr << "LOAD autorun state: report='" << row_text(m, 23)
-                  << "' input=" << ((m.peek(0x4021) & 0x02) != 0)
+                  << "' input=" << ((m.peek(0x401e) & 0x02) != 0)
                   << " ERR_NR=" << unsigned(m.peek(0x4000))
                   << " PPC=" << m.word(0x4007)
                   << " NXTLIN=" << m.word(0x4029)
@@ -466,7 +522,7 @@ void test_loaded_input_key(Machine &m) {
     m.dut.keyboard = 0xffffffffffull;
     require(waiting_for_input, "LOAD treated its held NEWLINE as INPUT data");
     m.run_frames(8);
-    require((m.peek(0x4021) & 0x02) != 0 && row_text(m, 23) != "C/10",
+    require((m.peek(0x401e) & 0x02) != 0 && row_text(m, 23) != "C/10",
             "held NEWLINE ended the autorun INPUT before debounce");
     std::cout << "LOAD autorun: held NEWLINE stayed out of INPUT\n";
 }
@@ -997,6 +1053,11 @@ int main(int argc, char **argv) {
         test_quote_graphics(m);
         return 0;
     }
+    if (mode == "sysvar-code") {
+        require(m.word(0x4004) < 0x4d00, "sysvar-code needs a collapsed (1 or 2 KiB) display");
+        test_sysvar_code_autostart(m);
+        return 0;
+    }
     if (mode == "lowmem") {
         test_low_memory_report(m);
         return 0;
@@ -1012,7 +1073,7 @@ int main(int argc, char **argv) {
         test_overlong_edit_line(m);
         return 0;
     }
-    require(mode == "check", "usage: geometry | check | new-boundary SYMBOLS | load TAPE.p | lowmem | pause | printmem | cont | regress | overlong | shot OUT.pgm KEYS");
+    require(mode == "check", "usage: geometry | check | new-boundary SYMBOLS | load TAPE.p | sysvar-code | lowmem | pause | printmem | cont | regress | overlong | shot OUT.pgm KEYS");
 
     // Boot: the same frame and picture position as the Sinclair ROM on this
     // core. PAL: 310 lines, the K cursor's cell at lines 243-250, pixels
@@ -1090,7 +1151,7 @@ int main(int argc, char **argv) {
                   << " VARS=" << m.word(0x4010)
                   << " S_POSN=" << m.word(0x4039)
                   << " DF_SZ=" << unsigned(m.peek(0x4022))
-                  << " OFLAGS=" << unsigned(m.peek(0x4021))
+                  << " OFLAGS=" << unsigned(m.peek(0x401e))
                   << " DF_CC=" << m.word(0x4037) << std::dec << '\n';
         std::cerr << "display bytes:";
         const uint16_t dfile = m.word(0x400c), vars = m.word(0x4010);

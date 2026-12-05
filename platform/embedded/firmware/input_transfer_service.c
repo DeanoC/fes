@@ -180,9 +180,50 @@ int fes_nano_sdm_transfer_control_finish(int status,unsigned words)
     fes_nano_sdm_source_control_ready(&captured,0)!=1 || !completed())return stop(-13);
  control_pending=0;return 0;
 }
+#ifdef FES_NANO_TRNG_AFTER_MENU
+/* The MAC QUERY caller holds the platform lock. This slot owns one synchronous
+ * FCS reply after MENU configuration. It cannot acknowledge any FPGA work. */
+static unsigned entropy_pending, entropy_seen, entropy_capacity;
+
+static int entropy_window(void)
+{
+ return !prepare_active && !control_pending && control_header_seen==1 &&
+        source_release_attempted==source_released && completion_record();
+}
+
+int fes_nano_sdm_entropy_begin(unsigned capacity)
+{
+ if(entropy_pending || !entropy_window() || !fes_nano_sdm_control_mailbox_idle())
+  return stop(-13);
+ entropy_capacity=capacity;
+ entropy_seen=0;
+ entropy_pending=1;
+ return 0;
+}
+
+int fes_nano_sdm_entropy_finish(unsigned submitted)
+{
+ if(!entropy_pending || entropy_seen!=submitted || !entropy_window())
+  return stop(-13);
+ entropy_pending=0;
+ return 0;
+}
+#endif
+
 int fes_nano_sdm_transfer_peek_header(uint32_t header)
 {
  if(service_error)return service_error;
+#ifdef FES_NANO_TRNG_AFTER_MENU
+ if(entropy_pending){
+  /* ATF client 1, reserved job 14, both reserved bits clear. Leave all
+   * eleven SDM status bits intact for the FCS caller, including denials. */
+  if(entropy_seen || !entropy_window() ||
+     (header & UINT32_C(0xff800800))!=UINT32_C(0x1e000000) ||
+     ((header>>12)&0x7ffU)>entropy_capacity)return stop(-13);
+  entropy_seen=1;
+  return 0;
+ }
+#endif
  if(control_pending){
   if(control_header_seen || header!=NANO_SDM_CONTROL_HEADER || !completed() ||
      fes_nano_sdm_source_control_ready(&captured,0)!=1 || !completed())return stop(-13);

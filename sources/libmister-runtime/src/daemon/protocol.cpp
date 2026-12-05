@@ -28,6 +28,28 @@ using detail::ReadMenuRects;
 using detail::ReadMenuSpans;
 using detail::StringMember;
 
+Error ParseDreamcastLoad(const json::Value& root, Request* parsed)
+{
+	Error error;
+	const char* const fields[] = {"protocol", "operation", "package_path", "package_id",
+		"bios_path", "gdi_path", "flash_path"};
+	if (!HasOnly(root, fields, 7, &error)) return error;
+	const std::string *path = nullptr, *id = nullptr, *bios = nullptr, *gdi = nullptr, *flash = nullptr;
+	if (!StringMember(root, "package_path", &path, &error) ||
+		!StringMember(root, "package_id", &id, &error) ||
+		!StringMember(root, "bios_path", &bios, &error) ||
+		!StringMember(root, "gdi_path", &gdi, &error) ||
+		(Find(root, "flash_path") && !StringMember(root, "flash_path", &flash, &error)))
+		return error;
+	if (!Path(*path) || !PackageID(*id) || !Path(*bios) || !Path(*gdi) || (flash && !Path(*flash)))
+		return Invalid("invalid local Dreamcast launch request");
+	parsed->operation = Operation::load_dreamcast_core;
+	parsed->package_path = *path;
+	parsed->package_id = *id;
+	parsed->dreamcast = {*bios, *gdi, flash ? *flash : ""};
+	return {};
+}
+
 Error ParseConfigureMenu(const json::Value& root, Request* parsed)
 {
 	Error error;
@@ -123,6 +145,7 @@ Error ParseSimpleLifecycle(const json::Value& root, const std::string& operation
 	if (!HasOnly(root, fields, 2, &error)) return error;
 	parsed->operation = Operation::status;
 	if (operation == "stop") parsed->operation = Operation::stop;
+	if (operation == "stop_dreamcast") parsed->operation = Operation::stop_dreamcast;
 	if (operation == "recover_idle") parsed->operation = Operation::recover_idle;
 	return {};
 }
@@ -496,8 +519,47 @@ Error ParseClearMedia(const json::Value& root, Request* parsed)
 	return {};
 }
 
+Error ParseNativeCapture(const json::Value& root, NativeCaptureAction action, Request* parsed)
+{
+	const bool start = action == NativeCaptureAction::start;
+	const char* const fields[] = {"protocol", "operation", "capture_id", "package_id", "core_generation", "runtime_instance",
+		"address", "port", "ticket"};
+	Error error;
+	const std::string *id, *package, *instance;
+	auto& capture = parsed->capture;
+	if (!HasOnly(root, fields, start ? 9 : 6, &error) ||
+		!StringMember(root, "capture_id", &id, &error) || !StringMember(root, "package_id", &package, &error) ||
+		!StringMember(root, "runtime_instance", &instance, &error))
+		return error;
+	if (!HexID32(*instance) || !PackageID(*id) || !PackageID(*package) ||
+		!Generation(Find(root, "core_generation"), &capture.generation))
+		return Invalid("invalid native capture binding");
+	if (start) {
+		const std::string *address, *ticket;
+		if (!StringMember(root, "address", &address, &error) || !StringMember(root, "ticket", &ticket, &error))
+			return error;
+		const auto* port = Find(root, "port");
+		if (!PackageID(*ticket) || !port || port->type != json::Type::integer ||
+			port->integer_value < 1 || port->integer_value > 65535)
+			return Invalid("invalid native capture endpoint");
+		capture.address = *address;
+		capture.ticket = *ticket;
+		capture.port = static_cast<std::uint16_t>(port->integer_value);
+	}
+	capture.instance = *instance;
+	capture.id = *id;
+	capture.package_id = *package;
+	capture.action = action;
+	parsed->operation = Operation::native_capture;
+	return {};
+}
+
 Error ParseProtocol2Operation(const json::Value& root, const std::string& operation, Request* parsed)
 {
+	if (operation == "native_capture_start") return ParseNativeCapture(root, NativeCaptureAction::start, parsed);
+	if (operation == "native_capture_status") return ParseNativeCapture(root, NativeCaptureAction::status, parsed);
+	if (operation == "native_capture_stop") return ParseNativeCapture(root, NativeCaptureAction::stop, parsed);
+	if (operation == "native_capture_abort") return ParseNativeCapture(root, NativeCaptureAction::abort, parsed);
 	if (operation == "configure_menu")
 		return ParseConfigureMenu(root, parsed);
 	if (operation == "session_display")
@@ -506,7 +568,7 @@ Error ParseProtocol2Operation(const json::Value& root, const std::string& operat
 		return ParseMenuFrameRequest(root, operation, parsed);
 	if (operation == "menu_frame_commit")
 		return ParseMenuFrameCommit(root, parsed);
-	if (operation == "status" || operation == "stop" || operation == "recover_idle")
+	if (operation == "status" || operation == "stop" || operation == "stop_dreamcast" || operation == "recover_idle")
 		return ParseSimpleLifecycle(root, operation, parsed);
 	if (operation == "load_parts_core" || operation == "load_parts_library_core" ||
 		operation == "inspect_parts_core")
@@ -519,6 +581,7 @@ Error ParseProtocol2Operation(const json::Value& root, const std::string& operat
 	if (operation == "load_initialized_core" || operation == "load_initialized_library_core" ||
 		operation == "load_initialized_composed_core")
 		return detail::ParseInitializedCoreRequest(root, operation, parsed);
+	if (operation == "load_dreamcast_core") return ParseDreamcastLoad(root, parsed);
 	if (operation == "inspect_core" || operation == "load_core")
 		return detail::ParseInspectOrLoadCoreRequest(root, operation, parsed);
 	if (operation == "load_library_core" || operation == "inspect_core_data" ||

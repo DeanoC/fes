@@ -200,7 +200,8 @@ func heroDestinationCopy(snap Snapshot) heroCopy {
 		case d.Confirm() == rooms.ConfirmWait:
 			c.Explain = ""
 		default:
-			c.Primary, c.Filled = "Open", true
+			c.Primary = "Open"
+			c.Filled = d.Availability == rooms.AvailReady || d.FamilyNeeds == "firmware"
 			c.Secondary = "Details"
 		}
 		if snap.Room.HeroDetail {
@@ -386,6 +387,17 @@ func heroStatePill(dev gfx.Device, labels map[string]gpuTexture, used map[string
 	return statePill(dev, labels, used, x, y, state, heroPill)
 }
 
+func statePillWidth(state string, st pillStyle) int {
+	if state == "" {
+		return 0
+	}
+	lead := st.px * 7 / 10
+	if state == heroStateUnavailable {
+		lead = st.px * 6 / 5
+	}
+	return gfx.MeasureTextWeight(state, st.px, gfx.WeightBold) + lead + st.px*7/10
+}
+
 func statePill(dev gfx.Device, labels map[string]gpuTexture, used map[string]struct{}, x, y int, state string, st pillStyle) (int, int) {
 	th := gfx.TextHeightWeight(st.px, gfx.WeightBold)
 	h := th + st.px/2
@@ -393,7 +405,7 @@ func statePill(dev gfx.Device, labels map[string]gpuTexture, used map[string]str
 	if state == heroStateUnavailable {
 		lead = st.px * 6 / 5
 	}
-	w := gfx.MeasureTextWeight(state, st.px, gfx.WeightBold) + lead + st.px*7/10
+	w := statePillWidth(state, st)
 	fg := st.text
 	switch state {
 	case heroStateReady:
@@ -442,15 +454,18 @@ func heroButtonRects(snap Snapshot, pane rectI) (primary, secondary rectI) {
 	return primary, secondary
 }
 
-// heroPlan fits the text column above the buttons. Long titles and
-// explanations shrink before anything can run into an action.
+// heroPlan fits the text column above the buttons. Long titles, headlines,
+// and explanations shrink before anything can run into an action.
 type heroPlan struct {
-	kicker       bool
-	statusGap    int
-	titleLines   []string
-	explainLines []string
-	details      []string
-	ack          bool
+	kicker        bool
+	statusGap     int
+	titleLines    []string
+	headlineBelow bool
+	headlinePx    int
+	headlineLines []string
+	explainLines  []string
+	details       []string
+	ack           bool
 }
 
 func lineStep(size int, w gfx.Weight) int { return gfx.TextHeightWeight(size, w) + size/6 }
@@ -469,16 +484,33 @@ func planHero(c heroCopy, w, avail int) heroPlan {
 	if c.Meta != "" {
 		fixed += gfx.TextHeight(heroMetaPx)
 	}
-	if c.State != "" || c.Headline != "" {
-		fixed += max(gfx.TextHeight(heroLinePx), gfx.TextHeightWeight(heroStatePx, gfx.WeightBold)+10) + 8
-	}
 	p := heroPlan{
 		statusGap:    statusGap,
+		headlinePx:   heroLinePx,
 		titleLines:   gfx.WrapTextWeight(c.Title, heroTitlePx, w, 2, gfx.WeightBold),
 		explainLines: gfx.WrapTextWeight(c.Explain, heroExplainPx, w, 2, gfx.WeightRegular),
 		details:      c.Details,
 		ack:          c.Ack != "",
 		kicker:       c.Kicker != "",
+	}
+	if c.Headline != "" {
+		besideW := w
+		if c.State != "" {
+			besideW = w - statePillWidth(c.State, heroPill) - 14
+		}
+		switch {
+		case besideW > 0 && gfx.MeasureText(c.Headline, heroLinePx) <= besideW:
+			p.headlinePx = heroLinePx
+		case besideW > 0 && gfx.MeasureText(c.Headline, heroExplainPx) <= besideW:
+			p.headlinePx = heroExplainPx
+		default:
+			p.headlineBelow = true
+			p.headlinePx = heroExplainPx
+			p.headlineLines = gfx.WrapTextWeight(c.Headline, heroExplainPx, w, 2, gfx.WeightRegular)
+		}
+	}
+	if c.State != "" || (c.Headline != "" && !p.headlineBelow) {
+		fixed += max(gfx.TextHeight(heroLinePx), gfx.TextHeightWeight(heroStatePx, gfx.WeightBold)+10) + 8
 	}
 	need := func() int {
 		h := fixed
@@ -486,6 +518,9 @@ func planHero(c heroCopy, w, avail int) heroPlan {
 			h += kickerH
 		}
 		h += len(p.titleLines) * lineStep(heroTitlePx, gfx.WeightBold)
+		if p.headlineBelow {
+			h += len(p.headlineLines) * lineStep(p.headlinePx, gfx.WeightRegular)
+		}
 		h += (len(p.explainLines) + len(p.details)) * lineStep(heroExplainPx, gfx.WeightRegular)
 		if p.ack {
 			h += lineStep(heroExplainPx, gfx.WeightBold) + 4
@@ -506,6 +541,9 @@ func planHero(c heroCopy, w, avail int) heroPlan {
 	trimHeroDetails(&p, need, avail, true)
 	if need() > avail {
 		p.explainLines = nil
+	}
+	if need() > avail && p.headlineBelow && len(p.headlineLines) > 1 {
+		p.headlineLines = p.headlineLines[:1]
 	}
 	trimHeroDetails(&p, need, avail, false)
 	return p
@@ -570,7 +608,7 @@ func drawHeroDestination(dev gfx.Device, snap Snapshot, pane rectI, labels map[s
 		cursor += heroLine(dev, labels, used, x, cursor, w, heroMetaPx, false, heroSecondary, c.Meta)
 	}
 	cursor += plan.statusGap
-	if c.State != "" || c.Headline != "" {
+	if c.State != "" || (c.Headline != "" && !plan.headlineBelow) {
 		lineX := x
 		rowH := gfx.TextHeight(heroLinePx)
 		if c.State != "" {
@@ -578,9 +616,17 @@ func drawHeroDestination(dev gfx.Device, snap Snapshot, pane rectI, labels map[s
 			lineX += pw + 14
 			rowH = max(rowH, ph)
 		}
-		lineY := cursor + (rowH-gfx.TextHeight(heroLinePx))/2
-		heroLine(dev, labels, used, lineX, lineY, x+w-lineX, heroLinePx, false, heroText, c.Headline)
+		if c.Headline != "" && !plan.headlineBelow {
+			lineY := cursor + (rowH-gfx.TextHeight(plan.headlinePx))/2
+			heroLine(dev, labels, used, lineX, lineY, x+w-lineX, plan.headlinePx, false, heroText, c.Headline)
+		}
 		cursor += rowH + 8
+	}
+	if plan.headlineBelow {
+		for _, line := range plan.headlineLines {
+			heroLine(dev, labels, used, x, cursor, w, plan.headlinePx, false, heroText, line)
+			cursor += lineStep(plan.headlinePx, gfx.WeightRegular)
+		}
 	}
 	for _, line := range append(append([]string{}, plan.explainLines...), plan.details...) {
 		heroLine(dev, labels, used, x, cursor, w, heroExplainPx, false, heroSecondary, line)

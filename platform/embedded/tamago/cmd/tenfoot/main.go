@@ -6,6 +6,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/netip"
@@ -13,7 +14,7 @@ import (
 	"runtime"
 	"time"
 
-	"errors"
+	"github.com/DeanoC/FogCast/kitlease"
 	"github.com/DeanoC/FogCast/targethttp"
 	"github.com/DeanoC/FogCast/ui/gfx"
 	"github.com/DeanoC/FogCast/ui/tenfoot"
@@ -49,6 +50,14 @@ type bootConfig struct {
 	HDMIClockHz   uint64 `json:"hdmi_clock_hz"`
 	HDMIAddr      uint8  `json:"hdmi_addr"`
 	HDMIAudio     bool   `json:"hdmi_audio"`
+}
+
+// This Tenfoot frontend runs games on its configured remote host. It never
+// acquires a local execution lease, even while its own HTTP server is up.
+type remoteFrontendLease struct{}
+
+func (remoteFrontendLease) Status() kitlease.Status {
+	return kitlease.Status{State: "blocked", Reason: "this frontend only runs remote sessions"}
 }
 
 type observedTransport struct{ base http.RoundTripper }
@@ -492,6 +501,11 @@ func run() (result error) {
 			MDNSHost:             config.AgentHost,
 			Controller:           agentCtrl,
 			Packages:             pkgStore,
+			KitLease:             remoteFrontendLease{},
+			// Package installs and selections are authenticated target API writes.
+			// Keep the observation-only surface when packages are disabled, but
+			// expose those writes when the package store is explicitly enabled.
+			ReadOnly:             !config.AgentPackages,
 			OTA:                  otaMgr,
 			HDMI:                 hdmiCtrl,
 			Storage:              diskMetrics,

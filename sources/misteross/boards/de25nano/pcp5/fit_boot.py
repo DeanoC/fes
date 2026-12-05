@@ -38,7 +38,6 @@ def boot_netlist(sources, files, model, unused_cpu, *, connect, bus, core, lean_
     files = files.copy()
     del files[pc.DX_READ_CACHE]
     files["pc386_system.sv"], _ = derive.retarget_system(sources[pc.MISTEROSS + "cores/fes-pc386/rtl/pc386_system.sv"])
-    files["pc386_rtc.sv"] = sources[pc.MISTEROSS + "cores/fes-pc386/rtl/pc386_rtc.sv"]
     files = lean_configure(files)
     files["pc386_system.sv"] = connect(files["pc386_system.sv"], bus)
     if mailboxes is not None:

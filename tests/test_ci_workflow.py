@@ -152,6 +152,7 @@ class ParentWorkflowTests(unittest.TestCase):
                      "needs.pcxt-com.result == 'success'", "ref: ${{ github.sha }}",
                      "environment: pcxt-nightly-main", 'cancel-in-progress: false', '--sha "$GITHUB_SHA"'):
             self.assertIn(text, job)
+        self.assertLess(job.index('run: rm -rf -- qualification'), job.index('path: qualification'))
         workflow = (root / 'check.yml').read_text()
         for text in ("needs.plan.outputs.sim_tier == 'full'", "needs.fpga-simulation.result == 'success'",
                      "needs.fpga-producer.result == 'success'"):

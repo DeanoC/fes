@@ -170,6 +170,9 @@ func validMediaUnits(response Protocol2Response) bool {
 		if unit.Interface == protocol.Zx81TapeInterface() && int64(unit.MaxBytes) != protocol.Zx81TapeMaxBytesFor(active.Descriptor) {
 			return false
 		}
+		if unit.Interface == protocol.AtaDiskInterface() && int64(unit.MaxBytes) != protocol.AtaDiskMaxBytesFor(active.Descriptor) {
+			return false
+		}
 		if unit.Interface == protocol.PcxtFloppyInterface() && active.Descriptor.ABI.Minor < protocol.ComputerExtendedMinor {
 			return false
 		}
@@ -333,6 +336,14 @@ func validActivePackage(active Protocol2ActivePackage, capabilities Protocol2Cap
 		return false
 	}
 	switch active.Descriptor.Target.ProgrammingProfile {
+	case "mister-gba-v1":
+		return active.Observed.ABI == nil && active.Descriptor.Target.Platform == "de10_nano" &&
+			active.Descriptor.Core.ID == "mister.gba" && active.Descriptor.Payload.Size == 4283264 &&
+			active.Descriptor.Payload.SHA256 == "401d070cc9c0076998fbc66acd5cb7b0c1178ded573bc44b4c35b76a00181820"
+	case protocol.MegaCDProfile:
+		return active.Observed.ABI == nil && active.Descriptor.Target.Platform == "de10_nano" &&
+			active.Descriptor.Core.ID == "mister.megacd" && active.Descriptor.Payload.Size == 4185148 &&
+			active.Descriptor.Payload.SHA256 == "520967fd70297bc05a440e82ef2fbe5e079ba4be7a69aae109e9e72e0029d15c"
 	case "mister-pce-v1":
 		return active.Observed.ABI == nil && active.Descriptor.Target.Platform == "de10_nano" &&
 			active.Descriptor.Core.ID == "mister.pce" && active.Descriptor.Payload.Size == 4226552 &&
@@ -359,6 +370,12 @@ func validActivePackage(active Protocol2ActivePackage, capabilities Protocol2Cap
 			active.Descriptor.Payload.SHA256 == "0cd43ea2c96e726999f04924713ca090ae73829f3ab08109c6b552cebeba0839"
 	case "fes-gp-v1":
 		if active.Observed.ABI == nil {
+			return false
+		}
+	case "de25-linux-dreamcast-v1":
+		if active.Observed.ABI == nil || active.Descriptor.Target.Platform != "de25_nano" ||
+			active.Descriptor.Core.ID != "fes.dreamcast" || active.Descriptor.Core.System != "dc" ||
+			active.Descriptor.ABI != (corepackage.Contract{ID: "fes.application", Major: 1, Minor: 0}) {
 			return false
 		}
 	case "de25-hps-first-v1", "de25-linux-menu-v1", "de25-linux-computer-v1", "de25-linux-static-computer-v1":

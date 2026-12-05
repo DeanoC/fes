@@ -30,36 +30,47 @@ inline Error De25BuildWords(const std::string& text, std::array<std::uint32_t,4>
 	*words = value;
 	return {};
 }
-inline Error CheckDe25MenuContract(const CoreDescriptor& descriptor)
+inline Error CheckDe25AllocatedApplication(const CoreDescriptor& descriptor, bool dreamcast)
 {
 	using namespace generated;
 	if (descriptor.target.platform != kDe25NanoProgrammingPlatform ||
 		descriptor.target.device != kDe25NanoProgrammingDevice ||
-		descriptor.target.programming_profile != "de25-linux-menu-v1")
-		return {ErrorCode::unsupported_target, "DE25 MENU target/profile differs", "compatibility"};
-	if (descriptor.format != 2 || descriptor.core.id != "fes.menu" || !descriptor.core.system.empty() ||
+		descriptor.target.programming_profile != (dreamcast ? "de25-linux-dreamcast-v1" : "de25-linux-menu-v1"))
+		return {ErrorCode::unsupported_target, "DE25 allocated application target/profile differs", "compatibility"};
+	if (descriptor.format != 2 || descriptor.core.id != (dreamcast ? "fes.dreamcast" : "fes.menu") ||
+		descriptor.core.system != (dreamcast ? "dc" : "") ||
 		descriptor.abi.id != FesApplicationABIID || descriptor.abi.major != 1 ||
-		descriptor.abi.minor != 0 || descriptor.interfaces.size() != 3)
-		return {ErrorCode::unsupported_abi, "DE25 MENU requires the allocated scanout application contract", "compatibility"};
+		descriptor.abi.minor != 0 || descriptor.interfaces.size() != 3u)
+		return {ErrorCode::unsupported_abi, "DE25 package requires the allocated scanout application contract", "compatibility"};
 	std::array<std::uint32_t,4> words{};
 	Error error = De25BuildWords(descriptor.build.id, &words);
 	if (!error.ok()) return error;
 	unsigned seen = 0;
 	for (const auto& interface : descriptor.interfaces) {
 		const unsigned bit = interface.id == FesApplicationInterfaceVideoFixed720p60ID ? 1 :
-			interface.id == FesApplicationInterfaceVideoMenuDisplayID ? 2 :
-			interface.id == "fes.fabric.de25-scanout" ? 4 : 0;
+			!dreamcast && interface.id == FesApplicationInterfaceVideoMenuDisplayID ? 2 :
+			interface.id == "fes.fabric.de25-scanout" ? 4 :
+			dreamcast && interface.id == FesApplicationInterfaceGamepadPortsID ? 8 : 0;
 		if (!bit || (seen & bit) || !interface.required || interface.major != 1 ||
 			interface.minor != (bit == 4 ? 3u : 0u))
-			return {ErrorCode::unsupported_interface, "DE25 MENU requires fixed video, menu display and scanout1.3", "compatibility"};
+			return {ErrorCode::unsupported_interface, "DE25 allocated display interfaces do not match the selected profile", "compatibility"};
 		seen |= bit;
 	}
 	return {};
 }
+inline Error CheckDe25MenuContract(const CoreDescriptor& descriptor)
+{ return CheckDe25AllocatedApplication(descriptor, false); }
+inline Error CheckDe25DreamcastContract(const CoreDescriptor& descriptor)
+{ return CheckDe25AllocatedApplication(descriptor, true); }
 // fes.fabric.firmware-upload 1.0 is a manifest-only required interface: it
 // grants no capability bit, and its opcodes are sent only to a package that
 // declares it.
 constexpr const char* kFirmwareUploadInterfaceID = "fes.fabric.firmware-upload";
+// fes.fabric.de25-ata-paged 1.0 is a manifest-only required interface on DE25
+// pc386 cores: sectors are served on demand over an 8 KiB shared region at the
+// top of the HPS DDR window instead of copying the full disk image into DDR,
+// supporting up to 2 GiB disks and BIOS CMOS 39h geometry translation.
+constexpr const char* kDe25AtaPagedInterfaceID = "fes.fabric.de25-ata-paged";
 struct De25StandardInterface {
 	const char* id;
 	std::uint16_t major, minor;
@@ -72,7 +83,7 @@ struct De25StandardInterface {
 // image sizes its upload endpoint takes; a machine without one is format 2.
 struct De25StandardCore {
 	const char* id;
-	std::array<De25StandardInterface, 7> interfaces;
+	std::array<De25StandardInterface, 8> interfaces;
 	std::array<std::uint32_t, 2> firmware_bytes;
 	// The static profile adds the optional expansion bus to this machine.
 	const char* static_bus;
@@ -187,7 +198,8 @@ constexpr std::array<De25StandardCore, 13> kDe25StandardCores = {{
 		  {generated::FesComputerInterfacePersistenceWordsID, 1, 0},
 		  {generated::FesComputerInterfaceRtcWallClockID, 1, 0},
 		  {generated::FesComputerInterfacePc386MachineID, 1, 0},
-		  {"fes.fabric.de25-hps-window", 1, 0}}},
+		  {"fes.fabric.de25-hps-window", 1, 0},
+		  {kDe25AtaPagedInterfaceID, 1, 0}}},
 		{{0, 0}}, nullptr, 1, false, true},
 }};
 inline const De25StandardCore* FindDe25StandardCore(const std::string& id)
@@ -201,6 +213,15 @@ inline bool DeclaresFirmwareUpload(const CoreDescriptor& descriptor)
 {
 	for (const auto& interface : descriptor.interfaces)
 		if (interface.id == kFirmwareUploadInterfaceID) return true;
+	return false;
+}
+// Whether a package serves its ATA hard drive on demand over the DE25 window.
+inline bool DeclaresDe25AtaPaged(const CoreDescriptor& descriptor)
+{
+	for (const auto& interface : descriptor.interfaces)
+		if (interface.id == kDe25AtaPagedInterfaceID && interface.required &&
+			interface.major == 1 && interface.minor == 0)
+			return true;
 	return false;
 }
 // A standard machine uses the shared computer ABI and a kernel-owned session
@@ -237,12 +258,23 @@ inline Error CheckDe25StandardComputerContract(const CoreDescriptor& descriptor)
 	for (const auto& interface : kDe25StandardShell) if (in_shell(interface)) ++expected;
 	for (const auto& interface : core->interfaces) if (interface.id) ++expected;
 	if (static_profile) ++expected;
+	// Native recording is a runtime-negotiated add-on for the standard
+	// pc386. It is not part of the shell or the retained media contract.
+	constexpr char capture[] = "fes.capture.pc386-native";
+	const bool allow_capture = !static_profile && descriptor.core.id == "fes.pc386";
+	if (allow_capture)
+		for (const auto& interface : descriptor.interfaces)
+			if (interface.id == capture) { ++expected; break; }
 	const auto differ = [] {
 		return Error{ErrorCode::unsupported_interface, "DE25 standard computer interfaces differ", "compatibility"};
 	};
 	if (descriptor.interfaces.size() != expected) return differ();
 	// An exact count of registered declarations, none repeated, is the exact set.
 	for (const auto& interface : descriptor.interfaces) {
+		if (allow_capture && interface.id == capture) {
+			if (interface.required || interface.major != 1 || interface.minor != 0) return differ();
+			continue;
+		}
 		if (static_profile && interface.id == core->static_bus) {
 			if (interface.required || interface.major != 2 || interface.minor != 0) return differ();
 			continue;

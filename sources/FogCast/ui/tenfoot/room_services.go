@@ -76,7 +76,10 @@ type roomServices struct {
 	client *Client
 }
 
-var _ rooms.WindowedServices = roomServices{}
+var (
+	_ rooms.WindowedServices   = roomServices{}
+	_ rooms.FolderScanServices = roomServices{}
+)
 
 var errNoHostClient = errors.New("no host connection")
 
@@ -200,4 +203,47 @@ func (s roomServices) Game(ctx context.Context, id string) (hostclient.Game, err
 		return hostclient.Game{}, errNoHostClient
 	}
 	return s.client.Game(ctx, id)
+}
+
+func (s roomServices) hostFolderAPIAllowed() bool {
+	return s.connected() && !s.client.paired
+}
+
+func (s roomServices) LibrarySettings(ctx context.Context) (hostclient.LibrarySettings, error) {
+	if !s.hostFolderAPIAllowed() {
+		return hostclient.LibrarySettings{}, errNoHostClient
+	}
+	return s.client.LibrarySettings(ctx)
+}
+
+func (s roomServices) SaveLibraryRoots(ctx context.Context, roots []hostclient.LibraryRoot) (hostclient.LibrarySettings, error) {
+	if !s.hostFolderAPIAllowed() {
+		return hostclient.LibrarySettings{}, errNoHostClient
+	}
+	cp := append([]hostclient.LibraryRoot(nil), roots...)
+	if cp == nil {
+		cp = []hostclient.LibraryRoot{}
+	}
+	return s.client.PatchLibrarySettings(ctx, hostclient.LibrarySettingsPatch{Libraries: &cp})
+}
+
+func (s roomServices) LibrarySuggestions(ctx context.Context) ([]hostclient.LibraryFolderSuggestion, error) {
+	if !s.hostFolderAPIAllowed() {
+		return nil, errNoHostClient
+	}
+	return s.client.LibrarySuggestions(ctx, "")
+}
+
+func (s roomServices) StartLibraryScan(ctx context.Context) (hostclient.LibraryScanStatus, error) {
+	if !s.hostFolderAPIAllowed() {
+		return hostclient.LibraryScanStatus{}, errNoHostClient
+	}
+	return s.client.StartLibraryScan(ctx)
+}
+
+func (s roomServices) LibraryScanStatus(ctx context.Context) (hostclient.LibraryScanStatus, error) {
+	if !s.hostFolderAPIAllowed() {
+		return hostclient.LibraryScanStatus{}, errNoHostClient
+	}
+	return s.client.LibraryScanStatus(ctx)
 }

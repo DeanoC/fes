@@ -1,4 +1,5 @@
 {
+  "raw_log_archive": "ARCHIVE.md",
   "classification": "Verilator whole-motherboard checkpoint on the pristine locked FreeDOS image",
   "compiled_source": {
     "rtl_revision": "1d4875be02c6e561083d2fed250d799b2611c87d",
