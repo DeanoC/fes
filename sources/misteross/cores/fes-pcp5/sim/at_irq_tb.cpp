@@ -923,18 +923,21 @@ void protected_word_call_side_exit() {
           "protected word CALL side exit lost the destination or return address");
 }
 
-enum class ScalarRelative { ShortJcc, Loop, LoopLimit, NearJcc, NearJccLimit, NearJccNotTaken, WordCall, WideJump };
+enum class ScalarRelative { ShortJcc, Loop, LoopLimit, NearJcc, NearJccLimit, NearJccNotTaken,
+                            NearExactEnd, NearCrossEnd, NearWord, WordCall, WideJump };
 
 void scalar_relative_widths(ScalarRelative form) {
     const bool word_call=form==ScalarRelative::WordCall, wide_jump=form==ScalarRelative::WideJump;
-    const bool code32=word_call || wide_jump;
-    const bool fault=form==ScalarRelative::LoopLimit || form==ScalarRelative::NearJccLimit;
-    const unsigned base=0x10000, source=code32 ? 0x1ffd8 : 0xffd8;
+    const bool code32=word_call || wide_jump || form==ScalarRelative::NearWord;
+    const bool limited=form==ScalarRelative::NearJccLimit || form==ScalarRelative::NearJccNotTaken;
+    const bool fault=form==ScalarRelative::LoopLimit || form==ScalarRelative::NearJccLimit || form==ScalarRelative::NearCrossEnd;
+    const unsigned base=0x10000, source=code32 ? 0x1ffd8 : form==ScalarRelative::NearExactEnd ? 0xfff9 :
+                                       form==ScalarRelative::NearCrossEnd ? 0xfffa : 0xffd8;
     const uint8_t src_low=uint8_t(source), src_high=uint8_t(source>>8), src_top=uint8_t(source>>16);
     Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
              0x66,0xea,0,1,0,0,8,0});
     m.put(0x200,{23,0,0,3,0,0});
-    m.put(0x308,{0xff,0xff,0,0,1,0x9a,uint8_t(code32 ? 0x41 : form==ScalarRelative::NearJccLimit ? 0 : 1),0,
+    m.put(0x308,{0xff,0xff,0,0,1,0x9a,uint8_t(code32 ? 0x41 : limited ? 0 : 1),0,
                  0xff,0xff,0,0,0,0x92,0xcf,0});
     // The nonflat code base keeps these branches in the scalar sequencer.
     if (code32) m.put(base+0x100,{0xb8,16,0,0,0,0x8e,0xd8,0x8e,0xc0,0x8e,0xd0,
@@ -951,7 +954,14 @@ void scalar_relative_widths(ScalarRelative form) {
     case ScalarRelative::NearJccLimit:
         m.put(from,{0x66,0x0f,0x84,0x31,0,0,0}); next=0x10010; break;
     case ScalarRelative::NearJccNotTaken:
+        // The target would exceed the limit, but ZF=1 keeps this JNZ untaken.
         m.put(from,{0x66,0x0f,0x85,0x31,0,0,0}); next=0xffdf; break;
+    case ScalarRelative::NearExactEnd:
+    case ScalarRelative::NearCrossEnd:
+        // The exact end wraps sequential IP before adding the wide displacement.
+        m.put(from,{0x66,0x0f,0x84,0x20,0,0,0}); next=0x20; break;
+    case ScalarRelative::NearWord:
+        m.put(from,{0x66,0x0f,0x85,0xfd,0xff}); next=0xffda; break; // 1FFDDh-3 wraps to FFDAh
     case ScalarRelative::WordCall:
         m.put(from,{0x66,0xe8,0x34,0}); break; // 1FFDCh + 34h wraps to 0010h
     case ScalarRelative::WideJump:
@@ -1621,6 +1631,7 @@ int main() {
         protected_shift_side_exit(); protected_word_call_side_exit();
         for (auto form : {ScalarRelative::ShortJcc, ScalarRelative::Loop, ScalarRelative::LoopLimit,
                           ScalarRelative::NearJcc, ScalarRelative::NearJccLimit, ScalarRelative::NearJccNotTaken,
+                          ScalarRelative::NearExactEnd, ScalarRelative::NearCrossEnd, ScalarRelative::NearWord,
                           ScalarRelative::WordCall, ScalarRelative::WideJump}) scalar_relative_widths(form);
         protected_multiply_side_exit(); protected_double_shift_side_exit();
         protected_memory_divide_side_exit(); protected_far_transfer_side_exit();
