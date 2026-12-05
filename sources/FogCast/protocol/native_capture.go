@@ -1,10 +1,11 @@
 package protocol
 
 // NativeCaptureCapable reports the recording surface that the runtime identified
-// on the active DE10 pc386 package.
+// on the active pc386 package.
 func NativeCaptureCapable(p *CorePackageStatus) bool {
 	return p != nil && p.ABI == (RuntimeContract{ID: ComputerABIID, Major: 1, Minor: 1}) &&
-		p.CoreID == "fes.pc386" && p.ProgrammingProfile == "fes-gp-v1" &&
+		p.CoreID == "fes.pc386" &&
+		(p.ProgrammingProfile == "fes-gp-v1" || p.ProgrammingProfile == "de25-linux-computer-v1") &&
 		activeInterface(p, RuntimeContract{ID: "fes.capture.pc386-native", Major: 1, Minor: 0})
 }
 

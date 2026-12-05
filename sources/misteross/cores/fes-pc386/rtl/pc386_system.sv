@@ -52,6 +52,8 @@ module pc386_system #(
     parameter integer DOT2_N = 2, DOT2_D = 5,  // 40 MHz, VBE's 800 x 600 dot clock
     parameter integer OPL2_N = 7, OPL2_D = 14080,
     parameter integer AUDIO_N = 3, AUDIO_D = 6250,
+    // Optional independent recording cadence. Zero publishes the mixer samples unchanged.
+    parameter integer CAPTURE_AUDIO_N = 0, CAPTURE_AUDIO_D = 1,
     parameter integer GOV_N = 1, GOV_D = 1000,  // 100 kHz, the governor's frequency unit
     parameter integer ATA_RESET_CLOCKS = 1000, X87_PRESENT = 0,  // the board's 387: see the CPU
     parameter ROM_HEX = "build/firmware/pc386/pc386-rom.hex",
@@ -626,9 +628,22 @@ module pc386_system #(
         .aux_waitrequest(disk_master_waitrequest), .aux_readdatavalid(disk_master_readdatavalid), .readdata(p2_readdata)
     );
     generate if (NATIVE_CAPTURE) begin : capture_pcm
+        wire record_valid;
+        wire signed [15:0] record_sample;
+        if (CAPTURE_AUDIO_N != 0) begin : independent_rate
+            // Use the last mixer value when the recording clock ticks. In
+            // particular this does not change the rate that feeds HDMI I2S.
+            pc386_rate #(.N(CAPTURE_AUDIO_N), .D(CAPTURE_AUDIO_D)) capture_rate (
+                .clk(clk), .reset(reset), .tick(record_valid)
+            );
+            assign record_sample = held;
+        end else begin : mixer_rate
+            assign record_valid = sample_valid;
+            assign record_sample = mixed;
+        end
         pc386_native_pcm pcm (
             .clk(clk), .reset(p2_reset), .system_clocks(system_clocks),
-            .sample_valid(sample_valid && !reset), .sample(mixed),
+            .sample_valid(record_valid && !reset), .sample(record_sample),
             .s_address(disk_master_address), .s_burstcount(disk_master_burstcount),
             .s_read(disk_master_read), .s_write(disk_master_write), .s_writedata(disk_master_writedata),
             .s_byteenable(disk_master_byteenable), .s_waitrequest(disk_master_waitrequest),

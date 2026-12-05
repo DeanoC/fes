@@ -199,7 +199,7 @@ func (s *Service) launchCoreEntry(parent context.Context, gameID string, snap la
 				if protocol.DeclaresPcxtMachine(inspection.Descriptor) {
 					machine = &protocol.LibraryMachineBinding{GameID: entry.GameID}
 				}
-				return coreLoadSource{activationBudget: 300 * time.Second, size: int64(len(transport)), body: bytes.NewReader(transport), entry: &entry, initialMedia: initial, machine: machine}, nil
+				return coreLoadSource{activationBudget: 300 * time.Second, size: int64(len(transport)), body: bytes.NewReader(transport), entry: &entry, initialMedia: initial, machine: machine, pcxtFloppy: machine != nil}, nil
 			}
 		}
 		if inspection.Descriptor.Format == 5 {
@@ -250,7 +250,7 @@ func (s *Service) launchCoreEntry(parent context.Context, gameID string, snap la
 		if protocol.DeclaresPcxtMachine(inspection.Descriptor) {
 			machine = &protocol.LibraryMachineBinding{GameID: entry.GameID}
 		}
-		return coreLoadSource{size: int64(len(data)), body: bytes.NewReader(data), entry: &entry, machine: machine}, nil
+		return coreLoadSource{size: int64(len(data)), body: bytes.NewReader(data), entry: &entry, machine: machine, pcxtFloppy: machine != nil}, nil
 	})
 	status = retainImageSHA(status, imageSHA)
 	response := protocol.CachedLaunchResponse{Status: status}
@@ -423,8 +423,11 @@ type coreLoadSource struct {
 	entry             *catalog.CoreEntry
 	// machine binds a pc386 library launch to its game and staged disk;
 	// hardDisk uploads that disk when the kit does not hold it yet.
-	machine  *protocol.LibraryMachineBinding
-	hardDisk *hardDiskSource
+	machine *protocol.LibraryMachineBinding
+	// pcxtFloppy says the machine's unit 0 is the PC/XT floppy rather than
+	// an ATA disk, from the package's declared machine interface.
+	pcxtFloppy bool
+	hardDisk   *hardDiskSource
 	// floppy uploads a floppy entry's disk 1 for its drive.
 	floppy *floppySource
 }

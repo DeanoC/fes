@@ -377,6 +377,7 @@ class SoftwareWorkflowTests(unittest.TestCase):
         make.chmod(0o755)
         for name, body in [('relocate-sdk.sh', 'exit 0'),
                            ('bin/aarch64-buildroot-linux-gnu-g++', 'echo aarch64-buildroot-linux-gnu'),
+                           ('bin/aarch64-buildroot-linux-gnu-gcc', 'exit 0'),
                            ('bin/aarch64-buildroot-linux-gnu-strip', 'exit 0')]:
             path = host / name; path.write_text('#!/bin/sh\n' + body + '\n'); path.chmod(0o755)
         for enabled in (False, True):
@@ -416,7 +417,7 @@ class SoftwareWorkflowTests(unittest.TestCase):
         self.assertIn('sha256sum -c -', script)
         self.assertIn('dump /etc/fes-board', script)
         self.assertNotIn('fes-window', script)
-        self.assertNotIn('pc386-native-capture-reader', script)
+        self.assertIn('/work/build/software/pc386-native-capture-reader', script)
         self.assertNotIn('toolchain_cache.py', script)
         abi_only = kit.runtime_script('b' * 40, None, 'de25-nano', 'c' * 64, base_factory=False)
         subprocess.run(['sh', '-n'], input=abi_only, text=True, check=True)
@@ -826,10 +827,12 @@ class SoftwareWorkflowTests(unittest.TestCase):
             self.assertIs(kwargs['de25_static_expansion'], True)
             binary = snapshot / 'image/build/software/runtime/build/mister-runtime'
             binary.parent.mkdir(parents=True); binary.write_bytes(b'arm64 runtime')
+            (snapshot / 'image/build/software/pc386-native-capture-reader').write_bytes(b'arm64 reader')
             return {}
         def fail(image, payload, output, *args):
             self.assertFalse((payload / 'share/fes-window').exists())
             self.assertEqual((payload / 'bin/mister-agent').read_bytes(), b'arm64')
+            self.assertEqual((payload / 'bin/pc386-native-capture-reader').read_bytes(), b'arm64 reader')
             output.write_bytes(b'partial failed pack')
             raise ValueError('incompatible base')
         with patch.object(kit, 'de25_sdk', return_value={}), \

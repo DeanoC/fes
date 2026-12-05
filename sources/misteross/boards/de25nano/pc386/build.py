@@ -18,6 +18,8 @@ The parameters are Yosys top parameters and the DX's files are outside the
 DE10's CPU closure, so no shared source changes and the DE10 netlist does not
 move.
 """
+
+QUARTUS_NEEDS_VENDOR = "de25"
 from fractions import Fraction
 from pathlib import Path
 import importlib.util
@@ -48,6 +50,7 @@ VBE = 1
 VBE_RATES = {"DOT2": Fraction(40_000_000)}
 # The 486DX model: pc386_system's CPU is i486dx/'s, with the 387 on.
 DX_MODEL = "486dx"
+CAPTURE_MODEL = "486sx"
 # The board: its own machine PLL on CLOCK1_50. Each model has its own machine
 # clock (pc386/model_clocks.py: C0 on the one VCO, the model's PLL IP and the
 # reviewed Qsys parent digest its clock generates); model_clock() gives it to
@@ -204,10 +207,19 @@ def selected(model=None):
     return model
 
 
+def capture_parameters(model):
+    if model != CAPTURE_MODEL:
+        return {}
+    # Use the exact PLL rational, not the rounded MHz in the Quartus IP.
+    pcm = Fraction(48_000) / model_clock(model)["clock"]
+    return {"NATIVE_CAPTURE": 1, "CAPTURE_AUDIO_N": pcm.numerator, "CAPTURE_AUDIO_D": pcm.denominator}
+
+
 def machine_parameters(model=None):
-    """pc386_system's top parameters: the guest rates, the 486 identity, VBE, and for the 486DX the 387."""
+    """Top parameters: guest rates, the 486 identity, VBE, the DX's 387 and the SX capture publisher."""
     model = selected(model)
-    return {**guest_rates(model), "I486": I486, "VBE": VBE, **({"X87_PRESENT": 1} if model == DX_MODEL else {})}
+    return {**guest_rates(model), "I486": I486, "VBE": VBE, **capture_parameters(model),
+            **({"X87_PRESENT": 1} if model == DX_MODEL else {})}
 
 
 # The pc386 lock's Yosys, once authenticated. A producer authenticates it
@@ -223,7 +235,7 @@ def authenticate_front_end(*, cache_root=None, gpu_router=None):
     cache = cache_root or os.environ.get("FES_TOOLCHAIN_CACHE_ROOT")
     if not cache:
         raise ValueError("the pc386 lock's toolchain cache is required (--cache-root or FES_TOOLCHAIN_CACHE_ROOT)")
-    router = gpu_router or os.environ.get("FES_GPU_ROUTER", "HIP")
+    router = gpu_router or os.environ.get("FES_GPU_ROUTER", "OFF")
     tool = yosys_netlist.authenticate(board.ROOT / MISTEROSS, cache_root=Path(cache), gpu_router=router,
                                       lock=sealer.LOCK)
     if FRONT_END is not None and FRONT_END.identity != tool.identity:
@@ -243,6 +255,8 @@ def record_parameters(root, model=None):
                   "x87_present": False, "signoff_findings_review_policy": "de25-pc386-reviewed-signoff-findings-v1"}
     derive = load(root / DERIVE.removeprefix(MISTEROSS), "de25_pc386_record_derive")
     parameters["loaded_rearm_cycles"] = derive.LOADED_REARM_CYCLES
+    if capture := capture_parameters(model):
+        parameters["native_capture"] = json.dumps(capture, sort_keys=True)
     if model == DX_MODEL:
         selected_dx = load(root / dx.BOARD / "derive.py", "de25_pc386_record_i486dx")
         parameters.update(cpu=selected_dx.TOP, x87_present=True, x87_queue_depth=selected_dx.QUEUE_DEPTH)

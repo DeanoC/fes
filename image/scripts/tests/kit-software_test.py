@@ -254,6 +254,28 @@ class SoftwareABI(unittest.TestCase):
                     software.pack_update(root, payload, root / 'legacy.tar', 'old', root, 'a' * 40)
             self.assertEqual(len(packed), 1)
 
+    def test_update_validates_the_capture_helper_against_each_exact_base_architecture(self):
+        for board in software.TARGET_ABIS:
+            with self.subTest(board=board), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                (root / 'etc/fes').mkdir(parents=True)
+                (root / 'etc/fes-board').write_text(board + '\n')
+                contract = software.base_contract(root, [], board)
+                (root / 'etc/fes/software-base.json').write_text(json.dumps(contract))
+                payload = root / 'payload'
+                (payload / 'bin').mkdir(parents=True)
+                reader = payload / 'bin/pc386-native-capture-reader'
+                for binary in (*software.BINARIES, reader.name):
+                    (payload / 'bin' / binary).write_bytes(b'ELF fixture')
+                (root / 'bin').mkdir()
+                (root / 'bin/kit-software.revision').write_text('b' * 40 + '\n')
+                report = {'needed': [], 'soname': [], 'interpreter': [], 'defined': [], 'required': []}
+                with patch.object(software, 'run', return_value='{}'), \
+                     patch.object(software, 'runtime_menu_interfaces', return_value={}), \
+                     patch.object(software, 'elf', return_value=report) as elf:
+                    software.pack_update(root, payload, root / 'new.tar', 'new', root, 'b' * 40)
+                    elf.assert_any_call(reader, board)
+
     def test_dependency_closure_and_contract_identity(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

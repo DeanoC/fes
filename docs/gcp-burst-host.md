@@ -1,12 +1,14 @@
 # GCP Burst Host (`fes-gcp-burst`)
 
 `fes-gcp-burst` is an optional, on-demand Google Compute Engine VM (`c3d-standard-16`,
-16 AMD Genoa vCPUs, 64 GB / ~62 GiB usable RAM, 200 GB balanced SSD) in **Frankfurt
+16 AMD Genoa vCPUs, 64 GB / ~62 GiB usable RAM, 400 GB balanced SSD) in **Frankfurt
 (`europe-west3-a`)** for when `powerboat` and `chip-30x0-ai-dev` are both busy.
 
-- **Local hosts always win:** [`quartus_jobs.py`](../sources/misteross/scripts/quartus_jobs.py)
+- **Local hosts usually win:** [`quartus_jobs.py`](../sources/misteross/scripts/quartus_jobs.py)
   and [`sim_jobs.py`](../scripts/sim_jobs.py) probe `powerboat` and `chip-30x0-ai-dev`
-  first. `fes-gcp-burst` is never probed or woken while a local slot is free.
+  first. Quartus DE25 jobs that declare the vendor archive also check that each
+  candidate host has the lock-matched archive installed. They use a ready local
+  slot with that archive; if none is ready, an eligible burst host may be probed.
 - **Auto-wake on overflow:** When all local hosts are full and
   `~/.config/fes/gcp-burst.toml` exists on the caller, the dispatcher wakes
   `fes-gcp-burst` through the Compute Engine REST API using a wake-only service
@@ -17,7 +19,7 @@
   wake stamp, while any `/tmp/fes-quartus-*.lock` lease is held, while any build
   or simulation process runs, while an interactive SSH login is open, or while
   5-minute loadavg exceeds `0.35`). Once stopped, CPU billing drops to \$0/hr;
-  only the 200 GB disk remains (~ \$20/mo against Google AI Ultra's \$100/mo GCP
+  only the 400 GB disk remains (~ \$40/mo against Google AI Ultra's \$100/mo GCP
   credits).
 - **MAC-stable for Quartus Pro:** Stopping (`poweroff`) keeps the VM's primary
   NIC MAC address so the free Agilex 5 E-Series (`quartus_agilex5e`) license
@@ -66,7 +68,7 @@ What this script ([`provision-cloud-shell.sh`](../scripts/gcp-burst/provision-cl
   `constraints/compute.vmExternalIpAccess`, avoids public SSH exposure, and lets
   Cloud Console SSH + Tailscale work cleanly).
 - Creates `fes-gcp-burst` (`c3d-standard-16`, `--no-address`, Ubuntu 24.04 LTS,
-  200 GB `pd-balanced`, Frankfurt `europe-west3-a`) with a startup script that
+  400 GB `pd-balanced`, Frankfurt `europe-west3-a`) with a startup script that
   installs all Verilator/Quartus runtime packages, Tailscale, `/data`
   directories, and `fes-idle-poweroff.timer`.
 - Creates a restricted custom IAM role (`fesBurstWaker`) with **only**
@@ -124,11 +126,36 @@ What this script ([`provision-cloud-shell.sh`](../scripts/gcp-burst/provision-cl
    If your Linux username on `fes-gcp-burst` differs from `powerboat`, add a
    `Host fes-gcp-burst` / `User <vm-user>` block in `~/.ssh/config`.
 3. From a FES checkout on `powerboat`, mirror the exact Quartus Pro 26.3 +
-   Lite 17.0.2 trees (preserving every `quartus.lock` and DE25 whole-tree
-   digest) and prebuild pinned Verilator 5.054 once:
+   Lite 17.0.2 trees and prebuild pinned Verilator 5.054 once. The misteross
+   toolchain copy is only the `tools/<tool>/<key>` installs whose pins are in
+   this checkout's `toolchain.lock` files, each with its `ready.json`. Legacy
+   `slots/` is never copied. The script also installs the DE25 Terasic
+   resource zip named by `vendor.lock.toml` at `/data/fes-vendor/de25/` and
+   checks its sha256 on the VM. A job declares that it unpacks that zip with
+   `quartus_jobs.py remote --needs-vendor de25` (or `FES_QUARTUS_NEEDS_VENDOR=de25`);
+   unsealed producers that unpack it set `QUARTUS_NEEDS_VENDOR = "de25"`, and
+   hash-sealed entrypoints are listed in the central registry in
+   `scripts/quartus_jobs.py`.
+   A DE25 vendor job can run on a local or burst host only when the file on that
+   host matches the lock. The selected host exports its locked archive path as
+   `FES_DE25_VENDOR_ARCHIVE`; hosts without a matching archive are skipped, and
+   the job fails clearly if no configured host is eligible. Install the same
+   locked file at `/data/fes-vendor/de25/` on local build hosts that should run
+   these jobs. A fit that does not declare the zip is not held back.
    ```sh
    bash scripts/gcp-burst/sync-from-powerboat.sh
+   bash scripts/gcp-burst/sync-from-powerboat.sh --dry-run
+   bash scripts/gcp-burst/sync-from-powerboat.sh --prune
    ```
+   `--prune` removes unpinned `tools/<tool>/<key>` directories on the VM. It
+   never deletes a pinned key or `slots/`, and it deletes nothing if the
+   remote snapshot fails or is incomplete. `--dry-run` only prints remote
+   writes (`rm`, `mkdir`, `rsync`, `chmod`); it does not change the VM.
+   `FES_DE25_VENDOR_ARCHIVE` or `--vendor-archive`
+   overrides the source zip; the default is
+   `/home/deano/hil-assets/de25-kit-software-base/build-20261121/cache/` plus
+   the filename from the lock. The digest is read from the lock, not typed
+   into the script.
 
 ---
 
@@ -142,7 +169,7 @@ python3 sources/misteross/scripts/gcp_burst.py wake
 # Quartus compiles: uses local slots first, auto-wakes fes-gcp-burst on overflow
 cd sources/misteross
 python3 scripts/quartus_jobs.py pick --edition pro
-python3 scripts/quartus_jobs.py remote --edition pro -- ...
+python3 scripts/quartus_jobs.py remote --edition pro --needs-vendor de25 -- ...
 python3 scripts/quartus_jobs.py remote --edition pro --no-burst -- ...   # local only
 
 # Parallel Verilator simulations: prefers idle local hosts, spills to fes-gcp-burst
@@ -230,3 +257,43 @@ python3 scripts/quartus_pool_compat.py install
 sudo python3 scripts/quartus_pool_compat.py install \
     --write-tmpfiles /etc/tmpfiles.d/fes-quartus-pool.conf
 ```
+
+## Resizing the boot disk
+
+GCE `pd-balanced` boot disks can be expanded in place with no data loss (they
+cannot be shrunk in place, and are billed ~\$0.10/GB/month even while the VM is
+stopped).
+
+1. **Resize the disk in GCP** (works whether `fes-gcp-burst` is stopped or
+   running) from Cloud Shell — or via **Compute Engine → Storage → Disks** in
+   Cloud Console:
+   ```sh
+   gcloud compute disks resize fes-gcp-burst \
+     --project=YOUR_PROJECT_ID \
+     --zone=europe-west3-a \
+     --size=400GB
+   ```
+2. **Grow the root filesystem inside the VM:**
+   - If the VM is stopped, `cloud-init` expands the partition and ext4
+     filesystem automatically on the next boot.
+   - If the VM is already running (or `df -h /` still reports the old size),
+     expand it live over SSH (prefix `<vm-user>@fes-gcp-burst` if your local
+     username differs from the VM user):
+     ```sh
+     ssh fes-gcp-burst '
+       set -euo pipefail
+       root_part=$(findmnt -no SOURCE /)
+       disk="/dev/$(lsblk -no PKNAME "$root_part")"
+       part_num=$(cat "/sys/class/block/$(basename "$root_part")/partition")
+       rc=0
+       sudo growpart "$disk" "$part_num" || rc=$?
+       [ "$rc" -eq 0 ] || [ "$rc" -eq 1 ] || exit "$rc"
+       sudo resize2fs "$root_part"
+       df -h /
+     '
+     ```
+
+To reclaim space on an existing VM without growing the disk, remove
+`/data/fes-verilator-build` once pinned Verilator 5.054 is installed under
+`/data/fes-verilator`, prune old completed runs under
+`/data/projects/fes-sim/runs`, and use the Quartus run retention controls above.

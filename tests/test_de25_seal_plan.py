@@ -50,7 +50,9 @@ class RegistryTests(unittest.TestCase):
         self.assertIn('FES_HOST_ROOT=${FES_HOST_ROOT:-$HOME}', sealer)
         producer_loop = sealer.index('while IFS=$', sealer.index('RESULTS=()'))
         self.assertLess(sealer.index("grep -q 'build_pc386_package'"), producer_loop)
-        self.assertIn('--gpu-router', sealer)
+        self.assertIn('ROUTER=${FES_GPU_ROUTER:-OFF}', sealer)
+        self.assertNotIn('ROUTER=HIP', sealer)
+        self.assertNotIn('command -v nvcc', sealer)
 
     def test_a_non_pro_recipe_is_refused(self):
         recipe = sp.registered()['fes.menu']

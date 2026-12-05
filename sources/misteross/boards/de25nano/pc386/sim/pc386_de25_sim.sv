@@ -15,6 +15,7 @@
 // dbg_p2_written and dbg_p2_owed give the bench pc386_system's own port 2,
 // where a hold now cuts a write burst.
 module pc386_de25_sim #(
+    parameter integer NATIVE_CAPTURE = 0, CAPTURE_AUDIO_N = 0, CAPTURE_AUDIO_D = 1,
     parameter integer ISA_N = 1, ISA_D = 12,
     parameter integer PIT_N = 21, PIT_D = 880,
     parameter integer RTC_N = 256, RTC_D = 781250,
@@ -102,6 +103,7 @@ module pc386_de25_sim #(
     wire [63:0] q1_writedata, q1_readdata, q2_writedata, q2_readdata;
     /* verilator lint_off PINCONNECTEMPTY */
     pc386_system #(
+        .NATIVE_CAPTURE(NATIVE_CAPTURE != 0), .CAPTURE_AUDIO_N(CAPTURE_AUDIO_N), .CAPTURE_AUDIO_D(CAPTURE_AUDIO_D),
         .ISA_N(ISA_N), .ISA_D(ISA_D), .PIT_N(PIT_N), .PIT_D(PIT_D), .RTC_N(RTC_N), .RTC_D(RTC_D),
         .US_N(US_N), .US_D(US_D), .DMA_N(DMA_N), .DMA_D(DMA_D), .DOT0_N(DOT0_N), .DOT0_D(DOT0_D),
         .DOT1_N(DOT1_N), .DOT1_D(DOT1_D), .DOT2_N(DOT2_N), .DOT2_D(DOT2_D), .OPL2_N(OPL2_N), .OPL2_D(OPL2_D),

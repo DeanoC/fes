@@ -376,6 +376,13 @@ void NativeHardware::SetHpsWindow(De25HpsWindow* window)
 	hps_window_ = window;
 }
 
+Error NativeHardware::DuplicateNativeCaptureWindow(int* fd)
+{
+ if (platform_ != NativePlatform::de25_nano || !hps_window_)
+  return {ErrorCode::unsupported_target, "no DE25 HPS capture window", "capture"};
+ return hps_window_->DuplicateForCapture(fd);
+}
+
 // Hand the window back before anything else may be programmed. Normally the
 // driver holds the machine first; where no driver is left (a failed quiesce
 // forgot it, or a load failed after the window opened) the owner's release
@@ -1516,7 +1523,8 @@ Error NativeHardware::LoadGba(const std::string& path, std::uint32_t size,
 	if (battery) {
 		const auto backup_size = GbaBackupSize(bytes);
 		if (!backup_size) return {ErrorCode::invalid_request, "unsupported GBA save hardware", "request"};
-		const auto layout = backup_size == kGbaFlashBytes ? MediaDataLayout::gba_flash : MediaDataLayout::gba_sram;
+		const auto layout = backup_size == kGbaEepromBytes ? MediaDataLayout::gba_eeprom :
+			backup_size == kGbaFlashBytes ? MediaDataLayout::gba_flash : MediaDataLayout::gba_sram;
 		Sha256 digest;
 		digest.Update(bytes.data(), bytes.size());
 		if (Sha256Hex(digest.Final()) != binding.base_media_id)

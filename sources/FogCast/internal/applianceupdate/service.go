@@ -339,7 +339,12 @@ func (s *Service) BeginOperation(parent context.Context) (context.Context, func(
 	return ctx, done, nil
 }
 
-func (s *Service) Stage(ctx context.Context, m release.Manifest, size int64, r io.Reader) error {
+// Images lists published release images and their protection state.
+func (s *Service) Images(ctx context.Context) ([]release.StoredImage, error) {
+	return s.store.ImagesContext(ctx)
+}
+
+func (s *Service) stableMutation(ctx context.Context, fn func() error) error {
 	if !s.mutation.TryLock() {
 		return ErrBlocked
 	}
@@ -357,7 +362,26 @@ func (s *Service) Stage(ctx context.Context, m release.Manifest, size int64, r i
 	if st.Pending != "" {
 		return ErrBlocked
 	}
-	return s.store.Stage(ctx, m, size, r)
+	return fn()
+}
+
+// KeepImage pins hash in kept.json so retention and delete preserve it.
+func (s *Service) KeepImage(ctx context.Context, hash string) error {
+	return s.stableMutation(ctx, func() error { return s.store.KeepImageContext(ctx, hash) })
+}
+
+// UnkeepImage removes hash from kept.json without deleting the image file.
+func (s *Service) UnkeepImage(ctx context.Context, hash string) error {
+	return s.stableMutation(ctx, func() error { return s.store.UnkeepImageContext(ctx, hash) })
+}
+
+// DeleteImage removes an unprotected release image, its manifest, and its splash.
+func (s *Service) DeleteImage(ctx context.Context, hash string) error {
+	return s.stableMutation(ctx, func() error { return s.store.DeleteImageContext(ctx, hash) })
+}
+
+func (s *Service) Stage(ctx context.Context, m release.Manifest, size int64, r io.Reader) error {
+	return s.stableMutation(ctx, func() error { return s.store.Stage(ctx, m, size, r) })
 }
 
 func (s *Service) Activate(ctx context.Context, hash string) (func(context.Context) error, error) {

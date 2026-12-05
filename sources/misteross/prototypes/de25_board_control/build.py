@@ -6,6 +6,8 @@ board. An opt-in canonical package is for model use only.
 """
 from __future__ import annotations
 
+QUARTUS_NEEDS_VENDOR = "de25"
+
 import argparse
 import hashlib
 import importlib.util

@@ -9,6 +9,8 @@ names its toolchain cache and --gpu-router the lock slot that authenticates
 it. Nothing routes on a GPU.
 """
 from __future__ import annotations
+
+QUARTUS_NEEDS_VENDOR = "de25"
 from pathlib import Path
 import sys
 
@@ -32,7 +34,8 @@ MACHINE = Machine(
                            'in a window in HPS DDR. Development only.'},
     interfaces=tuple((name, 1, 0) for name in INTERFACES if name != 'fes.media.pc-floppy') + (
         ('fes.fabric.de25-ata-paged', 1, 0),),
-    shell=(), abi_minor=1)
+    model_interfaces={'486sx': (('fes.capture.pc386-native', 1, 0, False),)},
+    shell=(), abi_minor=1, gpu_router='OFF')
 
 
 def _require_clean_source(root, *, identity_version=2, pinned_inputs=(RECIPE, ABI)):

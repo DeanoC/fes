@@ -73,15 +73,7 @@ while IFS=$'\t' read -r SLUG SRC MODEL CORE PACKAGE_CORE; do
   rm -rf "$OUT" "$PKG_OUT"; mkdir -p "$PKG_OUT" "$(dirname "$OUT")"
   MODEL_ARGS=(); [ "$MODEL" = - ] || MODEL_ARGS=(--model "$MODEL")
   if [ "$CORE" = fes.pc386 ]; then
-    ROUTER=${FES_GPU_ROUTER:-}
-    if [ -z "$ROUTER" ]; then
-      if command -v nvcc >/dev/null 2>&1 || [ -x /usr/local/cuda/bin/nvcc ]; then
-        PATH="/usr/local/cuda/bin:$PATH"
-        ROUTER=CUDA
-      else
-        ROUTER=HIP
-      fi
-    fi
+    ROUTER=${FES_GPU_ROUTER:-OFF}
     MODEL_ARGS+=(--gpu-router "$ROUTER")
   fi
   printf 'started %s %s %s model=%s\n' "$(date -Is)" "$SLUG" "$SRC" "$MODEL" >> "$B/logs/de25-seal.log"

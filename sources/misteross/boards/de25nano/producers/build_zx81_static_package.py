@@ -5,6 +5,8 @@ is required for all three revisions; internal16K review receipts do not apply.
 """
 from __future__ import annotations
 
+QUARTUS_NEEDS_VENDOR = "de25"
+
 import importlib.util
 import json
 from pathlib import Path

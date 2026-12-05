@@ -41,10 +41,10 @@ def lint(name, driver_pattern, qualifier):
             'match': {0: S + driver_pattern}}
 
 TABLE = 'boards/de25nano/pc386/signoff_bases.py'
-# Both DE25 models disable NATIVE_CAPTURE. The scanout's state transitions
-# and frame publication match the reviewed implementation in that configuration.
-# pc386_machine retains the same pixel reset synchronizer. Each fit checks its
-# own reported crossings against the constraints and bases below.
+# The SX enables the native VGA trailer and PCM publisher, both in the
+# machine clock domain. The trailer precedes the existing completed-frame
+# publication and does not change its payload, ownership or CDC handshake.
+# Each fit checks its reported crossings against the same constraints and bases.
 SOURCES = {
     'cores/fes-common/rtl/i386/fes_i386_cpu.sv': '87c3eebf2a8c3f69abe29f936cd75c340afe71ab1c139c4028b90efd579a13ef',
     'cores/fes-pc386/rtl/pc386_at_core.sv': '8a435a9ae29614a5ffa1a4b58b714006f28b1b7e1b333ce5c8b673131d76c35a',
