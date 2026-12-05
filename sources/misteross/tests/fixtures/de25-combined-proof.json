@@ -1,7 +1,7 @@
 {
   "status": "passed",
   "kind": "actual-dual-client-combined-ZX81-PR-RTL",
-  "source_revision": "1f72c11876ec6c5e0574b707fccd7c17b80cd35b",
+  "source_revision": "4143013bfaf0573e3ad304e7777ea794861d0eb4",
   "production_source_committed": true,
   "test_source_committed": true,
   "compiler_source_sha256": {
@@ -123,7 +123,7 @@
     "sources/libmister-runtime/src/native/de25_core_contract.hpp": "c70463c66663853686aa842559d3fd899e473cdea7c3a26e1465787c7b3d1c69",
     "sources/libmister-runtime/src/native/core_composition.hpp": "3f2df836517ed9cfdf2eaa484df3fba6fdabaf80212427b36e44ae4c0a6d8984",
     "sources/libmister-runtime/src/native/ata_disk.hpp": "30105690b55e9a26383a746dcdec3c126fd5391970de3fadbc23078cba6bcc1d",
-    "sources/libmister-runtime/src/native/fes_gp.hpp": "9dfa895da08e28c1cc9f04313bd422f8a93af812109076223da8cb49fc05ac6b",
+    "sources/libmister-runtime/src/native/fes_gp.hpp": "90e8a18ad1cc49431cc4dcaea4427ac50c15264c1bd2f80b3fa69dc5fa2b5016",
     "sources/libmister-runtime/src/native/de25_pr_control.hpp": "c084cfe3acd464072b29e3997ffb71accf4addf9d1f30a2db71600a8b6d136dc",
     "sources/libmister-runtime/src/native/menu_admission.hpp": "1110199f2bb0fd8cbb2c4140a44f63c8458d9e5e1531d4ec3e5ad91fd2fdea46",
     "sources/libmister-runtime/src/native/pc386_machine.hpp": "a276c03830d412271d45893c4cf397f93187bb6d103ad68dfe6f12b5dbd6d3a7",
@@ -361,7 +361,7 @@
   "selected_build_id": "00112233445566778899aabbccddeeff",
   "binaries_sha256": {
     "client-native": "cd110c1d00b69910b8bf96c6a0b914b1036bb791e17c577b9536ecf229ba351a",
-    "Vfes_de25_combined_sim": "00f4aad969524aa1e0ebc3e5dc093f19c4efd6ef32bfe6dcda121640dd7a1409",
+    "Vfes_de25_combined_sim": "0c316a8a1880fd8b7059dcc6c0ce2f633f44d91c4d66bb27ce0cef716b71ed99",
     "client-aarch64": "4f79a3698c986f1238fb866b81a46c54140e00fab895ddf12a42221ba4c3b56e"
   },
   "physical_PR": "selection-mux-model-only",
