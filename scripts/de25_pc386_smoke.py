@@ -160,6 +160,12 @@ class Smoke:
         self.keys(*(DOS_KEYS.get(char, char) for char in command), "enter")
         time.sleep(0.5)
 
+    def dos_command(self, command):
+        # Clear pending FreeCOM input after boot. Quake's console must use
+        # command() directly: Escape closes the console there.
+        self.keys("escape")
+        self.command(command)
+
     def frame(self, name):
         path = self.args.out / f"{name}.png"
         require(grab(self.args.video, path), f"HDMI capture failed: {name}")
@@ -192,8 +198,23 @@ class Smoke:
         self.session = self.host.input_session()
         require(self.session, "pc386 HID session unavailable")
 
+        menu_frames = 0
+
         def dos(frame):
+            nonlocal menu_frames
             text = tesseract(frame, 11)
+            if re.search(r"(?:error (?:reading|writing) to drive|sector not found)", text, re.I) and re.search(
+                    r"(?:abort|ignore|retry)", text, re.I):
+                raise RuntimeError(f"FreeDOS displayed a disk I/O error in {frame.name}")
+            if (not name.startswith("quake") and
+                    re.search(r"Select from Menu", text, re.I) and
+                    re.search(r"Games:\s*DOS in conventional memory", text, re.I)):
+                menu_frames += 1
+                if menu_frames == 2:
+                    self.keys("1")
+                    self.record(name + "_selected_game_profile", {"frame": frame.name, "key": "1"})
+            else:
+                menu_frames = 0
             return {"session": live["id"], "generation": generation} if re.search(
                 r"free\s*com", text, re.I
             ) and re.search(
@@ -263,8 +284,8 @@ class Smoke:
                     "strict_fogcast_completion": True})
 
     def doom(self, name, native=False):
-        self.command("cd doom")
-        self.command("doom")
+        self.dos_command("cd doom")
+        self.dos_command("doom")
         time.sleep(20)
         self.frame(f"{name}-title")
         for _ in range(4):
@@ -309,9 +330,9 @@ class Smoke:
     def quake(self):
         game = self.entry("bench")
         self.boot(game, "quake_freedos")
-        self.command("cd marks")
-        self.command("cd quakes")
-        self.command(QUAKE_COMMAND)
+        self.dos_command("cd marks")
+        self.dos_command("cd quakes")
+        self.dos_command(QUAKE_COMMAND)
         time.sleep(95)
 
         def complete(frame):
@@ -334,8 +355,8 @@ class Smoke:
             return None
 
         self.record("quake_return_to_dos", self.wait_for("quake-return-to-dos", dos_prompt, 35))
-        self.command("cls")
-        self.command(r"type id1\qconsole.log")
+        self.dos_command("cls")
+        self.dos_command(r"type id1\qconsole.log")
 
         def read(frame):
             text = tesseract(frame, 6)
@@ -352,7 +373,14 @@ class Smoke:
         game = self.entry("pmode")
         self.boot(game, "freedos")
         marker = str(secrets.randbelow(89999999) + 10000000)
-        self.command(f"echo {marker} > feshil.txt")
+
+        def read_marker(frame):
+            content = tesseract(frame, 11)
+            return {"value": marker} if marker in {line.strip() for line in content.splitlines()} else None
+
+        self.dos_command(f"echo {marker} > feshil.txt")
+        self.dos_command("type feshil.txt")
+        self.record("save_before_stop", self.wait_for("save-before-stop", read_marker, 15))
         self.doom("doom", native)
         abandoned = self.start_capture("live_at_core_stop") if native else None
         self.stop("doom_stop")
@@ -362,12 +390,7 @@ class Smoke:
                     "interrupted generation published a recording")
             self.record("capture_retired_by_core_stop", {"capture_id": abandoned, "generation": self.generation})
         self.boot(game, "freedos_relaunch")
-        self.command("type feshil.txt")
-
-        def read_marker(frame):
-            content = tesseract(frame, 11)
-            return {"value": marker} if marker in {line.strip() for line in content.splitlines()} else None
-
+        self.dos_command("type feshil.txt")
         self.record("save_relaunch", self.wait_for("save-relaunch", read_marker, 30))
         if native:
             rc, stale, reply = self.host.cli("recording", "status", abandoned)

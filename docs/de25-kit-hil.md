@@ -96,8 +96,11 @@ geometry before claiming J8G, and checks the content hash returned by FogCast
 after import.
 
 For both models the smoke boots FreeDOS from the managed ATA disk, types a
-unique marker to a guest file, plays Doom E1M1 with HDMI audio, then stops and
-relaunches the same entry and reads the marker back. For 486DX it also runs
+unique marker to a guest file and reads it back, plays Doom E1M1 with HDMI
+audio, then stops and relaunches the same entry and reads the marker again.
+If FreeDOS remains at the fixture menu, the smoke selects profile 1 over HID.
+It clears pending text only at the DOS prompt, not at the Quake console.
+For 486DX it also runs
 Quake 1.06 `timedemo demo1` at 320×200 with audio disabled. The model, disk
 identities, gameplay checks, and Quake frame count, elapsed time and FPS go in
 the package's `result.json`. HDMI captures and the restore receipt stay in the

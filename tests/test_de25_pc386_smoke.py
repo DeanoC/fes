@@ -3,12 +3,42 @@ from pathlib import Path
 import tarfile
 import tempfile
 import unittest
+from unittest.mock import Mock, call, patch
 
 from scripts import de25_conformance  # Adds the sibling scripts directory to sys.path.
 from scripts import de25_pc386_smoke as smoke
 
 
 class Pc386SmokeTests(unittest.TestCase):
+    def test_dos_command_clears_input_without_changing_normal_command(self):
+        run = smoke.Smoke.__new__(smoke.Smoke)
+        run.keys = Mock()
+        with patch.object(smoke.time, "sleep"):
+            run.dos_command("cls")
+            run.command("quit")
+        self.assertEqual(run.keys.call_args_list, [
+            call("escape"), call("c", "l", "s", "enter"), call("q", "u", "i", "t", "enter"),
+        ])
+
+    def test_quake_console_does_not_clear_dos_input_until_after_exit(self):
+        run = smoke.Smoke.__new__(smoke.Smoke)
+        run.entry = Mock(return_value="bench")
+        run.boot = Mock()
+        run.dos_command = Mock()
+        run.command = Mock()
+        run.keys = Mock()
+        run.wait_for = Mock(return_value={})
+        run.record = Mock()
+        run.stop = Mock()
+        with patch.object(smoke.time, "sleep"):
+            run.quake()
+        self.assertEqual(run.command.call_args_list, [call("vid_describecurrentmode"), call("quit")])
+        self.assertEqual(run.dos_command.call_args_list, [
+            call("cd marks"), call("cd quakes"), call(smoke.QUAKE_COMMAND), call("cls"),
+            call(r"type id1\qconsole.log"),
+        ])
+        run.keys.assert_called_once_with("y")
+
     def test_timedemo_requires_complete_consistent_result_and_mode(self):
         score = "969 frames 122.6 seconds   7.9 fps"
         mode = "\nlvid_describecurrentmode\n320x200"
