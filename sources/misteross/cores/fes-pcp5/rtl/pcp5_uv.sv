@@ -543,9 +543,10 @@ module pcp5_uv #(parameter bit REGISTERED_U_LENGTH = 0, REGISTERED_DECODE = 0) (
         decoded_t decoded_u, decoded_v;
         logic [4:0] decoded_count;
         logic decoded_pair, valid, operand_started;
-        // The shared machine gives integer issue an exclusive owner.
-        // A live scalar write-enable must not drive the U/V memory mux.
-        wire active_owner = integer_owner && insn_count != 0 && !redirect_valid && !advance_external;
+        // The registered caller provides exclusive ownership. A scalar
+        // write or x87 advance can never coincide with integer_owner, so
+        // neither late strobe participates in integer admission.
+        wire active_owner = integer_owner && insn_count != 0 && !redirect_valid;
         assign u = decoded_u;
         assign v = decoded_v;
         assign execute_count = decoded_count;
@@ -580,7 +581,7 @@ module pcp5_uv #(parameter bit REGISTERED_U_LENGTH = 0, REGISTERED_DECODE = 0) (
     // Staged issue has an exclusive owner. Late scalar write strobes qualify
     // the side-port updates below, but must not gate the fast PC.
     wire external_priority = REGISTERED_DECODE ? !integer_owner : direct_port_busy;
-    assign packet_finish = issue && !advance_external && (!mem_valid || mem_ready);
+    assign packet_finish = issue && (REGISTERED_DECODE || !advance_external) && (!mem_valid || mem_ready);
     logic [4:0] v_available;
     logic [2:0] ud, vd;
     logic [31:0] vpc, nextpc, u_store_addr;
