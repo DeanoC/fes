@@ -190,6 +190,13 @@ a modified library:
   resumed into the launch's cleared memory, with a black screen (#2353). The
   `a20` suite launches with CMOS 0Fh = 09h: the boot must reach the prompt and
   its `resume` check must still resume through 0Ah.
+- **ATA PIO writes wait for `!BSY` (`rombios.c`):** `ata_cmd_data_io` now calls
+  `await_ide(NOT_BSY, iobase1, IDE_TIMEOUT)` unconditionally before reading the
+  status register after transferring each sector. Upstream only awaited `!BSY`
+  on reads (`ioflag == 0`), assuming writes completed asynchronously in a host
+  buffer; DE25 demand-paged ATA keeps `BSY` asserted after the last sector word
+  until the sector write RPC finishes so RPC errors report on the write command,
+  which caused BIOS writes to see `BSY=1` and return `INT 13h AH=0Ch` (#2635).
 
 The boot order and the boot device need no patch: the machine writes CMOS
 2Dh, 38h, 3Dh and 3Fh from the launch's boot device. The floppy POST and INT

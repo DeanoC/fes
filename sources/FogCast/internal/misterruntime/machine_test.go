@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -260,12 +261,12 @@ func TestDiskImageStoreVerifiesReusesAndEvicts(t *testing.T) {
 		t.Fatalf("staged probe %+v %v", status, err)
 	}
 	binding := &protocol.LibraryMachineBinding{GameID: "ultima-vi", Disk: &protocol.StagedDisk{SHA256: sha, Geometry: protocol.DiskGeometry{Cylinders: 2, Heads: 16, SectorsPerTrack: 63}}}
-	request, apiErr := r.resolveStagedDisk(binding)
+	request, apiErr := r.resolveStagedDisk(binding, protocol.AtaDiskMaxBytes)
 	if apiErr != nil || request.Path != filepath.Join(root, sha+".img") || request.Size != 1<<20 || binding.Disk.Size != 1<<20 || request.DataRoot != MediaDataRoot {
 		t.Fatalf("resolve %+v %v", request, apiErr)
 	}
 	binding.Disk.Geometry.Cylinders = 3 // 3 x 16 x 63 sectors exceed 1 MiB
-	if _, apiErr := r.resolveStagedDisk(binding); apiErr == nil {
+	if _, apiErr := r.resolveStagedDisk(binding, protocol.AtaDiskMaxBytes); apiErr == nil {
 		t.Fatal("geometry larger than the staged image admitted")
 	}
 	// Staging more images keeps the most recently used ones.
@@ -323,7 +324,7 @@ func TestStagedFloppiesResolveFromTheKitStore(t *testing.T) {
 	}
 	// A floppy-sized image is still no hard disk.
 	if _, err := r.resolveStagedDisk(&protocol.LibraryMachineBinding{GameID: "msdos-622",
-		Disk: &protocol.StagedDisk{SHA256: a}}); err == nil {
+		Disk: &protocol.StagedDisk{SHA256: a}}, protocol.AtaDiskMaxBytes); err == nil {
 		t.Fatal("floppy-sized hard disk resolved")
 	}
 	// A: cannot read the 1.2M disk, and an unstaged disk is refused.
@@ -345,5 +346,36 @@ func TestStagedFloppiesResolveFromTheKitStore(t *testing.T) {
 	}
 	if _, staged := r.stagedDiskImage(a); staged {
 		t.Fatal("corrupt floppy kept")
+	}
+}
+
+func TestStageWriterFlushesPeriodicallyAndRecordsSyncErrors(t *testing.T) {
+	var buf bytes.Buffer
+	syncs := 0
+	w := &stageWriter{
+		Writer:    &buf,
+		syncEvery: 1024,
+		sync: func() error {
+			syncs++
+			return nil
+		},
+	}
+	chunk := bytes.Repeat([]byte("a"), 600)
+	for i := 0; i < 4; i++ {
+		if _, err := w.Write(chunk); err != nil {
+			t.Fatalf("write %d: %v", i, err)
+		}
+	}
+	if syncs != 2 || buf.Len() != 2400 || w.err != nil {
+		t.Fatalf("syncs=%d len=%d err=%v, want syncs=2 len=2400 err=nil", syncs, buf.Len(), w.err)
+	}
+	wantErr := errors.New("sd sync failed")
+	failing := &stageWriter{
+		Writer:    &buf,
+		syncEvery: 512,
+		sync:      func() error { return wantErr },
+	}
+	if _, err := failing.Write(chunk); !errors.Is(err, wantErr) || !errors.Is(failing.err, wantErr) {
+		t.Fatalf("failing sync returned %v / recorded %v, want %v", err, failing.err, wantErr)
 	}
 }

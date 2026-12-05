@@ -39,16 +39,17 @@ type HardDiskMedia struct {
 	GeometryError string                 `json:"geometry_error,omitempty"`
 }
 
-// ImportHardDiskMedia stores a raw hard-disk image of 1..128 MiB. It never
-// selects the image for an entry.
+// ImportHardDiskMedia stores a raw hard-disk image of 1 MiB to 2 GiB (DE10
+// packages still cap selection/launch at 128 MiB; DE25 paged ATA accepts up to
+// 2 GiB). It never selects the image for an entry.
 func (s *Service) ImportHardDiskMedia(parent context.Context, size int64, body io.Reader) (HardDiskMedia, bool, error) {
 	store, ok := s.catalog.(hardDiskCatalog)
 	if !ok {
 		return HardDiskMedia{}, false, canonicalError(protocol.CodeUnsupportedOperation, nil)
 	}
-	if !protocol.AdmitAtaDiskSize(size) {
+	if !protocol.AdmitHardDiskImportSize(size) {
 		return HardDiskMedia{}, false, &protocol.APIError{Code: protocol.CodeBadRequest, Phase: "request",
-			Message: "hard-disk image must be 1 to 128 MiB in whole 512-byte sectors"}
+			Message: "hard-disk image must be 1 to 2048 MiB in whole 512-byte sectors"}
 	}
 	ctx, cancel := serviceTimeout(parent, max(s.uploadTimeout, HardDiskImportBudget(size)))
 	defer cancel()
@@ -60,7 +61,7 @@ func (s *Service) ImportHardDiskMedia(parent context.Context, size int64, body i
 		return HardDiskMedia{}, false, mapCoreMediaError(err)
 	}
 	media := HardDiskMedia{CoreMedia: value}
-	if geometry, err := protocol.InferDiskGeometry(first.sector, value.Size); err != nil {
+	if geometry, err := protocol.InferDiskGeometryFor(first.sector, value.Size, protocol.AtaDiskPagedMaxBytes); err != nil {
 		media.GeometryError = err.Error()
 	} else {
 		media.Geometry = &geometry
@@ -125,7 +126,7 @@ func (d *hardDiskSource) Close() error {
 // the entry's override or the one its master boot record implies. A table
 // that implies none refuses the launch with the reason. No selection
 // launches with the drive empty.
-func (s *Service) readHardDisk(ctx context.Context, entry catalog.CoreEntry) (*hardDiskSource, error) {
+func (s *Service) readHardDisk(ctx context.Context, entry catalog.CoreEntry, maxBytes int64) (*hardDiskSource, error) {
 	if entry.MediaRole == "" && entry.MediaID == "" {
 		return nil, nil
 	}
@@ -141,14 +142,14 @@ func (s *Service) readHardDisk(ctx context.Context, entry catalog.CoreEntry) (*h
 	if err != nil {
 		return nil, mapCoreMediaError(err)
 	}
-	if media.MediaID != entry.MediaID || !protocol.AdmitAtaDiskSize(media.Size) {
-		return nil, errors.Join(protocol.HardDiskRequestError(), reader.Close())
+	if media.MediaID != entry.MediaID || !protocol.AdmitAtaDiskSizeFor(media.Size, maxBytes) {
+		return nil, errors.Join(protocol.HardDiskRequestErrorFor(maxBytes), reader.Close())
 	}
 	sector := make([]byte, protocol.AtaDiskSectorBytes)
 	if _, err := io.ReadFull(reader, sector); err != nil {
 		return nil, errors.Join(canonicalError(protocol.CodeInternal, safeContextError(err)), reader.Close())
 	}
-	geometry, err := protocol.InferDiskGeometry(sector, media.Size)
+	geometry, err := protocol.InferDiskGeometryFor(sector, media.Size, maxBytes)
 	if entry.DiskGeometry != nil {
 		geometry, err = *entry.DiskGeometry, nil
 	}
@@ -156,8 +157,8 @@ func (s *Service) readHardDisk(ctx context.Context, entry catalog.CoreEntry) (*h
 		return nil, errors.Join(&protocol.APIError{Code: protocol.CodeBadRequest, Phase: "admission", Message: err.Error()}, reader.Close())
 	}
 	disk := protocol.StagedDisk{SHA256: media.MediaID, Size: media.Size, Geometry: geometry}
-	if !disk.Valid() {
-		return nil, errors.Join(protocol.HardDiskRequestError(), reader.Close())
+	if !disk.ValidFor(maxBytes) {
+		return nil, errors.Join(protocol.HardDiskRequestErrorFor(maxBytes), reader.Close())
 	}
 	return &hardDiskSource{disk: disk, reader: readCloser{Reader: io.MultiReader(bytes.NewReader(sector), reader), Closer: reader}}, nil
 }

@@ -357,8 +357,9 @@ struct MediaDataInspection {
 };
 
 // A fes.media.ata-disk launch: the staged immutable base image, the geometry
-// its partition table was written with, and the media-data root that holds
-// its game's chunk delta.
+// its partition table was written with, optional BIOS CMOS 39h translation
+// (0=none, 1=lba, 2=large, 3=rechs; DE25 paged ATA only), and the media-data
+// root that holds its game's chunk delta.
 struct AtaDiskImage {
 	std::string path;
 	std::uint32_t size = 0;
@@ -367,6 +368,7 @@ struct AtaDiskImage {
 	std::uint16_t cylinders = 0;
 	std::uint16_t heads = 0;
 	std::uint16_t sectors_per_track = 0;
+	std::uint8_t translation = 0;
 };
 
 // A next-launch settings change: Pong's paddle speed, the pc386 settings, or the PC/XT settings.

@@ -1549,7 +1549,7 @@ def parse_system(text: str) -> dict:
     return report
 
 
-def system_failures(report: dict, *, expect_floppy: bool = True) -> list[str]:
+def system_failures(report: dict, *, expect_floppy: bool = True, expect_crc: bool = True) -> list[str]:
     """Check media CRCs at launch, standalone boot and the disk and record at Stop."""
     failures = []
     if report.get('mailbox'):
@@ -1557,7 +1557,7 @@ def system_failures(report: dict, *, expect_floppy: bool = True) -> list[str]:
     end = report.get('end') or {}
     if end.get('reason') != 'prompt':
         failures.append(f'the system did not reach the prompt: {end.get("reason")}')
-    if report.get('crc_rejected') is None:
+    if expect_crc and report.get('crc_rejected') is None:
         failures.append('a wrong CRC was not rejected')
     if expect_floppy and report.get('floppy') is None:
         failures.append('the held launch floppy did not become ready')
@@ -1635,7 +1635,7 @@ def fixture_with(args, suite: str, source: str, name: str, base: Path | None = N
     return disk
 
 
-def run_system(args, *, expect_floppy: bool = True) -> dict:
+def run_system(args, *, expect_floppy: bool = True, expect_crc: bool = True) -> dict:
     """FreeDOS to the prompt on pc386_system, everything below top.sv, with the
     DDR ports on one window model and a host that does the runtime's launch,
     keyboard and mouse input and Stop through the mailbox and the window."""
@@ -1658,7 +1658,7 @@ def run_system(args, *, expect_floppy: bool = True) -> dict:
     report['command'] = [str(Path(arg).relative_to(ROOT)) if arg.startswith(str(ROOT)) else arg for arg in command]
     report['exit'] = run.returncode
     report['governor'] = {'preset': args.preset, 'frequency': args.frequency, 'turbo': args.turbo}
-    report['failures'] = system_failures(report, expect_floppy=expect_floppy)
+    report['failures'] = system_failures(report, expect_floppy=expect_floppy, expect_crc=expect_crc)
     governed = bool(args.preset) and not args.turbo
     if report.get('status') and report['status'].get('governed') != int(governed):
         report['failures'].append(f'preset {args.preset}, turbo {args.turbo}: the governor '

@@ -26,7 +26,7 @@
     "bios": {
       "file": "pc386-bios.bin",
       "bytes": 65536,
-      "sha256": "0f831b5a0900940d80815e6815ac5afb6b582c6f117f4d4dcd30577fe06b73a4"
+      "sha256": "2d59449be70b0e76248625e35cbebbfb883d5d19f39370751704dd606c4c5ca1"
     },
     "vgabios": {
       "file": "pc386-vgabios.bin",
@@ -36,6 +36,6 @@
   },
   "rom_hex": {
     "file": "pc386-rom.hex",
-    "sha256": "728b7bc803c0405da6e57a10b38827fbfab22a133cc9c81738d34336f1433a55"
+    "sha256": "02dc00d4c9f8421e5844e89897ce4ff06b5295de350ab1825ffe583216914825"
   }
 }

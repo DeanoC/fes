@@ -30,12 +30,12 @@ class Dma2RegistersTests(unittest.TestCase):
         self.assertIn(RTL / 'pc386_dma2_registers.sv', sim.AT_RTL)
         self.assertIn(RTL / 'pc386_dma2_registers.sv', sim.MACHINE_RTL)
 
-    def test_the_de25_no_longer_derives_the_at_core(self):
+    def test_the_de25_no_longer_derives_dma2(self):
         board = ROOT / 'boards/de25nano/pc386'
         self.assertFalse((board / 'pc386_dma2_registers.sv').exists())
         for name in ('derive.py', 'build.py', 'sim.py'):
             text = (board / name).read_text()
-            self.assertNotIn('retarget_at_core', text)
+            self.assertNotIn('AT_DMA2', text)
             self.assertNotIn('pc386_dma2_registers', text)
 
 

@@ -11,6 +11,7 @@
 #include "native/core_package.hpp"
 #include "native/de25_core_contract.hpp"
 #include "native/generated/de10_nano.hpp"
+#include "native/generated/fes_de25_ata_paged.hpp"
 #include "native/generated/fes_de25_computer.hpp"
 #include "native/generated/fes_gp.hpp"
 #include "native/generated/fes_simple_computer.hpp"
@@ -910,6 +911,7 @@ CoreDriverResult FesGpCoreDriver::Identify(const CoreDriverContext& context,
 	pc386_machine_ = false;
 	pcxt_machine_ = false;
 	ata_disk_ = false;
+	ata_disk_paged_ = false;
 	pc_floppy_ = false;
 	keyboard_hid_ = false;
 	mouse_relative_ = false;
@@ -936,6 +938,7 @@ CoreDriverResult FesGpCoreDriver::Identify(const CoreDriverContext& context,
 			if (interface.id == FesComputerInterfacePc386MachineID) pc386_machine_ = true;
 			if (interface.id == FesComputerInterfacePcxtMachineID) pcxt_machine_ = true;
 			if (interface.id == FesComputerInterfaceMediaAtaDiskID) ata_disk_ = true;
+			if (interface.id == kDe25AtaPagedInterfaceID) ata_disk_paged_ = true;
 			if (interface.id == FesComputerInterfaceMediaPcFloppyID) pc_floppy_ = true;
 			if (interface.id == kFirmwareUploadInterfaceID) firmware_upload_ = true;
 			if (interface.id == FesComputerInterfaceMediaApple2FloppyID ||
@@ -1006,11 +1009,13 @@ CoreDriverResult FesGpCoreDriver::Identify(const CoreDriverContext& context,
 		if (error.ok() && ata_disk_) {
 			AtaDiskInfo info;
 			error = ReadAtaDiskInfo(deadline, &info);
+			const std::uint32_t expected_max = AtaDiskMaxBytes();
 			if (error.ok() && (info.state != FesComputerMediaStateEmpty ||
-				info.minimum != FesComputerAtaDiskMinBytes || info.maximum != FesComputerAtaDiskMaxBytes ||
+				info.minimum != FesComputerAtaDiskMinBytes || info.maximum != expected_max ||
 				info.chunk_sectors != FesComputerAtaDiskChunkSectors))
 				error = Mismatch("invalid live ATA disk",
-					"empty disk of 1..128 MiB with 128-sector chunks",
+					ata_disk_paged_ ? "empty disk of 1..2048 MiB with 128-sector chunks" :
+						"empty disk of 1..128 MiB with 128-sector chunks",
 					"state=" + std::to_string(info.state) + " minimum=" + std::to_string(info.minimum) +
 						" maximum=" + std::to_string(info.maximum) + " chunk=" +
 						std::to_string(info.chunk_sectors));
@@ -1025,6 +1030,7 @@ CoreDriverResult FesGpCoreDriver::Identify(const CoreDriverContext& context,
 			pc386_machine_ = false;
 			pcxt_machine_ = false;
 			ata_disk_ = false;
+			ata_disk_paged_ = false;
 			pc_floppy_ = false;
 			firmware_upload_ = false;
 			media_units_.clear();
@@ -2326,6 +2332,11 @@ Error FesGpCoreDriver::SetWallClock(const std::tm& local, std::uint64_t deadline
 	return WithPhase(error, "transport");
 }
 
+std::uint32_t FesGpCoreDriver::AtaDiskMaxBytes() const
+{
+	return ata_disk_paged_ ? FesDe25AtaPagedMaxBytes : FesComputerAtaDiskMaxBytes;
+}
+
 Error FesGpCoreDriver::ReadAtaDiskInfo(std::uint64_t deadline, AtaDiskInfo* info)
 {
 	if (!ata_disk_ || !info) return {ErrorCode::unsupported_interface, "ATA disk is unavailable", "input"};
@@ -2356,13 +2367,13 @@ Error FesGpCoreDriver::AtaDiskControl(std::uint16_t argument, std::uint64_t dead
 }
 
 Error FesGpCoreDriver::CommitAtaDisk(std::uint32_t sectors, std::uint16_t cylinders, std::uint16_t heads,
-	std::uint16_t sectors_per_track, std::uint32_t crc, std::uint64_t deadline)
+	std::uint16_t sectors_per_track, std::uint32_t crc, std::uint64_t deadline, std::uint16_t flags)
 {
 	if (!ata_disk_) return {ErrorCode::unsupported_interface, "ATA disk is unavailable", "input"};
 	const std::uint16_t words[FesComputerDiskCommitWordCount] = {
 		static_cast<std::uint16_t>(sectors), static_cast<std::uint16_t>(sectors >> 16),
 		cylinders, heads, sectors_per_track,
-		static_cast<std::uint16_t>(crc), static_cast<std::uint16_t>(crc >> 16), 0};
+		static_cast<std::uint16_t>(crc), static_cast<std::uint16_t>(crc >> 16), flags};
 	Error error;
 	for (std::uint8_t word = 0; word < FesComputerDiskCommitWordCount && error.ok(); ++word)
 		error = ComputerCommand(FesComputerOpcodeDiskCommit, word, words[word], deadline);

@@ -222,7 +222,7 @@ func (a *App) coreLibraryAsyncDisksLocked(disks int, work func(context.Context) 
 			if cap.Role == protocol.HardDiskRole {
 				// A host drive streams into the launcher before the upload
 				// completes. Cover both bounded transfers and selection.
-				budget = 2 * hostclient.HardDiskImportBudget(protocol.AtaDiskMaxBytes)
+				budget = 2 * hostclient.HardDiskImportBudget(cap.MaxBytes)
 				break
 			}
 		}
@@ -596,7 +596,7 @@ func (a *App) importCoreLibraryFileLocked(path string) {
 	role := strings.TrimPrefix(pick, "media:")
 	limit := storage.MaxFileBytes
 	if pick == "media:"+protocol.HardDiskRole {
-		limit = protocol.AtaDiskMaxBytes
+		limit = protocol.AtaDiskPagedMaxBytes
 	}
 	if max < 1 || max > limit {
 		s.Status = "Unsupported media requirement"
