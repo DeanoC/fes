@@ -577,6 +577,9 @@ module pcp5_uv #(parameter bit REGISTERED_U_LENGTH = 0, REGISTERED_DECODE = 0) (
     result_t ru, rv;
     logic issue, pair_eligible, paired, memory_in_v;
     wire direct_port_busy = !REGISTERED_DECODE && (scalar_gpr_we || scalar_flags_we);
+    // Staged issue has an exclusive owner. Late scalar write strobes qualify
+    // the side-port updates below, but must not gate the fast PC.
+    wire external_priority = REGISTERED_DECODE ? !integer_owner : direct_port_busy;
     assign packet_finish = issue && !advance_external && (!mem_valid || mem_ready);
     logic [4:0] v_available;
     logic [2:0] ud, vd;
@@ -648,7 +651,7 @@ module pcp5_uv #(parameter bit REGISTERED_U_LENGTH = 0, REGISTERED_DECODE = 0) (
             retire_pc0 <= 0;
             retire_pc1 <= 0;
             for (int i = 0; i < 8; i++) gpr[i] <= 0;
-        end else if (redirect_valid || advance_external || scalar_gpr_we || scalar_flags_we) begin
+        end else if (redirect_valid || advance_external || external_priority) begin
             if (scalar_gpr_we) gpr[scalar_gpr_addr] <= scalar_gpr_data;
             if (scalar_flags_we) eflags <= scalar_flags_data;
             else if (advance_external) eflags[16] <= 0;
