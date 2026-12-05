@@ -17,7 +17,8 @@ ROOT = Path(__file__).resolve().parents[1]
 DOC = Path("docs/licensing/README.md")
 VENDOR_DIRS = {"vendor", "third_party"}
 LICENCE_NAMES = re.compile(r"^(LICEN[CS]E|COPYING)", re.IGNORECASE)
-ROW_PATH = re.compile(r"^\|\s*`([^`]+)`")
+FIRST_CELL = re.compile(r"^\|([^|]*)\|")
+QUOTED = re.compile(r"`([^`]+)`")
 LICENCE_GRANT = re.compile(
     rb"SPDX-License-Identifier:|Permission is (hereby )?granted|"
     rb"GNU (Lesser )?General Public License|Redistribution and use in source"
@@ -47,9 +48,9 @@ def vendored_components(files: list[Path]) -> set[Path]:
 def documented_paths(doc_text: str) -> set[str]:
     paths = set()
     for line in doc_text.splitlines():
-        m = ROW_PATH.match(line)
+        m = FIRST_CELL.match(line)
         if m:
-            for p in m.group(1).split("`, `"):
+            for p in QUOTED.findall(m.group(1)):
                 paths.add(p.strip())
     return paths
 

@@ -45,15 +45,15 @@ These are compiled into RBF bitstreams and sealed `.fcore` packages.
 | `sources/misteross/cores/fes-pcxt/vendor/mcl86` | MCL86 8088 (Ted Fried) | MIT files; GPL-3.0 for the unmarked microcode image | same, `rtl/8088` | PC/XT |
 | `sources/misteross/cores/fes-pc386/vendor/nuked-opl3` | Nuked-OPL3 (reference model) | LGPL-2.1-or-later | [nukeykt/Nuked-OPL3](https://github.com/nukeykt/Nuked-OPL3) `765ec962` | pc386 simulation only |
 | `sources/misteross/cores/fes-pc386/vendor/opl2_fpga` | opl2_fpga (Greg Taylor) | LGPL-3.0-or-later | [gtaylormb/opl2_fpga_MiSTer](https://github.com/gtaylormb/opl2_fpga_MiSTer) `451e5b0b` | pc386 |
-| `sources/misteross/cores/fes-c64` (`c64_sid*`) | reSID-derived SID model and tables (Dag Lem) | GPL-2.0-or-later | reSID | C64 |
-| `sources/misteross/cores/fes-atari-st` (`st_ym_*`, `data/`) | YM2149 tables from Hatari and Paulo Simoes | GPL-2.0-or-later | Hatari v2.5.0, recorded in `data/source.json` | Atari ST |
+| `sources/misteross/cores/fes-c64/rtl/c64_sid.COPYING` (and the SID files beside it) | reSID-derived SID model and tables (Dag Lem) | GPL-2.0-or-later | reSID | C64 |
+| `sources/misteross/cores/fes-atari-st/data`, `sources/misteross/cores/fes-atari-st/rtl/st_ym_mix_rom.sv` | YM2149 tables from Hatari and Paulo Simoes | GPL-2.0-or-later | Hatari v2.5.0, recorded in `data/source.json` | Atari ST |
 
 ## Firmware and media in Git
 
 | Path | Component | Licence | Text in repo | Shipped in |
 | --- | --- | --- | --- | --- |
 | `sources/misteross/cores/fes-pcxt/firmware/GLABIOS_0.4.2_8X.ROM` | GLaBIOS 0.4.2 (fonts CC-BY-SA-4.0) | GPL-3.0 | yes | PC/XT package |
-| `sources/misteross/cores/fes-pcxt/firmware/cga-font-8x8.bin`, `mda-font-8x14.bin` | CGA/MDA fonts from VGABios | public domain (stated upstream) | notices file | PC/XT package |
+| `sources/misteross/cores/fes-pcxt/firmware/cga-font-8x8.bin`, `sources/misteross/cores/fes-pcxt/firmware/mda-font-8x14.bin` | CGA/MDA fonts from VGABios | public domain (stated upstream) | notices file | PC/XT package |
 | `sources/misteross/cores/fes-pcxt/firmware/freedos-1.4-xt-360.img` | FreeDOS kernel 2043 + FreeCOM 0.86a | GPL-2.0-or-later / GPL-2.0 | yes | bundled disk |
 | `sources/misteross/cores/fes-pc386/firmware/rombios` | Bochs ROM BIOS | LGPL-2.1-or-later | yes | pc386 package |
 | `sources/misteross/cores/fes-pc386/firmware/vgabios` | LGPL VGABios | LGPL-2.1-or-later | yes | pc386 package |
@@ -72,7 +72,7 @@ EmuTOS 1.4 under GPL-2.0-only) is covered by [bundled firmware](../bundled-firmw
 | `platform/embedded/entry/vendor/puff` | puff from zlib (Mark Adler) | zlib | TamaGo entry |
 | `platform/embedded/firmware/nano_jitter_vendor` | jitterentropy (Stephan Mueller) | BSD-3-Clause or GPL-2.0 | DE25 firmware |
 | `platform/embedded/firmware` (TF-A patches) | Trusted Firmware-A (Arm, Intel, Altera) | BSD-3-Clause | DE25 firmware |
-| Go modules (`sources/FogCast/go.mod`, `platform/**/go.mod`) | tamago, gvisor, modernc sqlite, gopher-lua, go-smb2, dnssd, mdns, miekg/dns, golang.org/x/*, others | BSD-2/3-Clause, MIT, Apache-2.0 | kit software, TamaGo |
+| `sources/FogCast/go.mod`, `platform/go.mod`, `platform/embedded/tamago/go.mod` (Go modules) | tamago, gvisor, modernc sqlite, gopher-lua, go-smb2, dnssd, mdns, miekg/dns, golang.org/x/*, others | BSD-2/3-Clause, MIT, Apache-2.0 | kit software, TamaGo |
 | Buildroot packages (`image/buildroot`) | Linux, BusyBox, C library, BlueZ, util-linux, ntfs-3g, dropbear, curl, zlib, libpng, freetype, imlib2 | GPL-2.0, LGPL, BSD, MIT and others | DE10 and DE25 Linux images |
 | Upstream MiSTer RBFs | fetched on the kit from MiSTer-devel by recipe; FES does not redistribute them | GPL | not shipped by FES |
 

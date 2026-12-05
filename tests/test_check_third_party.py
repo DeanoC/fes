@@ -52,6 +52,23 @@ class CheckThirdPartyTests(unittest.TestCase):
         })
         self.assertTrue(any("not tracked" in e for e in ctp.check(root)))
 
+    def test_every_path_in_first_cell_is_parsed(self):
+        doc = "| `a/vendor/one`, `b/vendor/two` | MIT |\n"
+        self.assertEqual(ctp.documented_paths(doc), {"a/vendor/one", "b/vendor/two"})
+        root = self.repo({
+            "a/vendor/one/LICENSE": "MIT",
+            "b/vendor/two/LICENSE": "MIT",
+            "docs/licensing/README.md": doc,
+        })
+        self.assertEqual(ctp.check(root), [])
+
+    def test_stale_second_path_fails(self):
+        root = self.repo({
+            "a/vendor/one/LICENSE": "MIT",
+            "docs/licensing/README.md": "| `a/vendor/one`, `gone/thing` | MIT |\n",
+        })
+        self.assertTrue(any("gone/thing" in e for e in ctp.check(root)))
+
     def test_repository_is_clean(self):
         self.assertEqual(ctp.check(ctp.ROOT), [])
 
