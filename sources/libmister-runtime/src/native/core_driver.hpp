@@ -81,6 +81,10 @@ public:
 	// do not implement them reject before any hardware access.
 	virtual Error SetKeyboardHid(const KeyboardHidRows&, std::uint64_t)
 	{ return {ErrorCode::unsupported_interface, "keyboard HID unavailable", "input"}; }
+	// One later step of a keyboard that needs them (fes.keyboard.events);
+	// *pending says whether another is needed.
+	virtual Error ServiceKeyboard(std::uint64_t, bool* pending)
+	{ *pending = false; return {}; }
 	virtual Error LoadMedia(const std::vector<std::uint8_t>&, std::uint64_t)
 	{ return {ErrorCode::unsupported_interface, "computer media unavailable", "request"}; }
 	virtual Error LoadCartridge(const std::vector<std::uint8_t>&, std::vector<std::uint8_t>*, std::uint64_t)

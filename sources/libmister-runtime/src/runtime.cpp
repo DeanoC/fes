@@ -180,7 +180,8 @@ public:
 		: mutex_(), condition_(), hardware_(hardware),
 		  log_(log), status_(), faults_(), busy_(false), started_(false),
 		  stopping_(false), next_generation_(0), active_generation_(0),
-		  pending_fault_generation_(0), test_capture_reader_(test_capture_reader), fault_thread_(&Impl::DrainFaults, this)
+		  pending_fault_generation_(0), test_capture_reader_(test_capture_reader), fault_thread_(&Impl::DrainFaults, this),
+		  keyboard_thread_(&Impl::ServiceKeyboard, this)
 	{
 		instance_ = test_instance ? *test_instance : NewRuntimeInstance();
 		hardware_.SetFaultSink(this);
@@ -198,6 +199,7 @@ public:
 		}
 		condition_.notify_all();
 		if (fault_thread_.joinable()) fault_thread_.join();
+		if (keyboard_thread_.joinable()) keyboard_thread_.join();
 	}
 
 	void ReportHardwareFault(HardwareFault fault) override
@@ -1116,19 +1118,40 @@ public:
 			return Invalid("invalid keyboard HID snapshot");
 		{
 			std::lock_guard<std::mutex> lock(mutex_);
-			if (busy_ || !started_ || pending_fault_generation_ != 0 ||
+			if (!started_ || pending_fault_generation_ != 0 ||
 				status_.state != State::running_development)
 				return Busy("keyboard session is not available");
 			if (instance_.empty() || instance != instance_ || generation != active_generation_ || generation != status_.generation ||
 				package_id != status_.active_package.package_id)
 				return Invalid("keyboard package or generation changed");
 			if (!DeclaresComputerInterface(status_.active_package.descriptor,
-				FesComputerInterfaceKeyboardHidID))
+					FesComputerInterfaceKeyboardHidID) &&
+				!DeclaresComputerInterface(status_.active_package.descriptor,
+					FesComputerInterfaceKeyboardEventsID))
 				return {ErrorCode::unsupported_interface,
 					"keyboard HID requires fes.computer with fes.keyboard.hid", "compatibility"};
 			bool neutral = true;
 			for (const std::uint16_t row : rows) if (row != 0) neutral = false;
 			if (status_.menu_display.launcher_focus && !neutral) return {};
+			if (busy_) {
+				if (!keyboard_service_busy_)
+					return Busy("keyboard session is not available");
+				// Preserve each snapshot while the event worker owns the mailbox.
+				// Coalescing here can erase a press when its release arrives before
+				// the worker gets another turn.
+				keyboard_snapshots_.push_back(rows);
+				keyboard_generation_ = generation;
+				keyboard_steps_ = 0;
+				return {};
+			}
+			if (!keyboard_snapshots_.empty()) {
+				// Keep later requests behind queued snapshots, even between worker
+				// steps when no hardware operation currently owns the runtime.
+				keyboard_snapshots_.push_back(rows);
+				keyboard_generation_ = generation;
+				keyboard_steps_ = 0;
+				return {};
+			}
 			busy_ = true;
 		}
 		const Error error = hardware_.SetKeyboardHid(rows);
@@ -1137,9 +1160,14 @@ public:
 		if (!error.ok() && error.code != ErrorCode::invalid_request &&
 			error.code != ErrorCode::unsupported_interface)
 			ReportHardwareFault({generation, error});
+		const bool pending = error.ok() && hardware_.KeyboardPending();
 		{
 			std::lock_guard<std::mutex> lock(mutex_);
 			busy_ = false;
+			// Key events the core refused or has not delivered yet: the
+			// keyboard thread takes the later steps.
+			keyboard_generation_ = pending ? generation : 0;
+			keyboard_steps_ = 0;
 		}
 		condition_.notify_all();
 		return error;
@@ -1441,6 +1469,8 @@ public:
 	{
 		capture_.Retire();
 		active_generation_ = 0;
+		keyboard_snapshots_.clear();
+		keyboard_generation_ = 0;
 	}
  // Give one lifecycle operation a bounded chance to claim the runtime after
  // the current display transfer. New frames cannot enter while it waits.
@@ -1663,6 +1693,66 @@ public:
 		return idle_error;
 	}
 
+	// fes.keyboard.events' later steps (mister-packages docs/computer-io.md,
+	// "Key events"): while the last keyboard snapshot left the core with
+	// events refused or not yet delivered, one hardware step a millisecond,
+	// and one every ten once that has gone on for 32 steps. A step takes the
+	// hardware as any request does, and waits its turn when another has it.
+	void ServiceKeyboard()
+	{
+		std::unique_lock<std::mutex> lock(mutex_);
+		for (;;) {
+			condition_.wait(lock, [this]() { return stopping_ || keyboard_generation_ != 0; });
+			if (stopping_) return;
+			const auto interval = std::chrono::milliseconds(keyboard_steps_ < 32 ? 1 : 10);
+			if (condition_.wait_for(lock, interval, [this]() { return stopping_; })) return;
+			const std::uint64_t generation = keyboard_generation_;
+			if (generation == 0) continue;
+			if (generation != active_generation_ || pending_fault_generation_ != 0 ||
+				status_.state != State::running_development) {
+				keyboard_snapshots_.clear();
+				keyboard_generation_ = 0;
+				continue;
+			}
+			if (busy_) continue;
+			busy_ = true;
+			keyboard_service_busy_ = true;
+			lock.unlock();
+			Error error = hardware_.ServiceKeyboard();
+			bool pending = error.ok() && hardware_.KeyboardPending();
+			if (!error.ok()) ReportHardwareFault({generation, error});
+			lock.lock();
+			unsigned applied_snapshots = 0;
+			while (error.ok() && !pending && generation == active_generation_ &&
+				pending_fault_generation_ == 0 && !keyboard_snapshots_.empty() &&
+				applied_snapshots < 16) {
+				const KeyboardHidRows rows = keyboard_snapshots_.front();
+				keyboard_snapshots_.pop_front();
+				++applied_snapshots;
+				keyboard_steps_ = 0;
+				lock.unlock();
+				error = hardware_.SetKeyboardHid(rows);
+				pending = error.ok() && hardware_.KeyboardPending();
+				if (!error.ok() && error.code != ErrorCode::invalid_request &&
+					error.code != ErrorCode::unsupported_interface)
+					ReportHardwareFault({generation, error});
+				lock.lock();
+			}
+			if (!error.ok() || generation != active_generation_ ||
+				pending_fault_generation_ != 0) {
+				keyboard_snapshots_.clear();
+				keyboard_generation_ = 0;
+			} else if (!pending && keyboard_snapshots_.empty()) {
+				keyboard_generation_ = 0;
+			} else if (keyboard_steps_ < 32) {
+				++keyboard_steps_;
+			}
+			keyboard_service_busy_ = false;
+			busy_ = false;
+			condition_.notify_all();
+		}
+	}
+
 	void DrainFaults()
 	{
 		for (;;) {
@@ -1755,6 +1845,7 @@ public:
 	std::string instance_;
 	std::deque<HardwareFault> faults_;
 	bool busy_;
+	bool keyboard_service_busy_ = false;
 	bool menu_frame_busy_=false;
 	unsigned menu_mutation_waiters_=0;
 	bool started_;
@@ -1767,9 +1858,14 @@ public:
  std::uint64_t prepared_generation_=0,preparations_=0;
 	std::uint64_t active_generation_;
 	std::uint64_t pending_fault_generation_;
+	// The generation whose keyboard still needs steps, and how many it has had.
+	std::uint64_t keyboard_generation_ = 0;
+	unsigned keyboard_steps_ = 0;
+	std::deque<KeyboardHidRows> keyboard_snapshots_;
 	const std::string test_capture_reader_;
 	NativeCaptureWorker capture_;
 	std::thread fault_thread_;
+	std::thread keyboard_thread_;
 };
 
 Runtime::Runtime(Hardware& hardware, LogSink& log)

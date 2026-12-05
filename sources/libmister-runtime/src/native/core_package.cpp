@@ -1094,6 +1094,7 @@ Error CheckCoreCompatibility(const CoreDescriptor& descriptor, NativePlatform pl
 		bool spectrum_disk = false;
 		bool second_word = false;
 		bool ata_disk = false, pc_floppy = false;
+		int keyboards = 0;
 		int media_units = 0;
 		int buses = 0;
 		for (const auto& interface : descriptor.interfaces) {
@@ -1110,6 +1111,7 @@ Error CheckCoreCompatibility(const CoreDescriptor& descriptor, NativePlatform pl
 				interface.id == FesComputerInterfaceMediaZx81TapeID;
 			const bool known = interface.id == FesComputerInterfaceVideoFixed720p60ID ||
 				interface.id == FesComputerInterfaceKeyboardHidID ||
+				interface.id == FesComputerInterfaceKeyboardEventsID ||
 				interface.id == FesComputerInterfaceMouseRelativeID ||
 				interface.id == FesComputerInterfaceMediaAtariStFloppyWriteID ||
 				interface.id == FesComputerInterfaceMediaPcxtFloppyWriteID ||
@@ -1159,13 +1161,19 @@ Error CheckCoreCompatibility(const CoreDescriptor& descriptor, NativePlatform pl
 				interface.id == FesComputerInterfacePc386MachineID ||
 				interface.id == FesComputerInterfacePcxtMachineID ||
 				interface.id == FesComputerInterfaceRtcWallClockID ||
+				interface.id == FesComputerInterfaceKeyboardEventsID ||
 				interface.id == FesComputerInterfaceMediaPcFloppyID) second_word = true;
+			if (interface.id == FesComputerInterfaceKeyboardHidID ||
+				interface.id == FesComputerInterfaceKeyboardEventsID) keyboards++;
 			if (interface.id == FesComputerInterfaceMediaAtaDiskID) ata_disk = true;
 			if (interface.id == FesComputerInterfaceMediaPcFloppyID) pc_floppy = true;
 		}
 		if (second_word && descriptor.abi.minor < 1)
 			return CompatibilityError(ErrorCode::unsupported_abi,
 				"computer capability bits 16..31 require ABI 1.1");
+		if (keyboards > 1)
+			return CompatibilityError(ErrorCode::unsupported_interface,
+				"a computer declares one keyboard interface");
 		bool writable = false, geometry = false, st_medium = false, pcxt_medium = false, pcxt_writable = false;
 		for (const auto& interface : descriptor.interfaces) {
 			geometry |= interface.id == FesComputerInterfaceMediaAtariStFloppyGeometryID && interface.required && interface.major == 1 && interface.minor == 0;

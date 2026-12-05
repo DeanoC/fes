@@ -77,7 +77,7 @@ struct De25StandardInterface {
 // image sizes its upload endpoint takes; a machine without one is format 2.
 struct De25StandardCore {
 	const char* id;
-	std::array<De25StandardInterface, 8> interfaces;
+	std::array<De25StandardInterface, 9> interfaces;
 	std::array<std::uint32_t, 2> firmware_bytes;
 	// The static profile adds the optional expansion bus to this machine.
 	const char* static_bus;
@@ -89,6 +89,9 @@ struct De25StandardCore {
 	// Such a machine runs only where the runtime has a window backend, so
 	// its interfaces are advertised only there.
 	bool hps_window = false;
+	// Whether its keyboard is fes.keyboard.events in place of the shell's
+	// fes.keyboard.hid.
+	bool key_events = false;
 };
 // The shell every standard machine shares: its video, input and audio, and
 // the session plane on the allocated scanout.
@@ -192,9 +195,10 @@ constexpr std::array<De25StandardCore, 13> kDe25StandardCores = {{
 		  {generated::FesComputerInterfacePersistenceWordsID, 1, 0},
 		  {generated::FesComputerInterfaceRtcWallClockID, 1, 0},
 		  {generated::FesComputerInterfacePc386MachineID, 1, 0},
+		  {generated::FesComputerInterfaceKeyboardEventsID, 1, 0},
 		  {"fes.fabric.de25-hps-window", 1, 0},
 		  {kDe25AtaPagedInterfaceID, 1, 0}}},
-		{{0, 0}}, nullptr, 1, false, true},
+		{{0, 0}}, nullptr, 1, false, true, true},
 }};
 inline const De25StandardCore* FindDe25StandardCore(const std::string& id)
 {
@@ -246,7 +250,8 @@ inline Error CheckDe25StandardComputerContract(const CoreDescriptor& descriptor)
 	Error error = De25BuildWords(descriptor.build.id, &words);
 	if (!error.ok()) return error;
 	const auto in_shell = [core](const De25StandardInterface& candidate) {
-		return core->gamepad || std::string(candidate.id) != FesComputerInterfaceGamepadPortsID;
+		return (core->gamepad || std::string(candidate.id) != FesComputerInterfaceGamepadPortsID) &&
+			(!core->key_events || std::string(candidate.id) != FesComputerInterfaceKeyboardHidID);
 	};
 	std::size_t expected = 0;
 	for (const auto& interface : kDe25StandardShell) if (in_shell(interface)) ++expected;

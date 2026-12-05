@@ -49,10 +49,12 @@ func (i SessionCoreInterface) IsKeyboard() bool {
 	return i.ID == "fes.keyboard" && i.Major == 1 && i.Minor == 0
 }
 
-// IsKeyboardHID reports the exact fes.keyboard.hid 1.0 interface: clients
-// forward every physical key as a USB HID usage and keep no chrome keys.
+// IsKeyboardHID reports the exact fes.keyboard.hid 1.0 interface, or
+// fes.keyboard.events 1.0, which the runtime feeds from the same key state:
+// clients forward every physical key as a USB HID usage and keep no chrome
+// keys.
 func (i SessionCoreInterface) IsKeyboardHID() bool {
-	return i.ID == "fes.keyboard.hid" && i.Major == 1 && i.Minor == 0
+	return (i.ID == "fes.keyboard.hid" || i.ID == "fes.keyboard.events") && i.Major == 1 && i.Minor == 0
 }
 
 // SessionCoreABI is the versioned ABI object on a session core_package.

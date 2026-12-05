@@ -1,32 +1,34 @@
 // SPDX-License-Identifier: MIT
-// Directed checks of the host keyboard model, pc386_hid_keyboard
-// (docs/pc386-machine-design.md, "Keyboard model"), alone: the bench writes
-// fes.keyboard.hid rows and the typematic byte and takes its set 2 bytes. The
-// microsecond enable is every 10 clocks, so 1 ms is 10,000 clocks.
+// Directed checks of the host's keys (docs/pc386-machine-design.md, "Keyboard
+// model") in the 8042, pc386_kbc: the bench is the host of fes.keyboard.events
+// (key_events_host.h) on one side and the guest at ports 60h and 64h on the
+// other, with XLAT off so the guest reads set 2. The microsecond enable is
+// every 10 clocks, and the host takes a step every 50.
 //
 // Every usage's make and break is compared with hid_set2_reference.h, which
 // hid_set2_reference.py derives from Linux's HID and AT keyboard tables, not
 // from the RTL's.
 //
 // Prints PASS <name> or FAIL <name>: <detail> per check; exits 1 on a failure.
-#include "Vpc386_hid_keyboard.h"
-#include "Vpc386_hid_keyboard___024root.h"
+#include "Vpc386_kbc.h"
 #include "hid_set2_reference.h"
+#include "key_events_host.h"
 #include "verilated.h"
 
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
-#include <deque>
-#include <functional>
 #include <initializer_list>
 #include <string>
 #include <vector>
 
 namespace {
 
-constexpr unsigned US = 10;  // clocks per microsecond enable
-constexpr uint8_t LCTRL = 0xe0, LSHIFT = 0xe1, RCTRL = 0xe4, RSHIFT = 0xe5;
+constexpr unsigned US = 10;         // clocks per microsecond enable
+constexpr unsigned HOST_STEP = 50;  // clocks between the host's steps
+constexpr uint8_t LSHIFT = 0xe1, RSHIFT = 0xe5;
 constexpr uint8_t A = 0x04, B = 0x05, C = 0x06, UP = 0x52, PRINT_SCREEN = 0x46, PAUSE = 0x48;
+constexpr uint8_t ACK = 0xfa;
 
 int failures = 0;
 
@@ -38,7 +40,9 @@ void check(const std::string &name, bool ok, const std::string &detail = "") {
     }
 }
 
-std::string hex(const std::vector<uint8_t> &bytes) {
+using Bytes = std::vector<uint8_t>;
+
+std::string hex(const Bytes &bytes) {
     std::string text;
     char byte[4];
     for (uint8_t value : bytes) {
@@ -53,114 +57,122 @@ struct Byte {
     uint8_t value;
 };
 
-struct Completion {
-    uint8_t bit, make, repeat;
-};
-
 struct Bench {
-    Vpc386_hid_keyboard top;
+    Vpc386_kbc top;
+    KeyEventsHost host;
     uint64_t cycles = 0;
-    bool ready = true;
-    bool scanning = true;
-    bool cancel = false, complete_pending = false;
-    uint8_t complete_bit = 0, complete_make = 0, complete_repeat = 0;
+    bool host_on = true;  // the host takes its steps
+    bool reading = true;  // the guest reads port 60h as soon as a byte is there
     std::vector<Byte> bytes;
-    // With hold set, a sequence's completion waits in held, as its final
-    // byte would in the keyboard FIFO behind an unread 8042 byte, until
-    // deliver() hands it over.
-    bool hold = false;
-    std::deque<Completion> held;
-    bool deliver_on_pause_release = false, delivered_on_pause_release = false;
 
     Bench() {
         top.reset = 1;
-        top.typematic = 0x2b;
-        for (int n = 0; n < 4; ++n) clock();
+        for (int n = 0; n < 4; ++n) tick();
         top.reset = 0;
+        out(true, 0x60);
+        out(false, 0x23);  // both interrupts, aux disabled, no XLAT
     }
-    void clock() {
-        top.us_tick = cycles % US == US - 1;
-        top.key_ready = ready;
-        top.key_scanning = scanning;
-        top.key_cancel = cancel;
-        top.key_complete = complete_pending;
-        top.complete_bit = complete_bit;
-        top.complete_make = complete_make;
-        top.complete_repeat = complete_repeat;
-        top.eval();
-        // Align a held FIFO completion with the silent-release clock; the
-        // assertions still check only the resulting external byte stream.
-        if (deliver_on_pause_release && !held.empty() && top.rootp->pc386_hid_keyboard__DOT__pause_release) {
-            const Completion next = held.front();
-            held.pop_front();
-            top.key_complete = 1;
-            top.complete_bit = next.bit;
-            top.complete_make = next.make;
-            top.complete_repeat = next.repeat;
-            top.eval();
-            deliver_on_pause_release = false;
-            delivered_on_pause_release = true;
-        }
-        const bool completes = top.key_valid && top.key_ready && scanning && top.key_last;
-        const uint8_t report_bit = top.key_report_bit;
-        const uint8_t report_make = top.key_report_make;
-        const uint8_t report_repeat = top.key_report_repeat;
-        if (top.key_valid && top.key_ready && scanning) bytes.push_back({cycles, top.key_code});
+    void tick() {
         top.clk = 1; top.eval();
         top.clk = 0; top.eval();
-        complete_pending = completes && !hold;
-        if (completes && hold) held.push_back({report_bit, report_make, report_repeat});
-        else if (completes) {
-            complete_bit = report_bit;
-            complete_make = report_make;
-            complete_repeat = report_repeat;
-        }
-        cancel = false;
         ++cycles;
     }
-    // The oldest held completion, in a clock of its own.
-    void deliver() {
-        const Completion next = held.front();
-        held.pop_front();
-        complete_pending = true;
-        complete_bit = next.bit;
-        complete_make = next.make;
-        complete_repeat = next.repeat;
-        clock();
+    uint16_t status() {
+        return uint16_t((top.key_event_status & 0x3f) | ((top.key_event_status >> 6) & 0x3f) << 8);
     }
-    void deliver_all() {
-        while (!held.empty()) deliver();
+    // KeyboardEvent: taken in one clock, answered from the next.
+    uint16_t send(uint8_t code, bool press) {
+        top.key_event_valid = 1;
+        top.key_event_code = code;
+        top.key_event_press = press;
+        top.eval();
+        const bool accepted = top.key_event_accept;
+        tick();
+        top.key_event_valid = 0;
+        top.eval();
+        return uint16_t((accepted ? KeyEventsHost::ACCEPTED : 0) |
+                        (top.key_event_queued ? KeyEventsHost::QUEUED : 0) | status());
+    }
+    void clock() {
+        if (host_on && cycles % HOST_STEP == 0)
+            host.step([&](uint8_t code, bool press) { return send(code, press); }, [&] { return status(); });
+        top.a2 = 1;
+        top.eval();
+        if (reading && (top.rdata & 1)) {
+            top.a2 = 0; top.access = 1; top.write = 0;
+            top.eval();
+            bytes.push_back({cycles, top.rdata});
+        }
+        tick();
+        top.access = 0;
+    }
+    void out(bool command, uint8_t value) {
+        top.a2 = command; top.access = 1; top.write = 1; top.wdata = value;
+        tick();
+        top.access = 0; top.write = 0;
+        tick();
     }
     void run_us(uint64_t us) { for (uint64_t n = 0; n < us * US; ++n) clock(); }
-    static unsigned bit(uint8_t usage) { return usage >= 0xe0 ? 128 + (usage - 0xe0) : usage; }
-    void key(uint8_t usage, bool down) {
-        unsigned b = bit(usage);
-        if (down) top.rows[b / 32] |= 1u << (b % 32);
-        else top.rows[b / 32] &= ~(1u << (b % 32));
-    }
+    void key(uint8_t usage, bool down) { host.desired[usage] = down; }
     void keys(std::initializer_list<uint8_t> usages, bool down) { for (uint8_t usage : usages) key(usage, down); }
-    // The bytes sent from now until `us` later.
-    std::vector<uint8_t> collect(uint64_t us) {
-        size_t from = bytes.size();
-        run_us(us);
-        std::vector<uint8_t> result;
+    Bytes since(size_t from) const {
+        Bytes result;
         for (size_t n = from; n < bytes.size(); ++n) result.push_back(bytes[n].value);
         return result;
     }
+    // The bytes read from now until `us` later.
+    Bytes collect(uint64_t us) {
+        size_t from = bytes.size();
+        run_us(us);
+        return since(from);
+    }
+    // The bytes read from now until the host has settled and none has come
+    // for 1.5 ms.
+    Bytes drain() {
+        size_t from = bytes.size();
+        uint64_t last = cycles;
+        while (cycles - last < 1500 * US || !host.settled()) {
+            size_t count = bytes.size();
+            clock();
+            if (bytes.size() != count) last = cycles;
+            if (cycles - last > 2000000) break;  // a host that never settles
+        }
+        return since(from);
+    }
+    // A byte to the keyboard, and what the guest reads in the next 3 ms.
+    Bytes command(uint8_t value) {
+        size_t from = bytes.size();
+        out(false, value);
+        run_us(3000);
+        return since(from);
+    }
+    // A byte to the keyboard, and what the guest reads until all is quiet.
+    Bytes command_drain(uint8_t value) {
+        size_t from = bytes.size();
+        out(false, value);
+        drain();
+        return since(from);
+    }
+    void release_all() {
+        for (bool &down : host.desired) down = false;
+        drain();
+    }
 };
 
-std::vector<uint8_t> make_bytes(const Set2Reference &key) { return {key.make, key.make + key.make_length}; }
-std::vector<uint8_t> break_bytes(const Set2Reference &key) {
-    return {key.release, key.release + key.break_length};
-}
+Bytes make_bytes(const Set2Reference &key) { return {key.make, key.make + key.make_length}; }
+Bytes break_bytes(const Set2Reference &key) { return {key.release, key.release + key.break_length}; }
 const Set2Reference *reference(uint8_t usage) {
     for (const Set2Reference &key : SET2_REFERENCE)
         if (key.usage == usage) return &key;
     return nullptr;
 }
+Bytes repeated(const Bytes &unit, unsigned count) {
+    Bytes result;
+    for (unsigned n = 0; n < count; ++n) result.insert(result.end(), unit.begin(), unit.end());
+    return result;
+}
 
 void table(Bench &b) {
-    // Usages 0-3 are HID error codes the contract keeps out of the rows.
     unsigned mapped = 0, unmapped = 0, wrong = 0;
     std::string detail;
     std::vector<uint8_t> usages;
@@ -168,12 +180,12 @@ void table(Bench &b) {
     for (unsigned usage = 0xe0; usage < 0xe8; ++usage) usages.push_back(uint8_t(usage));
     for (uint8_t usage : usages) {
         b.key(usage, true);
-        std::vector<uint8_t> made = b.collect(1200);
+        Bytes made = b.drain();
         b.key(usage, false);
-        std::vector<uint8_t> broke = b.collect(1200);
+        Bytes broke = b.drain();
         const Set2Reference *expected = reference(usage);
-        std::vector<uint8_t> want_make = expected ? make_bytes(*expected) : std::vector<uint8_t>{};
-        std::vector<uint8_t> want_break = expected ? break_bytes(*expected) : std::vector<uint8_t>{};
+        Bytes want_make = expected ? make_bytes(*expected) : Bytes{};
+        Bytes want_break = expected ? break_bytes(*expected) : Bytes{};
         (expected ? mapped : unmapped) += 1;
         if (made != want_make || broke != want_break) {
             if (++wrong <= 4) {
@@ -188,463 +200,324 @@ void table(Bench &b) {
           wrong == 0 && mapped == sizeof SET2_REFERENCE / sizeof SET2_REFERENCE[0], detail);
 
     b.key(UP, true);
-    std::vector<uint8_t> up_make = b.collect(1200);
+    Bytes up_make = b.drain();
     b.key(UP, false);
-    std::vector<uint8_t> up_break = b.collect(1200);
+    Bytes up_break = b.drain();
     check("an E0 key: Up is E0 75, its break E0 F0 75",
-          up_make == std::vector<uint8_t>{0xe0, 0x75} && up_break == std::vector<uint8_t>{0xe0, 0xf0, 0x75},
-          hex(up_make) + " / " + hex(up_break));
+          up_make == Bytes{0xe0, 0x75} && up_break == Bytes{0xe0, 0xf0, 0x75}, hex(up_make) + " / " + hex(up_break));
     b.key(PRINT_SCREEN, true);
-    std::vector<uint8_t> print_make = b.collect(1200);
+    Bytes print_make = b.drain();
     b.key(PRINT_SCREEN, false);
-    std::vector<uint8_t> print_break = b.collect(1200);
+    Bytes print_break = b.drain();
     check("Print Screen is E0 12 E0 7C, its break E0 F0 7C E0 F0 12",
-          print_make == std::vector<uint8_t>{0xe0, 0x12, 0xe0, 0x7c} &&
-              print_break == std::vector<uint8_t>{0xe0, 0xf0, 0x7c, 0xe0, 0xf0, 0x12},
+          print_make == Bytes{0xe0, 0x12, 0xe0, 0x7c} && print_break == Bytes{0xe0, 0xf0, 0x7c, 0xe0, 0xf0, 0x12},
           hex(print_make) + " / " + hex(print_break));
     b.key(PAUSE, true);
-    std::vector<uint8_t> pause_make = b.collect(1200);
+    Bytes pause_make = b.drain();
     b.key(PAUSE, false);
-    std::vector<uint8_t> pause_break = b.collect(1200);
+    Bytes pause_break = b.drain();
     check("Pause is E1 14 77 E1 F0 14 F0 77 and sends nothing at its release",
-          pause_make == std::vector<uint8_t>{0xe1, 0x14, 0x77, 0xe1, 0xf0, 0x14, 0xf0, 0x77} && pause_break.empty(),
+          pause_make == Bytes{0xe1, 0x14, 0x77, 0xe1, 0xf0, 0x14, 0xf0, 0x77} && pause_break.empty(),
           hex(pause_make) + " / " + hex(pause_break));
 }
 
-void ordering(Bench &b) {
-    b.keys({A, LSHIFT, B, RCTRL}, true);
-    std::vector<uint8_t> pressed = b.collect(1200);
-    check("modifiers are pressed before other keys, each group in usage order",
-          pressed == std::vector<uint8_t>{0x12, 0xe0, 0x14, 0x1c, 0x32}, hex(pressed));
-    b.keys({A, LSHIFT, B, RCTRL}, false);
-    std::vector<uint8_t> released = b.collect(1200);
-    check("modifiers are released after other keys",
-          released == std::vector<uint8_t>{0xf0, 0x1c, 0xf0, 0x32, 0xf0, 0x12, 0xe0, 0xf0, 0x14}, hex(released));
-    b.keys({LSHIFT, A}, true);
-    b.collect(1200);
-    b.keys({LSHIFT, A}, false);
-    b.keys({RSHIFT, B}, true);
-    std::vector<uint8_t> swapped = b.collect(1200);
-    check("releases come before presses: Shift+A to right Shift+B",
-          swapped == std::vector<uint8_t>{0xf0, 0x1c, 0xf0, 0x12, 0x59, 0x32}, hex(swapped));
-    b.keys({RSHIFT, B}, false);
-    b.collect(1200);
-}
-
-void stability(Bench &b) {
-    // The host writes a key's row and its modifier's row as two
-    // transactions, 200 us apart, key first.
-    size_t from = b.bytes.size();
-    uint64_t start = b.cycles;
-    b.key(A, true);
-    b.run_us(200);
-    b.key(LSHIFT, true);
-    uint64_t last = b.cycles;
+// The status word of each kind of event, with the host model off.
+void status_word(Bench &b) {
+    b.host_on = false;
+    const uint16_t before = b.status();
+    const uint16_t press = b.send(A, true);
     b.run_us(1500);
-    std::vector<uint8_t> seen;
-    for (size_t n = from; n < b.bytes.size(); ++n) seen.push_back(b.bytes[n].value);
-    uint64_t first = b.bytes.size() > from ? b.bytes[from].cycle : 0;
-    check("two row writes 200 us apart are one change, Shift before A",
-          seen == std::vector<uint8_t>{0x12, 0x1c}, hex(seen));
-    check("the change is taken once the rows have been unchanged for 1 ms",
-          first >= last + 1000 * US - US && first < last + 1000 * US + 400 && first >= start + 1200 * US,
-          std::to_string((first - last) / double(US)) + " us after the last write");
-    b.keys({A, LSHIFT}, false);
-    b.collect(1200);
-
-    // A press released within 1 ms is never seen.
-    b.key(C, true);
-    b.run_us(900);
-    b.key(C, false);
-    std::vector<uint8_t> blip = b.collect(2000);
-    check("a press and release 900 us apart send nothing", blip.empty(), hex(blip));
-    // A press that changes again inside 1 ms is taken only as its last state.
-    b.key(A, true);
-    b.run_us(500);
-    b.key(B, true);
-    b.run_us(500);
-    b.key(A, false);
-    std::vector<uint8_t> settled = b.collect(1500);
-    check("rows that keep changing are taken only once they settle", settled == std::vector<uint8_t>{0x32},
-          hex(settled));
-    b.key(B, false);
-    b.collect(1200);
+    const uint16_t pressed = b.status();
+    const uint16_t release = b.send(A, false);
+    b.run_us(2500);
+    const uint16_t released = b.status();
+    check("a key with a code is accepted and queued, and counted delivered once the guest has its last byte",
+          (press & 0xc000) == 0xc000 && (press & 0x3f3f) == before && pressed == ((before + 1) & 0x3f) &&
+              (release & 0xc000) == 0xc000 && released == ((before + 2) & 0x3f),
+          hex({uint8_t(press >> 8), uint8_t(press), uint8_t(pressed), uint8_t(release >> 8), uint8_t(released)}));
+    const uint16_t unmapped = b.send(0x74, true);
+    b.run_us(10);
+    const uint16_t unmapped_up = b.send(0x74, false);
+    b.run_us(10);
+    const uint16_t pause = b.send(PAUSE, true);
+    b.run_us(12000);
+    const uint16_t pause_up = b.send(PAUSE, false);
+    b.run_us(100);
+    check("a key with no code, and Pause's release, are accepted but not queued or counted",
+          (unmapped & 0xc000) == 0x8000 && (unmapped_up & 0xc000) == 0x8000 && (pause & 0xc000) == 0xc000 &&
+              (pause_up & 0xc000) == 0x8000 && b.status() == ((before + 3) & 0x3f),
+          hex({uint8_t(unmapped >> 8), uint8_t(pause >> 8), uint8_t(pause_up >> 8), uint8_t(b.status())}));
+    // Two events in consecutive clocks: the second meets the first's lookup.
+    const uint16_t first = b.send(B, true), second = b.send(C, true);
+    b.run_us(3000);
+    const uint16_t third = b.send(C, true);
+    b.run_us(3000);
+    check("an event is refused while the one before it is still being looked up", (first & 0x8000) && !(second & 0x8000) &&
+              (third & 0x8000), hex({uint8_t(first >> 8), uint8_t(second >> 8), uint8_t(third >> 8)}));
+    b.send(B, false);
+    b.run_us(100);
+    b.send(C, false);
+    b.run_us(6000);
+    b.host.counts(b.status());
+    b.host_on = true;
+    b.bytes.clear();
 }
 
-// Each repeat's cycle, as the bench takes the key's whole make sequence.
-std::vector<uint64_t> repeats(Bench &b, size_t from, size_t sequence) {
-    std::vector<uint64_t> at;
-    for (size_t n = from; n + sequence <= b.bytes.size(); n += sequence) at.push_back(b.bytes[n + sequence - 1].cycle);
-    return at;
-}
-
-void typematic_timing(Bench &b, uint8_t byte, double delay_us, double period_us, const std::string &name) {
-    b.top.typematic = byte;
+void ordering(Bench &b) {
     size_t from = b.bytes.size();
     b.key(A, true);
-    // The make, the delay's repeat, then ten more.
-    b.run_us(uint64_t(1200 + delay_us + 10 * period_us + period_us / 2));
-    std::vector<uint64_t> at = repeats(b, from, 1);
-    bool ok = at.size() == 12;
-    std::string detail = std::to_string(at.size()) + " bytes";
-    if (ok) {
-        double delay = double(at[1] - at[0]) / US, total = double(at[11] - at[1]) / US;
-        // One microsecond enable either side: when the make ends against the
-        // enable, and the repeat a clock after its tick. Ten periods together
-        // keep the thirds: no drift.
-        ok = delay > delay_us - 1.5 && delay < delay_us + 1.5 && total > 10 * period_us - 1.5 &&
-             total < 10 * period_us + 1.5;
-        for (size_t n = 2; n < at.size(); ++n) {
-            double gap = double(at[n] - at[n - 1]) / US;
-            ok &= gap > period_us - 1.5 && gap < period_us + 1.5;
-        }
-        detail = "delay " + std::to_string(delay) + " us, ten periods " + std::to_string(total) + " us";
+    b.run_us(20);
+    b.key(A, false);
+    b.drain();
+    Bytes tap = b.since(from);
+    check("a press and its release 20 us later are both sent", tap == Bytes{0x1c, 0xf0, 0x1c}, hex(tap));
+    from = b.bytes.size();
+    b.key(B, true);
+    b.run_us(100);
+    b.key(A, true);
+    b.drain();
+    Bytes order = b.since(from);
+    check("keys pressed one after the other arrive in that order, whatever their codes",
+          order == Bytes{0x32, 0x1c}, hex(order));
+    b.release_all();
+
+    // A difference of several keys, built up while the keyboard accepts none.
+    b.command(0xf5);
+    b.keys({A, LSHIFT}, true);
+    b.run_us(2000);
+    const uint64_t refused = b.host.refused;
+    Bytes both = b.command_drain(0xf4);
+    check("events are refused while scanning is disabled, and sent when it is enabled, modifiers pressed first",
+          refused > 0 && both == Bytes{ACK, 0x12, 0x1c}, std::to_string(refused) + " refused, " + hex(both));
+    b.command(0xf5);
+    b.keys({A, LSHIFT}, false);
+    b.keys({B, RSHIFT}, true);
+    b.run_us(2000);
+    Bytes swap = b.command_drain(0xf4);
+    check("a difference is sent releases first, other keys' before modifiers': Shift+A to right Shift+B",
+          swap == Bytes{ACK, 0xf0, 0x1c, 0xf0, 0x12, 0x59, 0x32}, hex(swap));
+    b.release_all();
+}
+
+// The time from the make to the first repeat and between repeats.
+void typematic_timing(Bench &b, uint8_t byte, double delay_us, double period_us, const std::string &name) {
+    b.command(0xf3);
+    b.command(byte);
+    size_t from = b.bytes.size();
+    b.key(A, true);
+    b.run_us(uint64_t(delay_us + 6.5 * period_us));  // the make and seven repeats
+    b.key(A, false);
+    b.drain();
+    std::vector<Byte> makes;
+    for (size_t n = from; n < b.bytes.size() && b.bytes[n].value == 0x1c; ++n) makes.push_back(b.bytes[n]);
+    bool ok = makes.size() == 8;
+    std::string detail = std::to_string(makes.size()) + " makes;";
+    for (size_t n = 1; n < makes.size(); ++n) {
+        const double gap = double(makes[n].cycle - makes[n - 1].cycle) / US, want = n == 1 ? delay_us : period_us;
+        if (std::fabs(gap - want) > 20) ok = false;
+        detail += " " + std::to_string(long(gap));
     }
     check(name, ok, detail);
-    b.key(A, false);
-    b.collect(1200);
 }
 
 void typematic(Bench &b) {
-    typematic_timing(b, 0x2b, 500000, 1e6 / 240 * 22, "the default 2Bh repeats after 500 ms at 10.9 per second");
-    typematic_timing(b, 0x00, 250000, 1e6 / 240 * 8, "F3 00h: 250 ms, then 30 per second");
-    typematic_timing(b, 0x7f, 1000000, 1e6 / 240 * 120, "F3 7Fh: 1 s, then 2 per second");
-    typematic_timing(b, 0x5a, 750000, 1e6 / 240 * 10 * 8, "F3 5Ah: 750 ms, then 3.0 per second");
-    b.top.typematic = 0x00;  // 250 ms, 33.3 ms
+    typematic_timing(b, 0x2b, 500000, 11.0 * 100000 / 12, "the default 2Bh repeats after 500 ms every 91.67 ms");
+    typematic_timing(b, 0x00, 250000, 100000.0 / 3, "F3 00h repeats after 250 ms every 33.33 ms");
+    typematic_timing(b, 0x7f, 1000000, 500000, "F3 7Fh repeats after 1 s every 500 ms");
+    typematic_timing(b, 0x34, 500000, 12.0 * 4 * 100000 / 24, "F3 34h repeats after 500 ms every 200 ms");
+    b.command(0xf3);
+    b.command(0x00);
+    const uint64_t first = 250000 + 2 * 33334 + 10000;  // the make and three repeats
 
     b.key(UP, true);
-    std::vector<uint8_t> up = b.collect(1200 + 250000 + 2 * 33334);
-    b.key(UP, false);
-    b.collect(1200);
-    check("an E0 key repeats its whole make", up == std::vector<uint8_t>{0xe0, 0x75, 0xe0, 0x75, 0xe0, 0x75, 0xe0, 0x75},
-          hex(up));
+    Bytes up = b.collect(first);
+    check("an E0 key repeats its whole make", up == repeated({0xe0, 0x75}, 4), hex(up));
+    b.release_all();
+    b.key(PRINT_SCREEN, true);
+    Bytes print = b.collect(first);
+    check("Print Screen repeats its whole make", print == repeated({0xe0, 0x12, 0xe0, 0x7c}, 4), hex(print));
+    b.release_all();
     b.key(PAUSE, true);
-    std::vector<uint8_t> pause = b.collect(400000);
-    b.key(PAUSE, false);
-    b.collect(1200);
+    Bytes pause = b.collect(first);
     check("Pause never repeats", pause.size() == 8, hex(pause));
+    b.release_all();
     b.key(LSHIFT, true);
-    std::vector<uint8_t> shift = b.collect(400000);
-    b.key(LSHIFT, false);
-    b.collect(1200);
-    check("a modifier never repeats", shift == std::vector<uint8_t>{0x12}, hex(shift));
+    Bytes shift = b.collect(first);
+    check("a modifier never repeats", shift == Bytes{0x12}, hex(shift));
+    b.release_all();
 
-    // A repeats; Shift goes down and up; B goes down and takes over; A is
-    // released and B carries on; B's release stops it.
     b.key(A, true);
-    b.collect(1200 + 250000 + 10000);
+    b.collect(first);
     b.key(LSHIFT, true);
-    std::vector<uint8_t> with_shift = b.collect(1200 + 2 * 33334);
-    b.key(LSHIFT, false);
-    b.collect(1200);
-    check("a modifier's press does not stop the repeat",
-          with_shift.size() == 3 && with_shift[0] == 0x12 && with_shift[1] == 0x1c && with_shift[2] == 0x1c,
-          hex(with_shift));
+    Bytes with_shift = b.collect(100000);
+    check("a modifier's press does not stop the repeat", with_shift == Bytes{0x12, 0x1c, 0x1c, 0x1c}, hex(with_shift));
+    b.key(PAUSE, true);
+    Bytes with_pause = b.collect(100000);
+    b.key(PAUSE, false);
+    check("Pause does not stop another key's repeat",
+          with_pause.size() == 11 && Bytes(with_pause.begin() + 8, with_pause.end()) == Bytes{0x1c, 0x1c, 0x1c},
+          hex(with_pause));
     b.key(B, true);
-    std::vector<uint8_t> takeover = b.collect(1200 + 250000 + 10000);
-    bool a_stopped = takeover.size() >= 2 && takeover[0] == 0x32;
-    for (size_t n = 1; n < takeover.size(); ++n) a_stopped &= takeover[n] == 0x32;
+    Bytes replaced = b.collect(first);
     check("a new press stops the old key's repeat and repeats after its own delay",
-          a_stopped && takeover.size() == 2, hex(takeover));
+          replaced == Bytes{0x32, 0x32, 0x32, 0x32}, hex(replaced));
     b.key(A, false);
-    std::vector<uint8_t> other = b.collect(1200 + 2 * 33334);
-    check("another key's release does not stop the repeat",
-          other.size() == 4 && other[0] == 0xf0 && other[1] == 0x1c && other[2] == 0x32 && other[3] == 0x32,
-          hex(other));
+    Bytes other = b.collect(100000);
+    check("another key's release does not stop the repeat", other == Bytes{0xf0, 0x1c, 0x32, 0x32, 0x32}, hex(other));
     b.key(B, false);
-    b.run_us(1200);
-    std::vector<uint8_t> stopped = b.collect(300000);
-    check("the repeating key's release stops it", stopped.empty(), hex(stopped));
+    Bytes stopped = b.collect(400000);
+    check("the repeating key's release stops it", stopped == Bytes{0xf0, 0x32}, hex(stopped));
+    b.release_all();
 
-    b.key(C, true);
-    b.collect(1200 + 250000 + 10000);
-    b.top.typematic_clear = 1;
-    b.clock();
-    b.top.typematic_clear = 0;
-    std::vector<uint8_t> cleared = b.collect(300000);
-    check("the keyboard's FF, F5 and F6 (typematic_clear) stop the repeat", cleared.empty(), hex(cleared));
-    b.key(C, false);
-    b.collect(1200);
-
-    // Held back by the keyboard's FIFO: the delay and five periods fall due
-    // during the stall and are sent as one repeat, then the cadence goes on:
-    // one byte at once and 10 or 11 in the next 10.5 periods, not 16.
+    // A tap of another key takes the repeat with it, as a keyboard's does.
     b.key(A, true);
-    b.collect(1200 + 100);
-    b.ready = false;
-    b.run_us(250000 + 5 * 33334 + 10000);
-    b.ready = true;
-    uint64_t unstalled = b.cycles;
-    size_t first = b.bytes.size();
-    std::vector<uint8_t> stalled = b.collect(uint64_t(1e6 / 240 * 8 * 10.5));
-    bool at_once = b.bytes.size() > first && b.bytes[first].cycle - unstalled < 2 * US;
-    b.key(A, false);
-    b.collect(1200);
-    check("repeats that fall due while the keyboard is full are sent once",
-          at_once && stalled.size() >= 11 && stalled.size() <= 12, std::to_string(stalled.size()) + " bytes");
-    b.top.typematic = 0x2b;
-    b.key(PAUSE, true);
-    std::vector<uint8_t> paced;
+    b.collect(first);
     size_t from = b.bytes.size();
-    for (int n = 0; n < 1300 * int(US); ++n) {
-        b.ready = n % 37 < 5;
-        b.clock();
-    }
-    b.ready = true;
-    for (size_t n = from; n < b.bytes.size(); ++n) paced.push_back(b.bytes[n].value);
-    b.key(PAUSE, false);
-    b.collect(1200);
-    check("a sequence sent against a busy keyboard arrives whole",
-          paced == std::vector<uint8_t>{0xe1, 0x14, 0x77, 0xe1, 0xf0, 0x14, 0xf0, 0x77}, hex(paced));
+    b.key(B, true);
+    b.run_us(20);
+    b.key(B, false);
+    b.run_us(400000);
+    Bytes tapped = b.since(from);
+    check("a tap of another key ends the repeat", tapped == Bytes{0x32, 0xf0, 0x32}, hex(tapped));
+    b.release_all();
 
-    b.top.typematic = 0x2b;
+    for (uint8_t clear : {uint8_t(0xf6), uint8_t(0xff)}) {
+        b.command(0xf3);
+        b.command(0x00);
+        b.key(A, true);
+        b.collect(first);
+        Bytes reply = b.command(clear);
+        Bytes after = b.collect(700000);
+        char name[80];
+        std::snprintf(name, sizeof name, "the keyboard's %02X stops the repeat of a key still down", clear);
+        check(name, !reply.empty() && reply[0] == ACK && (after.empty() || after == Bytes{0xaa}),
+              hex(reply) + " / " + hex(after));
+        b.release_all();
+    }
+
+    // The guest stops reading for 2.5 s of a held key: 27 repeats fall due,
+    // and the keyboard takes what its FIFO holds and one more.
+    b.command(0xf3);
+    b.command(0x2b);
     b.key(A, true);
-    std::vector<uint8_t> letter = b.collect(1200);
-    b.key(PAUSE, true);
-    std::vector<uint8_t> pause_keeps_letter = b.collect(520000);
-    check("Pause does not stop another key's typematic",
-          letter == std::vector<uint8_t>{0x1c} &&
-              pause_keeps_letter == std::vector<uint8_t>{0xe1, 0x14, 0x77, 0xe1, 0xf0, 0x14, 0xf0, 0x77, 0x1c},
-          hex(letter) + " / " + hex(pause_keeps_letter));
-    b.key(PAUSE, false);
-    b.key(A, false);
-    std::vector<uint8_t> released = b.collect(1200);
-    check("the held letter still releases after Pause", released == std::vector<uint8_t>{0xf0, 0x1c}, hex(released));
+    b.collect(10000);
+    b.reading = false;
+    b.run_us(3000000);
+    b.reading = true;
+    Bytes backlog = b.collect(25000);
+    Bytes cadence = b.collect(200000);
+    check("repeats that fall due while the keyboard is full are sent once",
+          backlog.size() >= 12 && backlog.size() <= 16 && backlog == repeated({0x1c}, unsigned(backlog.size())) &&
+              cadence.size() >= 2 && cadence.size() <= 3,
+          std::to_string(backlog.size()) + " then " + std::to_string(cadence.size()));
+    b.release_all();
 }
 
 void scanning(Bench &b) {
     b.key(A, true);
-    std::vector<uint8_t> delivered_make = b.collect(1200);
-    b.scanning = false;
-    b.top.typematic_clear = 1;
-    b.clock();
-    b.top.typematic_clear = 0;
+    b.drain();
+    b.command(0xf5);
     b.key(A, false);
-    std::vector<uint8_t> hidden_break = b.collect(1200);
-    b.scanning = true;
-    std::vector<uint8_t> resumed_break = b.collect(1200);
+    Bytes disabled = b.collect(20000);
+    Bytes resumed = b.command_drain(0xf4);
     check("a break during disabled scanning is sent when scanning resumes",
-          delivered_make == std::vector<uint8_t>{0x1c} && hidden_break.empty() &&
-              resumed_break == std::vector<uint8_t>{0xf0, 0x1c},
-          hex(delivered_make) + " / " + hex(hidden_break) + " / " + hex(resumed_break));
+          disabled.empty() && resumed == Bytes{ACK, 0xf0, 0x1c}, hex(disabled) + " / " + hex(resumed));
 
-    b.scanning = false;
-    b.top.typematic_clear = 1;
-    b.clock();
-    b.top.typematic_clear = 0;
+    b.command(0xf5);
     b.key(B, true);
-    std::vector<uint8_t> hidden_make = b.collect(1200);
+    b.run_us(20000);
     b.key(B, false);
-    std::vector<uint8_t> hidden_release = b.collect(1200);
-    b.scanning = true;
-    std::vector<uint8_t> hidden_tap_after_resume = b.collect(1200);
-    check("a press and release wholly inside disabled scanning stay invisible",
-          hidden_make.empty() && hidden_release.empty() && hidden_tap_after_resume.empty(),
-          hex(hidden_make) + " / " + hex(hidden_release) + " / " + hex(hidden_tap_after_resume));
+    b.run_us(20000);
+    Bytes invisible = b.command_drain(0xf4);
+    check("a press and release wholly inside disabled scanning stay invisible", invisible == Bytes{ACK}, hex(invisible));
 
-    b.scanning = false;
-    b.top.typematic_clear = 1;
-    b.clock();
-    b.top.typematic_clear = 0;
-    b.key(C, true);
-    std::vector<uint8_t> disabled_press = b.collect(600000);
-    b.scanning = true;
-    std::vector<uint8_t> resumed_press = b.collect(520000);
-    b.key(C, false);
-    std::vector<uint8_t> released = b.collect(1200);
-    check("a key held through re-enable starts typematic after its delivered make",
-          disabled_press.empty() && resumed_press == std::vector<uint8_t>{0x21, 0x21} &&
-              released == std::vector<uint8_t>{0xf0, 0x21},
-          hex(disabled_press) + " / " + hex(resumed_press) + " / " + hex(released));
-
+    b.command(0xf5);
     b.key(A, true);
-    b.collect(1200);
-    b.key(A, false);
-    const size_t before_break = b.bytes.size();
-    for (unsigned n = 0; n < 1200 * US && b.bytes.size() == before_break; ++n) b.clock();
-    const bool prefix_accepted = b.bytes.size() == before_break + 1 && b.bytes.back().value == 0xf0;
-    b.ready = false;
-    b.cancel = true;
-    b.top.typematic_clear = 1;
-    b.clock();
-    b.top.typematic_clear = 0;
-    b.bytes.resize(before_break);  // the keyboard FIFO was cleared with the command
-    b.ready = true;
-    std::vector<uint8_t> retried_break = b.collect(1200);
-    check("a flushed break retries from F0 instead of sending a bare key code",
-          prefix_accepted && retried_break == std::vector<uint8_t>{0xf0, 0x1c}, hex(retried_break));
+    b.run_us(20000);
+    size_t from = b.bytes.size();
+    b.out(false, 0xf4);
+    b.run_us(700000);
+    Bytes held = b.since(from);
+    const double delay = held.size() > 2 ? double(b.bytes[from + 2].cycle - b.bytes[from + 1].cycle) / US : 0;
+    check("a key held through re-enable is pressed then, and repeats after its delay",
+          held == Bytes{ACK, 0x1c, 0x1c, 0x1c, 0x1c} && std::fabs(delay - 500000) < 20,
+          hex(held) + " " + std::to_string(long(delay)));
+    b.release_all();
 }
 
-// Transitions whose final byte is still in the keyboard FIFO.
-void in_flight(Bench &b) {
-    // A repeats; B is tapped while the guest reads nothing, so B's break is
-    // projected before B's make completes. B never became the repeat key, so
-    // A carries on.
-    b.top.typematic = 0x00;  // 250 ms, 33.3 ms
+// Events queued in the keyboard's FIFO when the guest clears it.
+void cleared(Bench &b) {
+    // A's make waits unread in the 8042, so B's and C's stay in the FIFO.
+    b.reading = false;
     b.key(A, true);
-    b.collect(1200 + 250000 + 10000);
-    b.hold = true;
+    b.run_us(500);
     b.key(B, true);
-    std::vector<uint8_t> tap = b.collect(1200);
+    b.run_us(500);
+    b.key(C, true);
+    b.run_us(500);
+    const size_t waiting = b.host.unsettled.size();
+    const uint64_t undone = b.host.undone;
+    b.out(false, 0xf6);
+    b.run_us(2000);
+    const uint64_t dropped = b.host.undone - undone;
+    b.reading = true;
+    Bytes again = b.drain();
+    check("a clear drops only the events still queued, and the host sends them again",
+          waiting == 2 && dropped == 2 && again == Bytes{0x1c, ACK, 0x32, 0x21},
+          std::to_string(waiting) + " waiting, " + std::to_string(dropped) + " dropped, " + hex(again));
+    b.release_all();
+
+    b.reading = false;
+    b.key(A, true);
+    b.run_us(500);
+    b.key(B, true);
+    b.run_us(500);
     b.key(B, false);
-    std::vector<uint8_t> tap_release = b.collect(1200);
-    b.deliver_all();
-    b.hold = false;
-    std::vector<uint8_t> after_tap = b.collect(3 * 33334);
-    bool a_repeats = after_tap.size() >= 2;
-    for (uint8_t value : after_tap) a_repeats &= value == 0x1c;
-    check("a tap whose break is queued before its make completes leaves the old key repeating",
-          tap.size() >= 1 && tap[0] == 0x32 && tap_release.size() >= 2 && a_repeats,
-          hex(tap) + " / " + hex(tap_release) + " / " + hex(after_tap));
+    b.run_us(500);
+    b.out(false, 0xf6);
+    b.run_us(2000);
+    b.reading = true;
+    Bytes tap = b.drain();
+    check("a tap wholly dropped by a clear is not sent again", tap == Bytes{0x1c, ACK}, hex(tap));
+    b.release_all();
+
+    b.reading = false;
+    b.key(A, true);
+    b.run_us(500);
+    b.key(PAUSE, true);
+    b.run_us(500);
+    b.out(false, 0xf6);
+    b.run_us(2000);
+    b.reading = true;
+    Bytes pause = b.drain();
+    check("a Pause dropped by a clear is sent again while it is down",
+          pause == Bytes{0x1c, ACK, 0xe1, 0x14, 0x77, 0xe1, 0xf0, 0x14, 0xf0, 0x77}, hex(pause));
+    b.key(PAUSE, false);
     b.key(A, false);
-    b.collect(1200);
-    b.top.typematic = 0x2b;
+    Bytes released = b.drain();
+    check("the held letter still releases after Pause", released == Bytes{0xf0, 0x1c}, hex(released));
 
-    // A, B and C go down as one change; A's make reaches the 8042, then the
-    // keyboard is cleared with B's and C's still queued. Theirs are sent
-    // again, in usage order; A's is not.
-    b.hold = true;
-    b.keys({A, B, C}, true);
-    const size_t before_makes = b.bytes.size();
-    std::vector<uint8_t> makes = b.collect(1200);
-    b.deliver();
-    b.held.clear();
-    b.ready = false;
-    b.cancel = true;
-    b.top.typematic_clear = 1;
-    b.clock();
-    b.top.typematic_clear = 0;
-    b.bytes.resize(before_makes + 1);  // the keyboard FIFO was cleared with the command
-    b.ready = true;
-    b.hold = false;
-    std::vector<uint8_t> retried = b.collect(1200);
-    b.keys({A, B, C}, false);
-    std::vector<uint8_t> breaks = b.collect(1200);
-    check("a clear rolls back only the transitions still queued, which are sent again",
-          makes == std::vector<uint8_t>{0x1c, 0x32, 0x21} && retried == std::vector<uint8_t>{0x32, 0x21} &&
-              breaks == std::vector<uint8_t>{0xf0, 0x1c, 0xf0, 0x32, 0xf0, 0x21},
-          hex(makes) + " / " + hex(retried) + " / " + hex(breaks));
+    // A break dropped half sent: E0 is in the 8042, F0 75 behind it.
+    b.key(UP, true);
+    b.drain();
+    b.reading = false;
+    b.key(UP, false);
+    b.run_us(500);
+    b.out(false, 0xf6);
+    b.run_us(2000);
+    b.reading = true;
+    Bytes half = b.drain();
+    check("a break cleared after its first byte is sent again whole",
+          half == Bytes{0xe0, ACK, 0xe0, 0xf0, 0x75}, hex(half));
 
-    // Pause's make waits in the FIFO while Pause is released (a release with
-    // no bytes, reported at once); then the make reaches the 8042, then F5.
-    // Its late completion must not undo the silent release. A press while
-    // scanning is disabled must be sent when scanning resumes.
-    b.hold = true;
-    b.key(PAUSE, true);
-    std::vector<uint8_t> pause_make = b.collect(1200);
-    b.key(PAUSE, false);
-    b.collect(1200);
-    b.deliver_all();
-    b.hold = false;
-    b.scanning = false;
-    b.cancel = true;
-    b.top.typematic_clear = 1;
-    b.clock();
-    b.top.typematic_clear = 0;
-    b.key(PAUSE, true);
-    b.collect(1200);
-    b.scanning = true;
-    std::vector<uint8_t> swallowed = b.collect(1200);
-    b.key(PAUSE, false);
-    b.collect(1200);
-    b.key(PAUSE, true);
-    std::vector<uint8_t> again = b.collect(1200);
-    b.key(PAUSE, false);
-    b.collect(1200);
-    const std::vector<uint8_t> pause_bytes{0xe1, 0x14, 0x77, 0xe1, 0xf0, 0x14, 0xf0, 0x77};
-    check("a stale Pause make completion cannot swallow a press after clear",
-          pause_make == pause_bytes && swallowed == pause_bytes && again == pause_bytes,
-          hex(pause_make) + " / " + hex(swallowed) + " / " + hex(again));
-
-    // Two makes can be in the FIFO on opposite sides of a silent release.
-    // Taking only the older one before clearing the FIFO must not make the
-    // still-held newer press look delivered.
-    Bench pending;
-    pending.hold = true;
-    pending.key(PAUSE, true);
-    const auto old_make = pending.collect(1200);
-    pending.key(PAUSE, false);
-    pending.collect(1200);
-    pending.key(PAUSE, true);
-    const auto new_make = pending.collect(1200);
-    pending.deliver();
-    pending.held.clear();
-    pending.scanning = false;
-    pending.cancel = true;
-    pending.clock();
-    pending.collect(1200);
-    pending.hold = false;
-    pending.scanning = true;
-    const auto retried_pause = pending.collect(1200);
-    check("clearing a newer queued Pause retries it after an older completion",
-          old_make == pause_bytes && new_make == pause_bytes && retried_pause == pause_bytes,
-          hex(old_make) + " / " + hex(new_make) + " / " + hex(retried_pause));
-
-    // If both makes did reach the guest, the newer completion remains valid:
-    // clearing the FIFO while that press is still held must not duplicate it.
-    Bench delivered;
-    delivered.hold = true;
-    delivered.key(PAUSE, true);
-    delivered.collect(1200);
-    delivered.key(PAUSE, false);
-    delivered.collect(1200);
-    delivered.key(PAUSE, true);
-    delivered.collect(1200);
-    delivered.deliver_all();
-    delivered.hold = false;
-    delivered.cancel = true;
-    delivered.clock();
-    const auto duplicate = delivered.collect(1200);
-    delivered.key(PAUSE, false);
-    delivered.collect(1200);
-    delivered.key(PAUSE, true);
-    const auto next_pause = delivered.collect(1200);
-    check("a newer delivered Pause remains down across a clear",
-          duplicate.empty() && next_pause == pause_bytes, hex(duplicate) + " / " + hex(next_pause));
-
-    // The last byte of a make can be taken in the same clock that the diff
-    // notices its release. The release must win even over that completion.
-    Bench coincident;
-    coincident.hold = true;
-    coincident.key(PAUSE, true);
-    coincident.collect(1200);
-    coincident.deliver_on_pause_release = true;
-    coincident.key(PAUSE, false);
-    coincident.collect(1200);
-    coincident.scanning = false;
-    coincident.cancel = true;
-    coincident.clock();
-    coincident.key(PAUSE, true);
-    coincident.collect(1200);
-    coincident.hold = false;
-    coincident.scanning = true;
-    const auto after_coincident = coincident.collect(1200);
-    check("a simultaneous Pause release and completion retains the release",
-          coincident.delivered_on_pause_release && after_coincident == pause_bytes, hex(after_coincident));
-
-    // A FIFO clear may coincide with a completion. A stale completion must
-    // not restore the released press; a current one must remain delivered.
-    for (bool release_first : {false, true}) {
-        Bench during_clear;
-        during_clear.hold = true;
-        during_clear.key(PAUSE, true);
-        during_clear.collect(1200);
-        if (release_first) {
-            during_clear.key(PAUSE, false);
-            during_clear.collect(1200);
-        }
-        during_clear.scanning = false;
-        during_clear.cancel = true;
-        during_clear.deliver();
-        if (release_first) during_clear.key(PAUSE, true);
-        during_clear.collect(1200);
-        during_clear.hold = false;
-        during_clear.scanning = true;
-        const auto after_clear = during_clear.collect(1200);
-        check(release_first ? "clear plus stale Pause completion retries the later press" :
-                              "clear plus current Pause completion does not duplicate a held press",
-              release_first ? after_clear == pause_bytes : after_clear.empty(), hex(after_clear));
-    }
+    // FF: the keys' bytes wait for the self-test's AA.
+    b.key(A, true);
+    b.drain();
+    b.out(false, 0xff);
+    b.key(B, true);
+    Bytes reset = b.drain();
+    check("a key pressed during the keyboard's self-test follows its AA", reset == Bytes{ACK, 0xaa, 0x32}, hex(reset));
+    b.release_all();
 }
 
 }  // namespace
@@ -653,10 +526,10 @@ int main(int argc, char **argv) {
     Verilated::commandArgs(argc, argv);
     Bench b;
     table(b);
+    status_word(b);
     ordering(b);
-    stability(b);
     typematic(b);
     scanning(b);
-    in_flight(b);
+    cleared(b);
     return failures ? 1 : 0;
 }

@@ -29,7 +29,7 @@ func (a *App) nativePadOnlyCapabilitiesLocked() bool {
 		major, minor uint16
 	}]bool, len(p.ActiveInterfaces))
 	for _, contract := range p.ActiveInterfaces {
-		if contract.ID == "" || strings.TrimSpace(contract.ID) != contract.ID || contract.Major == 0 || contract.ID == "fes.keyboard" || contract.ID == "fes.keyboard.hid" {
+		if contract.ID == "" || strings.TrimSpace(contract.ID) != contract.ID || contract.Major == 0 || contract.ID == "fes.keyboard" || contract.ID == "fes.keyboard.hid" || contract.ID == "fes.keyboard.events" {
 			return false
 		}
 		key := struct {

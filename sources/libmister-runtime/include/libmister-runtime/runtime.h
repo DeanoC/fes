@@ -776,6 +776,11 @@ public:
 	{
 		return {ErrorCode::unsupported_interface, "keyboard HID is unavailable", "input"};
 	}
+	// Whether the keyboard needs ServiceKeyboard steps after the last
+	// SetKeyboardHid: a core that takes key events may refuse or drop some.
+	virtual bool KeyboardPending() { return false; }
+	// One such step. A failure is an input fault, as SetKeyboardHid's is.
+	virtual Error ServiceKeyboard() { return {}; }
 	virtual Error InsertComputerMedia(std::uint8_t, const std::string&, std::uint32_t)
 	{
 		return {ErrorCode::unsupported_interface, "computer media units are unavailable", "request"};

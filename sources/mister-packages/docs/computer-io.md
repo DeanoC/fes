@@ -49,12 +49,17 @@ removable media by unit.
 | fes.pc386.machine | 19 | The 72-word pc386 settings and CMOS layout of the persistence words |
 | fes.media.pcxt-floppy | 20 | Media unit 0: one 360 KiB raw XT floppy; write requires the extension, and ABI 1.1 is required |
 | fes.media.pcxt-floppy-write | 21 | PC/XT floppy snapshot and writes; requires the PC/XT floppy and ABI 1.1 |
+| fes.media.pc-floppy | 22 | Units 1 and 2: a PC floppy controller's drives A: and B: ([PC floppy](#pc-floppy)) |
+| fes.pcxt.machine | 23 | The 4-word PC/XT settings layout of the persistence words |
+| fes.keyboard.events | 24 | Key press and release events, one key a request ([key events](#key-events)) |
 
 A session display is also declared with the manifest-only
 `fes.fabric.video.display-plane` 1.0, which has no capability bit; see
 [session display](session-display.md).
 
 Admission requires video. Every other interface is independently composable.
+A core declares at most one keyboard interface: `fes.keyboard.hid` or
+`fes.keyboard.events`.
 The writable extension requires the base ST floppy interface; it changes its
 write-protection behavior while preserving its size and upload contract.
 Each recognized operational interface a core implements must be declared
@@ -130,12 +135,15 @@ in the order written below; the first failing check determines the error.
 | 26 | DataWrite | word | staged word |
 | 27 | DataInfo | 0..3 | 0 |
 | 28 | WallClock | word 0..3 | clock word |
+| 29..32 | Firmware upload | as in [firmware upload](firmware-upload.md) | |
+| 33 | KeyboardEvent | key code | 0 release, 1 press; response is the status word |
+| 34 | KeyboardStatus | 0 | 0; response is the status word |
 
 ## Execution
 
 Execution opcode 2 uses index 0 (else invalid index); an argument above 1 is
 invalid. Argument 0 holds execution reset and neutralizes all keyboard rows and
-both controller ports and mouse buttons. Argument 1 releases execution. Release is always valid:
+both controller ports and mouse buttons, and resets the key events' counts. Argument 1 releases execution. Release is always valid:
 a home computer starts with its drives empty, and media is inserted and
 removed while it runs. Hold does not touch media units, transfers or staged
 headers. Programming starts held with neutral input and every implemented unit
@@ -166,6 +174,70 @@ The core owns the mapping from HID usages to its native keyboard, including
 shifted symbols, repeat and machine-specific reset chords; the host forwards
 physical key state and never translates characters. Usages the core does not
 map are ignored.
+
+## Key events
+
+`fes.keyboard.events` 1.0 carries one key's press or release in each request.
+The host keeps the key state; the core keeps none. It suits a machine whose
+keyboard is a stream of codes (a PS/2 or XT keyboard), where
+`fes.keyboard.hid` suits one whose keyboard is a matrix the machine scans.
+
+KeyboardEvent is opcode 33. The index is the key code: the key's USB HID
+Keyboard/Keypad page (0x07) usage ID, 0x04..0xe7, the modifiers at their
+usages 0xe0..0xe7. The argument is 0 for a release and 1 for a press (above 1
+is an invalid argument). While execution is held it is an invalid state.
+KeyboardStatus is opcode 34 with index 0 and argument 0, valid held or
+released. Both answer with the status word, and both are acknowledged at
+once: neither waits on the machine.
+
+| Status bits | Name | Meaning |
+| --- | --- | --- |
+| 15 | accepted | KeyboardEvent: this event was accepted. Zero from KeyboardStatus |
+| 14 | queued | KeyboardEvent: this event is accepted and waits to be delivered. Zero from KeyboardStatus |
+| 13:8 | dropped | Queued events the machine discarded, modulo 64 |
+| 5:0 | delivered | Queued events the machine's keyboard has delivered, modulo 64 |
+
+The other bits are zero. The counts in an event's response do not include
+that event.
+
+The core accepts an event when its keyboard can start the key's sequence
+now. When it cannot (the guest has disabled the keyboard, or an earlier
+sequence is still entering the keyboard's buffer) it answers with accepted
+clear and changes nothing. That is a successful response, not an error. An
+accepted event that sends the machine nothing, such as a key code the core
+does not map, is complete at once: queued is clear and it is in neither
+count. A queued event is counted delivered once the machine has taken its
+last byte from the keyboard, or dropped if the machine empties the keyboard's
+buffer first. At most 32 queued events are neither delivered nor dropped.
+Hold and initial reset clear both counts and leave nothing queued.
+
+The host keeps two key sets: the keys that are down (desired), and the keys
+the core has accepted as down (reported). It does not queue events. While the
+sets differ it sends the difference in this order, each group in key code
+order: releases of keys other than modifiers, releases of modifiers, presses
+of modifiers, presses of other keys. At an event that is not accepted it
+stops and tries the difference again later, no more often than once a
+millisecond. A press and release that both fall while the core accepts
+nothing are therefore never sent; a release of a key the core accepted is
+sent when it accepts again, and so is a press of a key still down.
+
+The host also keeps, oldest first, the queued events not yet counted
+delivered or dropped. It reads the counts from every KeyboardEvent response,
+and from KeyboardStatus about once a millisecond while that list is not
+empty. A rise in delivered settles that many of the oldest. A rise in dropped
+removes that many of the newest and undoes each in the reported set, newest
+first, so the difference sends them again if they still apply. No event is
+queued between two readings, so the two rises never overlap. An event sent
+before the host has read a drop can still be delivered though the one before
+it was not, such as a release whose press was dropped; a machine's keyboard
+ignores a release of a key it has not seen pressed. Hold empties
+the list and the reported set; a host does not press keys again after a Hold
+until its key state next changes.
+
+The core owns the mapping from key codes to its native keyboard, the order
+and timing of the bytes of a sequence, and repeat. The host forwards physical
+keys and never translates characters. No minimum time separates two events:
+each is one key, and they reach the machine in the order sent.
 
 ## Controller ports
 

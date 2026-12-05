@@ -15,11 +15,11 @@
 //           ring at window offset 0x01000000; pc386_fdc: the floppy images
 //           at window offsets 0x01800000 (A:) and 0x01C00000 (B:)
 //
-// The mailbox (fes_computer_mailbox_core) answers identity, execution, the
-// keyboard's rows, mouse packets and the session-display plane, and hands the
-// ATA disk, the fes.pc386.machine record and the wall clock to
-// fes_computer_storage. The rows go to the 8042's host keyboard model, and a
-// mouse packet to its aux device once the machine is out of reset. The record's
+// The mailbox (fes_computer_mailbox_core) answers identity, execution, mouse
+// packets and the session-display plane, and hands the ATA disk, the
+// fes.pc386.machine record and the wall clock to fes_computer_storage. Key
+// events go to the 8042's host keys, and a mouse packet to its aux device,
+// once the machine is out of reset. The record's
 // settings are the machine's straps at each release: the governor's preset,
 // frequency and turbo at launch (fes_i386_governor samples them at CPU reset),
 // the self-modifying-code profile and the Sound Blaster's port, IRQ and DMA.
@@ -124,7 +124,22 @@ module pc386_system #(
     wire [6:0] storage_opcode;
     wire [7:0] storage_index;
     wire [15:0] storage_argument, storage_response_data;
-    wire [143:0] keyboard_rows;
+    // fes.keyboard.events: the mailbox hands its two opcodes over the storage
+    // port, and the 8042's host keys answer them (pc386_key_port). Every
+    // other storage opcode goes on to the floppy drives and the storage
+    // endpoint.
+    wire gp_request, gp_response_valid, gp_response_error;
+    wire [15:0] gp_response_data;
+    wire key_event_valid, key_event_accept, key_event_queued;
+    wire [11:0] key_event_status;
+    pc386_key_port key_port (
+        .clk(clk), .request(gp_request), .opcode(storage_opcode),
+        .response_valid(gp_response_valid), .response_error(gp_response_error), .response_data(gp_response_data),
+        .storage_request(storage_request), .storage_response_valid(storage_response_valid),
+        .storage_response_error(storage_response_error), .storage_response_data(storage_response_data),
+        .event_valid(key_event_valid), .event_accept(key_event_accept), .event_queued(key_event_queued),
+        .status(key_event_status)
+    );
     wire mouse_valid, mouse_ready;
     // Unsigned: the pc386 lock's Yosys asserts when a chparam'd top slices a
     // signed wire into a parameterised cell (DeanoC/yosys#71).
@@ -132,12 +147,12 @@ module pc386_system #(
     wire [1:0] mouse_buttons;
     /* verilator lint_off PINCONNECTEMPTY */
     fes_computer_mailbox_core #(
-        .ENABLE_KEYBOARD(1), .ENABLE_MOUSE(1), .ENABLE_AUDIO(1), .ENABLE_SESSION_DISPLAY(1),
+        .ENABLE_KEYBOARD_EVENTS(1), .ENABLE_MOUSE(1), .ENABLE_AUDIO(1), .ENABLE_SESSION_DISPLAY(1),
         .ENABLE_ATA_DISK(1), .ENABLE_PERSISTENCE(1), .ENABLE_PC386_MACHINE(1), .ENABLE_WALL_CLOCK(1),
         .ENABLE_PC_FLOPPY(1)
     ) gp_mailbox (
         .clk(clk), .gpo(gpo), .build_id(build_id), .gpi(gpi),
-        .exec_reset(exec_reset), .keyboard_rows(keyboard_rows), .controller_buttons(),
+        .exec_reset(exec_reset), .keyboard_rows(), .controller_buttons(),
         .mouse_valid(mouse_valid), .mouse_dx(mouse_dx), .mouse_dy(mouse_dy), .mouse_buttons(mouse_buttons),
         .mouse_ready(mouse_ready),
         .media_write_addr(), .media_write_data(), .media_write_enable(), .media_write_unit(),
@@ -150,9 +165,9 @@ module pc386_system #(
         .display_index(display_index), .display_argument(display_argument),
         .display_response_valid(display_response_valid), .display_response_error(display_response_error),
         .display_response_data(display_response_data), .display_quiesced(display_quiesced),
-        .storage_request(storage_request), .storage_opcode(storage_opcode), .storage_index(storage_index),
-        .storage_argument(storage_argument), .storage_response_valid(storage_response_valid),
-        .storage_response_error(storage_response_error), .storage_response_data(storage_response_data),
+        .storage_request(gp_request), .storage_opcode(storage_opcode), .storage_index(storage_index),
+        .storage_argument(storage_argument), .storage_response_valid(gp_response_valid),
+        .storage_response_error(gp_response_error), .storage_response_data(gp_response_data),
         .execution_accepted(execution_accepted)
     );
     /* verilator lint_on PINCONNECTEMPTY */
@@ -350,7 +365,11 @@ module pc386_system #(
         .post_valid(post_valid), .post_code(post_code),
         .debug_valid(debug_valid), .debug_port(debug_port), .debug_byte(debug_byte),
         // The mailbox sign-extends the packet's 8-bit dx and dy.
-        .keyboard_rows(keyboard_rows), .mouse_valid(mouse_valid), .mouse_dx(mouse_dx[7:0]),
+        .key_event_valid(key_event_valid), .key_event_code(storage_index),
+        .key_event_press(storage_argument[0]), .key_event_accept(key_event_accept),
+        .key_event_queued(key_event_queued),
+        .key_event_status(key_event_status),
+        .mouse_valid(mouse_valid), .mouse_dx(mouse_dx[7:0]),
         .mouse_dy(mouse_dy[7:0]), .mouse_buttons(mouse_buttons), .mouse_ready(mouse_ready),
         // 640 KiB and 15 MiB of extended memory: 16 MiB of RAM, ram_top below.
         .base_kib(16'd640), .extended_kib(16'd15360), .above16m_64k(16'd0),

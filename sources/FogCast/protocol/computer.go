@@ -93,6 +93,12 @@ func KeyboardHIDInterface() RuntimeContract {
 	return RuntimeContract{ID: generated.FesComputerInterfaceKeyboardHidID, Major: generated.FesComputerInterfaceKeyboardHidMajor, Minor: generated.FesComputerInterfaceKeyboardHidMinor}
 }
 
+// KeyboardEventsInterface is the key press and release contract. The runtime
+// takes the same key state for it as for KeyboardHIDInterface.
+func KeyboardEventsInterface() RuntimeContract {
+	return RuntimeContract{ID: generated.FesComputerInterfaceKeyboardEventsID, Major: generated.FesComputerInterfaceKeyboardEventsMajor, Minor: generated.FesComputerInterfaceKeyboardEventsMinor}
+}
+
 // Apple2FloppyInterface is the unit-0 Apple II DOS-order floppy contract.
 func Apple2FloppyInterface() RuntimeContract {
 	return RuntimeContract{ID: generated.FesComputerInterfaceMediaApple2FloppyID, Major: generated.FesComputerInterfaceMediaApple2FloppyMajor, Minor: generated.FesComputerInterfaceMediaApple2FloppyMinor}
@@ -282,10 +288,11 @@ func MouseRelativeCapable(p *CorePackageStatus) bool {
 }
 
 // KeyboardHIDCapable reports an active supported fes.computer generation that
-// negotiated fes.keyboard.hid 1.0. Such sessions forward physical key state as
-// USB HID usages; the core owns every character mapping.
+// negotiated fes.keyboard.hid 1.0 or fes.keyboard.events 1.0. Such sessions
+// forward physical key state as USB HID usages; the core owns every character
+// mapping.
 func KeyboardHIDCapable(p *CorePackageStatus) bool {
-	return activeComputer(p) && activeInterface(p, KeyboardHIDInterface())
+	return activeComputer(p) && (activeInterface(p, KeyboardHIDInterface()) || activeInterface(p, KeyboardEventsInterface()))
 }
 
 // MediaUnitStatus is one runtime-reported media unit. The runtime reads its
