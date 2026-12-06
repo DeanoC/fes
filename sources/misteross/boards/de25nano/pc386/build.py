@@ -30,6 +30,7 @@ import sys
 import fcntl
 import json
 import shutil
+import re
 
 HERE = Path(__file__).resolve().parent
 BOARD = "sources/misteross/boards/de25nano/"
@@ -38,6 +39,29 @@ NAME = "pc386"
 DIRECTORY = "pc386"
 CORE_ID = "fes.pc386"
 COMPONENT = "fes_de25_pc386_standard"
+# The 486s fill the device, so this pc386-only policy keeps the memory path's
+# response FIFOs in block RAM, of which half is free, instead of registers.
+RESPONSE_FIFO_STORAGE = "response-fifo-memory-blocks-v1"
+RESPONSE_FIFO_RECEIPT = "pc386_response_fifo_storage"
+# The host simulation and generated-project guard share these FIFO parameters.
+RESPONSE_FIFO_SIM_SHAPES = {
+    "f2sdram_write": {
+        "SYMBOLS_PER_BEAT": "1", "BITS_PER_SYMBOL": "295", "FIFO_DEPTH": "16",
+        "CHANNEL_WIDTH": "0", "ERROR_WIDTH": "0", "USE_PACKETS": "0",
+        "USE_FILL_LEVEL": "0", "EMPTY_LATENCY": "1", "USE_STORE_FORWARD": "0", "SYNC_RESET": "1",
+    },
+    "memory_cdc_read": {
+        "SYMBOLS_PER_BEAT": "1", "BITS_PER_SYMBOL": "274", "FIFO_DEPTH": "193",
+        "CHANNEL_WIDTH": "0", "ERROR_WIDTH": "0", "USE_PACKETS": "1",
+        "USE_FILL_LEVEL": "0", "EMPTY_LATENCY": "1", "USE_STORE_FORWARD": "0", "SYNC_RESET": "1",
+    },
+}
+F2SDRAM_SIM_FIFO_INSTANCE = "write_rsp_fifo"
+RESPONSE_FIFO_OPTIONAL_MODEL_KEYS = ("CHANNEL_WIDTH", "ERROR_WIDTH", "USE_FILL_LEVEL")
+RESPONSE_FIFO_DIRECT_SHAPE_KEYS = (
+    "SYMBOLS_PER_BEAT", "BITS_PER_SYMBOL", "FIFO_DEPTH", "USE_PACKETS", "EMPTY_LATENCY",
+    "USE_STORE_FORWARD", "SYNC_RESET",
+)
 SDC = BOARD + "pc386/pc386-clocks.sdc"
 DERIVE = BOARD + "pc386/derive.py"
 MODELS = {"486sx": None, "486dx": None}
@@ -91,8 +115,167 @@ def load(path, name):
     return module
 
 
+RESPONSE_FIFO_SITES = (
+    # (generated tree, FIFO instance, parameters that define its tested shape)
+    ("qsys_top", "subsys_hps_f2sdram_adapter_axi4_sub_agent",
+     {"WRITE_ACCEPTANCE_CAPABILITY": "16", "READ_ACCEPTANCE_CAPABILITY": "16", "SYNC_RESET": "1"}),
+    ("peripheral_subsys", "fes_mem_cdc_s0_agent_rsp_fifo",
+     {key: RESPONSE_FIFO_SIM_SHAPES["memory_cdc_read"][key] for key in RESPONSE_FIFO_DIRECT_SHAPE_KEYS}),
+)
+
+
+def response_fifo_instance_parameters(text, instance):
+    ends = [match.start() for match in re.finditer(r"\)\s+" + re.escape(instance) + r"\s+\(", text)]
+    if len(ends) != 1:
+        raise ValueError("generated response FIFO instance not found exactly once: " + instance)
+    start = text.rfind("#(", 0, ends[0])
+    parameters = text[start:ends[0]]
+    if start < 0 or ";" in parameters:
+        raise ValueError("generated response FIFO parameter list differs: " + instance)
+    return parameters, dict(re.findall(r"\.(\w+)\s*\(([^()]*)\)", parameters))
+
+
+def response_fifo_parameter_value(value):
+    value = re.sub(r"\s+", "", value)
+    literal = re.fullmatch(r"\d+'([sS]?)([bBoOdDhH])([0-9a-fA-F_]+)", value)
+    if literal:
+        base = {"b": 2, "o": 8, "d": 10, "h": 16}[literal.group(2).lower()]
+        return str(int(literal.group(3).replace("_", ""), base))
+    if re.fullmatch(r"[0-9][0-9_]*", value):
+        return str(int(value.replace("_", ""), 10))
+    return value
+
+
+def verify_response_fifo_sim_shape(project):
+    """Refuse generated F2SDRAM FIFO shapes that the pc386 host bench does not model."""
+    project = Path(project)
+    outer_matches = []
+    fifo_matches = []
+    fifo_sources = []
+    # The generated AXI slave agent is emitted as a hashed module under
+    # qsys_top/altera_merlin_axi_slave_ni_*/synth. Other HPS subsystems also
+    # contain write_rsp_fifo instances, so searching the whole project counts
+    # unrelated EMIF simulation models as duplicates.
+    agent_files = sorted(project.glob(
+        "qsys_top/altera_merlin_axi_slave_ni_*/synth/*_4abusly.sv"))
+    for path in sorted((*project.rglob("*.v"), *project.rglob("*.sv"))):
+        text = path.read_text(errors="replace")
+        if re.search(r"\)\s+subsys_hps_f2sdram_adapter_axi4_sub_agent\s+\(", text):
+            outer_matches.append(response_fifo_instance_parameters(text, "subsys_hps_f2sdram_adapter_axi4_sub_agent")[1])
+    for path in agent_files:
+        text = path.read_text(errors="replace")
+        if re.search(r"\)\s+" + re.escape(F2SDRAM_SIM_FIFO_INSTANCE) + r"\s+\(", text):
+            fifo_matches.append(response_fifo_instance_parameters(text, F2SDRAM_SIM_FIFO_INSTANCE)[1])
+            fifo_sources.append(text)
+    if len(outer_matches) != 1:
+        raise ValueError("generated F2SDRAM response FIFO agent not found exactly once")
+    if len(fifo_matches) != 1:
+        raise ValueError("generated F2SDRAM simulated write response FIFO not found exactly once")
+    outer = {key: response_fifo_parameter_value(value) for key, value in outer_matches[0].items()}
+    expected_outer = {"ST_DATA_W": "294", "WRITE_ACCEPTANCE_CAPABILITY": "16",
+                      "READ_ACCEPTANCE_CAPABILITY": "16", "SYNC_RESET": "1"}
+    if any(outer.get(key) != value for key, value in expected_outer.items()):
+        raise ValueError("generated F2SDRAM response FIFO agent shape differs")
+    expected = RESPONSE_FIFO_SIM_SHAPES["f2sdram_write"]
+    actual = {}
+    for key, value in fifo_matches[0].items():
+        value = value.strip()
+        if key == "BITS_PER_SYMBOL" and re.fullmatch(r"ST_DATA_W\s*\+\s*1", value):
+            value = str(int(outer["ST_DATA_W"]) + 1)
+        elif value in outer:
+            value = outer[value]
+        elif key == "EMPTY_LATENCY" and value == "EMPTY_LATENCY" and re.search(
+                r"\bparameter\s+EMPTY_LATENCY\s*=\s*1\s*[,)]", fifo_sources[0]):
+            # Qsys leaves this parameter at the generated agent's checked default.
+            value = "1"
+        actual[key] = response_fifo_parameter_value(value)
+    if any((key in actual and actual[key] != value) or
+           (key not in actual and key not in RESPONSE_FIFO_OPTIONAL_MODEL_KEYS)
+           for key, value in expected.items()):
+        raise ValueError("generated F2SDRAM write response FIFO shape differs from simulation model")
+    return expected
+
+
+def response_fifo_memory(text, instance, expected):
+    """Set memory-block storage only on a generated FIFO with the simulated shape."""
+    parameters, found = response_fifo_instance_parameters(text, instance)
+    ends = [match.start() for match in re.finditer(r"\)\s+" + re.escape(instance) + r"\s+\(", text)]
+    start = text.rfind("#(", 0, ends[0])
+    actual = {key: response_fifo_parameter_value(value) for key, value in found.items()}
+    if actual.get("USE_MEMORY_BLOCKS") != "0" or any(actual.get(key) != value for key, value in expected.items()):
+        raise ValueError("generated response FIFO shape differs: " + instance)
+    changed, count = re.subn(r"(\.USE_MEMORY_BLOCKS\s*\()0(\))", r"\g<1>1\g<2>", parameters)
+    if count != 1:
+        raise ValueError("generated response FIFO storage switch differs: " + instance)
+    return text[:start] + changed + text[ends[0]:]
+
+
+def response_fifo_originals(project):
+    """Find each generated interconnect containing one of the selected FIFOs."""
+    verify_response_fifo_sim_shape(project)
+    found = {}
+    for tree, instance, _ in RESPONSE_FIFO_SITES:
+        holders = [path for path in sorted((project / tree).glob("**/altera_mm_interconnect_*/synth/*.v"))
+                   if re.search(r"\)\s+" + re.escape(instance) + r"\s+\(", path.read_text(errors="replace"))]
+        if len(holders) != 1 or holders[0].is_symlink():
+            raise ValueError("generated response FIFO interconnect not found exactly once: " + instance)
+        found[holders[0].relative_to(project).as_posix()] = holders[0].read_bytes()
+    if len(found) != len(RESPONSE_FIFO_SITES):
+        raise ValueError("generated response FIFOs share an interconnect file")
+    return found
+
+
+def response_fifo_derived(originals):
+    derived = {}
+    for (tree, instance, expected), name in zip(RESPONSE_FIFO_SITES, originals):
+        if not name.startswith(tree + "/"):
+            raise ValueError("retained response FIFO interconnect differs: " + name)
+        derived[name] = response_fifo_memory(originals[name].decode(), instance, expected).encode()
+    return derived
+
+
+def response_fifo_receipt(originals, derived):
+    return {"policy": RESPONSE_FIFO_STORAGE, "storage": "memory blocks; same depth, ports and latency",
+            "files": {name: {"before_sha256": board.sha(originals[name]),
+                             "after_sha256": board.sha(derived[name])} for name in originals}}
+
+
+def apply_response_fifo_storage(directory):
+    """Rewrite the generated response FIFOs and retain their original bytes."""
+    retained = directory / "response-fifo-originals"
+    retained.mkdir(exist_ok=False)
+    originals = response_fifo_originals(directory / "project")
+    derived = response_fifo_derived(originals)
+    for name, data in originals.items():
+        (retained / name).parent.mkdir(parents=True, exist_ok=True)
+        (retained / name).write_bytes(data)
+        (directory / "project" / name).write_bytes(derived[name])
+    receipt = response_fifo_receipt(originals, derived)
+    (directory / "response-fifo-storage.json").write_text(json.dumps(receipt, indent=2, sort_keys=True) + "\n")
+    return verify_response_fifo_storage(directory)
+
+
+def verify_response_fifo_storage(directory):
+    """Verify the generated files still equal the recorded, narrowly rewritten originals."""
+    verify_response_fifo_sim_shape(directory / "project")
+    retained = directory / "response-fifo-originals"
+    receipt = json.loads((directory / "response-fifo-storage.json").read_text())
+    names = sorted(path.relative_to(retained).as_posix() for path in retained.rglob("*") if path.is_file())
+    if names != sorted(receipt.get("files", {})) or len(names) != len(RESPONSE_FIFO_SITES):
+        raise ValueError("retained response FIFO inventory differs")
+    originals = {name: (retained / name).read_bytes()
+                 for tree, _, _ in RESPONSE_FIFO_SITES for name in names if name.startswith(tree + "/")}
+    derived = response_fifo_derived(originals)
+    for name, data in derived.items():
+        if (directory / "project" / name).read_bytes() != data:
+            raise ValueError("derived response FIFO interconnect changed: " + name)
+    if receipt != response_fifo_receipt(originals, derived):
+        raise ValueError("response FIFO storage receipt differs")
+    return receipt
+
+
 class RegisteredBoard:
-    """Add pc386's model-specific check to the registered compile stage."""
+    """Apply pc386-only generated FIFO storage and model-specific fit checks."""
 
     def __init__(self, delegate):
         self.delegate = delegate
@@ -100,9 +283,27 @@ class RegisteredBoard:
     def __getattr__(self, name):
         return getattr(self.delegate, name)
 
+    def generate(self, spec, output, scanout, combined, hps, display, tool, version):
+        self.delegate.generate(spec, output, scanout, combined, hps, display, tool, version)
+        directory = output / "combined/hps"
+        receipt = apply_response_fifo_storage(directory)
+        path = directory / "generation.json"
+        generation = json.loads(path.read_text())
+        generation[RESPONSE_FIFO_RECEIPT] = receipt
+        path.write_text(json.dumps(generation, indent=2, sort_keys=True) + "\n")
+
+    def verify_response_fifo_storage(self, output):
+        directory = output / "combined/hps"
+        receipt = verify_response_fifo_storage(directory)
+        generation = json.loads((directory / "generation.json").read_text())
+        if generation.get(RESPONSE_FIFO_RECEIPT) != receipt:
+            raise ValueError("pc386 response FIFO generation receipt differs")
+        return receipt
+
     def compile_board(self, spec, output, scanout, hps, display, tool):
         from boards.de25nano.scanout import machine_findings
 
+        self.verify_response_fifo_storage(output)
         directory = output / "combined/hps"
         record = output.parent / "build-inputs.json"
         try:
@@ -118,6 +319,7 @@ class RegisteredBoard:
 
         with quartus_lease("pro", label="DE25 pc386 registered fit"):
             artifact = self.delegate.compile_board(spec, output, scanout, hps, display, tool)
+            self.verify_response_fifo_storage(output)
             basis = load(HERE / "signoff_bases.py", "de25_pc386_signoff_bases")
             drc = (directory / "project/output_files/golden_top.tq.drc.signoff.rpt").read_text()
             proof = load(HERE / "retimed_tension.py", "de25_pc386_retimed_tension")

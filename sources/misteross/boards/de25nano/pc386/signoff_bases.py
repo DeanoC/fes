@@ -172,6 +172,17 @@ RAM = ('Area advisory: a small logical RAM placed alone in a physical M20K. Thes
        'banks; the window guards\' two-bank command stores (fes_hps_ddr_guard) and the arbiter\'s unpack '
        'FIFOs; and the window bridge\'s four-deep command FIFO (Platform Designer mm_ccb). Area is '
        'bounded by the fit\'s resource report, not by this rule.')
+FLP_486DX_CACHE_AREA = ('Area advisory: a small logical RAM alone in a physical M20K. These rows appeared '
+                        'on the 6da96048 486DX seed-1 fit after main\'s #2598 486DX read cache grew from '
+                        '128 to 256 KiB, with this PR\'s F2SDRAM write_rsp_fifo kept in block RAM. Area is '
+                        'bounded by the fit\'s resource report, not by this rule. The 43 fes_scanout and '
+                        '5 fes_win_cdc rows remain under the existing reviewed small-rams basis.')
+F2SDRAM_WRITE_RSP_FIFO = re.escape(
+    'soc_inst|mm_interconnect_0|subsys_hps_f2sdram_adapter_axi4_sub_agent|write_rsp_fifo|'
+    'my_altera_avalon_sc_fifo_wr|infer_mem_rtl_0|auto_generated|altera_syncram_impl1|ALTERA_SYNCRAM')
+MEM_CDC_RSP_FIFO = re.escape(
+    'soc_inst|subsys_periph|mm_interconnect_1|fes_mem_cdc_s0_agent_rsp_fifo|infer_mem_rtl_0|'
+    'auto_generated|altera_syncram_impl1|ALTERA_SYNCRAM')
 TENSION = ('Placement advisory: registers in the machine netlist with many endpoints spread across the '
            'CPU. The named ones are fes_i386_cpu control registers (stall, drain, wait, reset and fault '
            'flags) and the machine reset; the others are auto-named machine-netlist registers. Every clock '
@@ -202,7 +213,8 @@ RETIMED_ENABLE_CLEAR = r'(?:cpu_[a-z0-9_]+|_[0-9]+_)(?:\[[0-9]+\])?~(?:DUPLICATE
 # The C28 DX fits reported indexed and unindexed mixed duplicate spellings
 # for CPU controls and decoder state. Both forms require live fitted proof.
 RETIMED_TENSION_NODES = S + ('(?:' + RETIMED_STEM + RETIMED_LOCATION + '|' + RETIMED_ENABLE_CLEAR
-                             + '|' + CPU_CONTROL_STEM + r'~DUPLICATE_Duplicate(?:_[0-9]+)?)')
+                             + '|' + CPU_CONTROL_STEM + r'~DUPLICATE_Duplicate(?:_[0-9]+)?'
+                             + '|' + CPU_CONTROL_STEM + r'~DUPLICATE\.rtm_bwd_[0-9]+)')
 RETIMED_TENSION = ('Fitter-placement advisory, both models (#2263). A located name must agree with its reported '
                    'register X/Y location. Every reported register needs exact unique '
                    'TimeQuest ownership on the machine clock and only machine-clock data keepers '
@@ -317,6 +329,8 @@ BASES = (
     advisory('FLP-10000', 'small-rams', 3, nodes(
         '(?:' + S + r'[^|]+|' + E + r'window\|port[0-2]\|command_[a-z]+_rtl_\d+|' + E + r'arbiter\|unpack[12]\|[^ ]+|'
         + re.escape('soc_inst|subsys_periph|fes_win_cdc|fes_win_cdc|cmd_fifo|') + r'[^ ]+)(?:\|[^ ]+)?'), RAM),
+    advisory('FLP-10000', 'f2sdram-write-rsp-fifo', 3, nodes(F2SDRAM_WRITE_RSP_FIFO), FLP_486DX_CACHE_AREA),
+    advisory('FLP-10000', 'mem-cdc-rsp-fifo', 3, nodes(MEM_CDC_RSP_FIFO), FLP_486DX_CACHE_AREA),
     CPU_CONTROL_TENSION,
     RETIMED_CONTROL_TENSION,
 )
