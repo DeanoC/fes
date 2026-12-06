@@ -434,7 +434,8 @@ register path and allocated display RTL. Its diagnostic ROM/internal16K model
 checks real CPU writes and retained RAM across kernel-only display publication,
 drain, new grant bases and sequence restart. It reuses the allocated frame bench;
 `--bench all` includes it. These simulations do not qualify a package. The
-canonical `boards/de25nano/producers/build_zx81_package.py` selects the internal-16K board,
+canonical `boards/de25nano/producers/build_zx81_package.py` selects each model's stock internal
+RAM (1 KiB ZX81 and ZX80, 2 KiB TS1000, 16 KiB TS1500),
 and the explicit runtime profile uses the shared computer driver. The
 [dated native evidence](../../../../docs/validation/2026-11-04-de25-standard-zx81/README.md#native-lost-process-recovery)
 identifies its exact older sealed core; a rebuild with the new reset export

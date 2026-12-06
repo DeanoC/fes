@@ -76,6 +76,20 @@ def run(rom, sym, script, tape=None, ram_top=0x8000):
     }
 
 
+def full_image(rom, sym):
+    """A .o image typed on 16 KiB: 17 lines PRINT "A..Z", line 180 PRINT
+    "ABCDEFGH", listed from line 10. Its 1 KiB listing ends a few bytes
+    short of the stack margin."""
+    letters = 'A B C D E F G H I J K L M N O P Q R S T U V W X Y Z'.split()
+    lines = [26] * 17 + [8]
+    script = ' '.join(' '.join(str(n + 1)) + ' 0 O SHIFT+Y ' + ' '.join(letters[:k]) + ' SHIFT+Y NL'
+                      for n, k in enumerate(lines))
+    m = Machine(rom, sym)
+    m.type('WAIT10 ' + script + ' A 1 0 NL')
+    m.run()
+    return bytes(m.peek(a) for a in range(0x4000, m.word(0x400a)))
+
+
 def main():
     rom = open(sys.argv[1], 'rb').read()
     sym = load_symbols(sys.argv[2])
@@ -105,6 +119,14 @@ def main():
         script = 'O ' + 'SHIFT+I ' * 150 + '1 NL ' + 'SHIFT+0 ' * 160 + 'O 7 NL'
         try:
             got[name] = run(rom, sym, script, ram_top=ram)
+        except Exception as exc:
+            got[name] = {'crash': str(exc)}
+        # A program LOADed into 1 KiB whose listing fills the RAM to the
+        # stack margin: RUN must still go into the edit line (a 1 KiB .o of
+        # this size listed with no byte left for the key, and RUN was lost).
+        name = 'full'
+        try:
+            got[name] = run(rom, sym, 'W NL R NL', tape=full_image(rom, sym), ram_top=ram)
         except Exception as exc:
             got[name] = {'crash': str(exc)}
     path = HERE + '/regress.expected'   # JSON (the tree ignores *.json)

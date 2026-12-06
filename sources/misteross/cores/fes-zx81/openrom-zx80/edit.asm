@@ -135,7 +135,9 @@ edit_line:
 .set:   ld (E_PPC),hl
         ret
 .ins:   add a,K_UP
-        jr edit_insert
+        push af
+        call out_trim           ; the editor's output goes first: on 1 KiB
+        jr edit_insert.key      ; a full listing leaves no byte for the key
 .enter: ld a,(X_PTR + 1)
         or a
         jr nz,.key              ; not yet a statement
@@ -176,7 +178,7 @@ edit_line:
 ; moves). No room: while editing (X_DROP) nothing happens.
 edit_insert:
         push af
-        ld hl,(P_PTR)
+.key:   ld hl,(P_PTR)
         inc hl
         ld bc,1
         call make_room
@@ -265,9 +267,6 @@ edit_display:                   ; (X_LOWER and X_DROP set)
         sub 2
         cp (iy+Y_LINE)
         jr nz,.nl
-        ld hl,(DF_END)
-        dec hl
-        ld (DF_EA),hl
         call print_eline
         call find_cur           ; DE = the current line (or the one before)
         jr z,.got

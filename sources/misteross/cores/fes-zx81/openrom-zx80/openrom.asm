@@ -6,7 +6,7 @@
 
         include "sysvars.inc"
         floatlimit 0x0e00
-        floatorder 192          ; keep as many jr short as can be (seed 192 fits)
+        floatorder 28           ; keep as many jr short as can be (seed 28 fits)
         include "hw.asm"
 
         autofloat

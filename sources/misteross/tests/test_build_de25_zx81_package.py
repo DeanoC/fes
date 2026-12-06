@@ -67,7 +67,7 @@ class ZX81ProducerTests(unittest.TestCase):
         self.assertEqual(value['parameters']['hps_initialization'],'HPS FIRST')
         self.assertTrue(value['parameters']['standard_core'])
         self.assertEqual(value['parameters']['programming_profile'],'de25-linux-computer-v1')
-        self.assertEqual(value['parameters']['internal_ram_kib'],16)
+        self.assertEqual(value['parameters']['internal_ram_kib'],1)
         self.assertFalse(value['parameters']['expansion_socket'])
         self.assertEqual(value['parameters']['reset_timing_policy'],producer.common.TIMED_RESET_RELEASE)
         changed=dict(self.tools,quartus='changed actual compiler')
@@ -183,6 +183,28 @@ class ZX81ProducerTests(unittest.TestCase):
                                 values.append(int(match[1].replace("_", ""), 16))
                     self.assertIn(expected, values)
 
+    def test_each_model_builds_its_stock_ram_not_16k(self):
+        # 1K titles keep code and display inside the 1 KiB mirror and fail on a
+        # 16 KiB machine, on either ROM. The producer record, the DE25 RTL and the
+        # audio-clock exception must all name each model's stock RAM.
+        from boards.de25nano.producers import review_audio_clocks as fitted
+        stock={'zx81':1,'zx80':1,'ts1000':2,'ts1500':16}
+        self.assertEqual({k:m.ram_kib for k,m in producer.MACHINES.items()},stock)
+        self.assertEqual(fitted.STANDARD_RAM_KIB,{producer.MACHINES[k].core_id:v for k,v in stock.items()})
+        rtl=(ROOT/'boards/de25nano/shared-rtl/zx81_machine.sv').read_text()
+        sizes=re.search(r"`ifdef ZX81_MODEL_TS1500\s+localparam integer INTERNAL_RAM_WORDS = (\d+);.*?"
+                        r"`elsif ZX81_MODEL_TS1000\s+localparam integer INTERNAL_RAM_WORDS = (\d+);.*?"
+                        r"`else\s+localparam integer INTERNAL_RAM_WORDS = (\d+);",rtl,re.S)
+        self.assertIsNotNone(sizes)
+        # ZX81 and ZX80 take the `else branch.
+        self.assertEqual([int(n)//1024 for n in sizes.groups()],[stock['ts1500'],stock['ts1000'],stock['zx81']])
+        self.assertEqual(stock['zx80'],stock['zx81'])
+        builtin=re.search(r"begin : builtin_ram(?P<body>.*?)end endgenerate",rtl,re.S)
+        self.assertIsNotNone(builtin)
+        self.assertIn('.ADDRWIDTH(INTERNAL_RAM_WIDTH), .NUMWORDS(INTERNAL_RAM_WORDS)',builtin['body'])
+        self.assertNotIn('16384',builtin['body'])
+        self.assertNotRegex(builtin['body'],r'ADDRWIDTH\(14\)')
+
     def test_each_model_is_its_own_package_identity_and_contract(self):
 
         self.assertEqual(producer.MODELS,('zx81','zx80','ts1000','ts1500'))
@@ -195,6 +217,7 @@ class ZX81ProducerTests(unittest.TestCase):
                 fields=verify_record_source_at_revision(self.root,raw)
                 machine=producer.MACHINES[key]
                 self.assertEqual((fields['parameters']['core_id'],fields['parameters']['model']),(machine.core_id,key))
+                self.assertEqual(fields['parameters']['internal_ram_kib'],machine.ram_kib)
                 ids.add(build_identity(raw))
                 manifest=tomllib.loads(producer.manifest(raw,payload).decode())
                 self.assertEqual((manifest['core']['id'],manifest['core']['name']),(machine.core_id,machine.name))

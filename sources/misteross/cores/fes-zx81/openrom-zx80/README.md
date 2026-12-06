@@ -3,7 +3,7 @@
 A clean-room, GPL-2.0-or-later integer BASIC for the `fes.zx80` model, written
 for FES like the [open ZX81 ROM](../openrom). It fits the ZX80's 4 KiB ROM:
 `make zx80-openrom` (in `sources/misteross`) writes `build/zx80-openrom/`
-with 8 bytes free beside the 512-byte character set (`$0E00`), and
+with 5 bytes free beside the 512-byte character set (`$0E00`), and
 `make sim-fes-zx80-openrom` replays the recorded scripts on the RTL. Select
 the 4096-byte file as the `fes.zx80` package's `zx80-rom` like any other
 firmware.
@@ -35,7 +35,9 @@ regressions in `dev/regress.py` cover:
 - all statements; integer arithmetic with overflow (report 6); strings,
   `TL$`, `CODE`, `CHR$`, `STR$`; one-dimensional arrays; `FOR`, `GOSUB`;
   `RND`/`RANDOMISE` with the original's sequence; `PEEK`, `POKE`, `USR`;
-  reports `m/n`, `CONTINUE`, BREAK; 1 KiB and 16 KiB RAM.
+  reports `m/n`, `CONTINUE`, BREAK; 1 KiB and 16 KiB RAM, including a 1 KiB
+  `.o` whose listing fills the RAM: a typed key first drops the editor's
+  display file (`out_trim`), so `RUN` still goes in.
 
 The display has no NMI on the ZX80: border lines are counted by the same
 INT/HALT mechanism as the character rows, and an idle frame takes the same
@@ -64,7 +66,7 @@ the RTL, `dev/build_probe.sh ROM.hex OUTDIR` builds `zx80_probe_tb.cpp`;
 `dev/rtl_compare.py OUTDIR/Vzx81_machine` replays every recorded script and
 types some with SHIFT pressed first, as a USB keyboard does.
 
-The fit is tight. The source asks the assembler for `floatorder 192`, the
+The fit is tight. The source asks the assembler for `floatorder 28`, the
 layout (from a seeded search) that keeps the most `jr` short and packs the
 gaps; with another seed, or a few more bytes of code, it may not fit, and
 `dev/build_dev.sh` (an 8 KiB image the harness can run whatever the size)

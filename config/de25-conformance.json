@@ -3,6 +3,7 @@
   "note": "Kit D25 conformance steps, run by scripts/de25_conformance.py while a core session is live. Each core lists the package interfaces its steps cover; a declared fes.media.* or fes.mouse.* interface that no step covers is reported as pending. Keys are HID keys sent through the host's confirmed tap; the core owns every character mapping.",
   "cores": {
     "fes.zx81": {
+      "key_gap": 0.6,
       "steps": [
         {
           "name": "keyboard_reaches_core",
@@ -170,7 +171,10 @@
       "same_as": "fes.zx81"
     },
     "fes.ts1500": {
-      "same_as": "fes.zx81"
+      "same_as": "fes.zx81",
+      "fixtures": {
+        "zx81-fes-tape-ok.p": "zx81-fes-tape-ok-full.p"
+      }
     },
     "fes.zx80": {
       "steps": [
