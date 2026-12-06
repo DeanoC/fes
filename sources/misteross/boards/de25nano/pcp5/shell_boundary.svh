@@ -10,7 +10,7 @@ wire [511:0] shell_responses = {
     ddr_waitrequest, ddr_readdata, ddr_readdatavalid,
     mmio_ready, mmio_rvalid, mmio_rdata,
     dma_valid, dma_write, dma_address, dma_wdata, flush_request,
-    io_ack, io_rdata, intr, inta_ack, inta_vector, x87_f0, x87_f1
+    io_ack, io_rdata, intr, inta_ack, inta_vector, x87_f0, x87_f1, lfb
 };
 always_ff @(posedge clk) begin
     if (cold_reset || reset)
@@ -24,5 +24,5 @@ assign {
     mmio_valid, mmio_write, mmio_address, mmio_byteenable, mmio_wdata,
     dma_done, dma_rdata, flush_done, io_req, io_write, io_port, io_size, io_wdata,
     inta_req, trace_retire, trace_vector, trace_halt, trace_unimplemented, shutdown,
-    trace_mem_idle, trace_gov_hold, x87_irq13, arch_eip, arch_sel, lfb
+    trace_mem_idle, trace_gov_hold, x87_irq13, arch_eip, arch_sel
 } = shell_stimulus;
