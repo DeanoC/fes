@@ -147,7 +147,11 @@ module fes_sh4 #(
     logic [3:0] n, m, dst_register, dec_write_base_reg;
     logic [3:0] fetched_a_register, a_register;
     logic fetched_a_from_gbr, a_from_gbr;
-    logic [23:0] gpr_dst_select, gpr_base_select;
+    logic [23:0] gpr_dst_select;
+    // This is a decoded address, not a reset. Keep the two register banks'
+    // complementary selects on the data path instead of inferring SCLR.
+    (* altera_attribute = "-name ALLOW_SYNCH_CTRL_USAGE OFF" *)
+    logic [23:0] gpr_base_select;
     logic dst_other_bank;
     op_t decoded, fp_opcode_tail, fp_decoded, op;
     size_t dec_size, size;

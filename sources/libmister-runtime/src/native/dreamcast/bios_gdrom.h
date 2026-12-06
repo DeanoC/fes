@@ -14,6 +14,7 @@ class BiosGdrom {
     static constexpr uint32_t base = 0x005f7000;
     static constexpr uint8_t ready = 0x40, busy = 0x80, request = 8, check = 1;
     static constexpr uint8_t no_disc = 7, not_ready = 2;
+    static constexpr uint8_t ata_device_reset = 0x08;
     static constexpr uint64_t command_delay = 128;
 
     Phase phase_ = Phase::idle;
@@ -290,7 +291,7 @@ public:
             return;
         }
         switch (command_) {
-        case 0x08: // Soft reset.
+        case ata_device_reset:
             reset_task_file();
             break;
         case 0xef: { // SET FEATURES, transfer mode in the sector-count latch.
@@ -397,8 +398,9 @@ public:
         case base + 0x9c: // Primary status acknowledges the IRQ.
             if (!write)
                 irq_ = false;
-            else if (phase_ == Phase::idle) {
-                // The command packet is always written through the data register.
+            else if (phase_ == Phase::idle || ((value & 0xff) == ata_device_reset && phase_ != Phase::resetting)) {
+                // DEVICE RESET can abort a packet, reply or DMA data phase.
+                // Leaving dma_read lets the mailbox discard any unaccepted word.
                 irq_ = false;
                 command_ = value;
                 deadline_ = cycle + command_delay;

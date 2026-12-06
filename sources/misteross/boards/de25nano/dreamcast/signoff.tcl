@@ -73,6 +73,20 @@ proc paths_to_tsv {stream model name kind paths limit} {
 }
 
 set timing [open [file join $output paths.tsv] w]
+set wave_enabled [file exists dreamcast/aica-sdram.sdc]
+if {$wave_enabled} {
+    set wave_timing [open [file join $output sdram-paths.tsv] w]
+    set wave_dq [get_ports {DRAM_DQ[*]}]
+    set wave_ports [get_ports {DRAM_DQ[*] DRAM_ADDR[*] DRAM_BA[*] DRAM_CS_n[*] DRAM_CKE DRAM_RAS_n DRAM_CAS_n
+        DRAM_WE_n DRAM_LDQM DRAM_UDQM}]
+    set wave_scope {dreamcast_guest|console|wave_memory|}
+    set wave_request_src [get_registers "${wave_scope}saved_* ${wave_scope}request_level"]
+    set wave_request_dst [get_registers "${wave_scope}active_* ${wave_scope}request_sync* ${wave_scope}second_half"]
+    set wave_reply_src [get_registers "${wave_scope}reply_packet* ${wave_scope}reply_level"]
+    # Some tools preserve the line RAM's hierarchical name and some keep
+    # only the registered read output. The guest rdata and handshake remain.
+    set wave_reply_dst [get_registers "${wave_scope}rdata* ${wave_scope}reply_sync*"]
+}
 set corners [get_available_operating_conditions]
 if {[get_collection_size $corners] != 4} {error "unexpected timing corners"}
 set selector {dreamcast_guest|memory|emif_lpddr4b|emif_qsys_emif_ddr4a_0*arch_0*hmc_core_reg}
@@ -90,8 +104,17 @@ foreach_in_collection corner $corners {
     if {[get_collection_size $sink] != 1} {error "unexpected Bank B hard-IP endpoint"}
     foreach kind {setup hold} {
         paths_to_tsv $timing $model bank_b $kind [get_timing_paths -$kind -to $sink -npaths 64 -nworst 1] 64
+        if {$wave_enabled} {
+            paths_to_tsv $wave_timing $model sdram_input $kind [get_timing_paths -$kind -from $wave_dq -npaths 512 -nworst 1] 512
+            paths_to_tsv $wave_timing $model sdram_output $kind [get_timing_paths -$kind -to $wave_ports -npaths 512 -nworst 1] 512
+            paths_to_tsv $wave_timing $model sdram_request $kind [
+                get_timing_paths -$kind -from $wave_request_src -to $wave_request_dst -npaths 512 -nworst 1] 512
+            paths_to_tsv $wave_timing $model sdram_reply $kind [
+                get_timing_paths -$kind -from $wave_reply_src -to $wave_reply_dst -npaths 512 -nworst 1] 512
+        }
     }
 }
 close $timing
+if {$wave_enabled} {close $wave_timing}
 delete_timing_netlist
 project_close

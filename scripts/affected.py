@@ -782,15 +782,17 @@ def fpga_cores(path):
                 and parts[2] in ('rtl', 'sim') and parts[3] == 'riscv'):
             return ('riscv',), 'original RV32I CPU and its fes.riscv consumer'
         if len(parts) >= 4 and parts[1] == 'fes-common' and parts[2] in ('rtl', 'sim') and parts[3] == 'sdram':
-            # The RAM testers' simulations also run the controller: the DE10
-            # one against the timing-checking chip model, the managed DE25
-            # one in its whole component (#2451 S3). Each PHY reaches only
-            # its own tester.
+            # Dreamcast drives the DE25 PHY directly, without the tester's
+            # Avalon adapter. It shares the timing-checking chip model.
             name = '/'.join(parts[2:])
-            if name in ('rtl/sdram/fes_sdram_de25.v', 'rtl/sdram/fes_sdram_de25_avalon.v'):
-                return ('sdram', 'de25-ramtest'), 'shared SDRAM controller DE25 PHY, its bench and the DE25 RAM tester'
+            if name == 'rtl/sdram/fes_sdram_de25_avalon.v':
+                return ('sdram', 'de25-ramtest'), 'shared SDRAM Avalon adapter and its DE25 RAM tester'
+            if name == 'rtl/sdram/fes_sdram_de25.v':
+                return ('sdram', 'de25-ramtest', 'sh4'), 'shared SDRAM controller DE25 PHY, its bench and DE25 consumers'
             if name == 'rtl/sdram/fes_sdram.v':
-                return ('sdram', 'ramtest', 'de25-ramtest'), 'shared SDRAM controller, its bench and both RAM testers'
+                return ('sdram', 'ramtest', 'de25-ramtest', 'sh4'), 'shared SDRAM controller, its bench and consumers'
+            if name in ('sim/sdram/fes_sdram_chip.v', 'sim/sdram/fes_sdram_bench.v'):
+                return ('sdram', 'ramtest', 'sh4'), 'shared SDRAM timing model and its simulation consumers'
             return ('sdram', 'ramtest'), 'shared SDRAM controller, its bench and the DE10 RAM tester'
         if len(parts) >= 4 and parts[1:3] == ('fes-common', 'vendor'):
             return ('pcxt', 'pc386', 'pcp5'), 'shared PIC and PIT imports'
