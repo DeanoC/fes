@@ -184,9 +184,11 @@ def main() -> None:
             parser.error('VGA BIOS differs from the pc386 firmware lock')
         inputs.append(vga_library(directory))
         arguments = [str(rom.resolve()), str(vga.resolve())]
-        rtl = [*rtl, *(ROOT/'cores/fes-pc386/rtl'/name for name in ('pc386_rate.sv', 'pc386_hid_keyboard.sv', 'pc386_kbc.sv', 'pc386_sysctl.sv',
+        rtl = [*rtl, *(ROOT/'cores/fes-pc386/rtl'/name for name in ('pc386_rate.sv', 'pc386_kbc.sv', 'pc386_sysctl.sv',
                                                            'pc386_ram.sv', 'pc386_io.sv', 'pc386_ata.sv', 'pc386_vga_scanout.sv', 'pc386_vga.sv')),
                HERE/'pcp5_boot_probe.sv']
+        # pc386_kbc includes the generated fes.computer opcodes.
+        verilator_options.append('-I' + str(ROOT/'cores/fes-common/generated'))
         test = HERE/'bochs5_boot_tb.cpp'
         top = 'pcp5_boot_probe'
         label = 'bochs5-boot'

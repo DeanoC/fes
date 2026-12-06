@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
 """Writes hid_set2_reference.h, keyboard_tb's expected set 2 bytes for every
-fes.keyboard.hid usage, from a Linux source tree's tables rather than from
-pc386_hid_keyboard's own table (Microsoft's USB HID to PS/2 translation).
+fes.keyboard.events key code, from a Linux source tree's tables rather than
+from pc386_key_events' own table (Microsoft's USB HID to PS/2 translation).
 
 A usage's code is Linux's hid_keyboard[] key looked up in the inverse of
 atkbd_set2_keycode[], whose index is the set 2 code with its E0 prefix in

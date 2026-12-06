@@ -26,6 +26,9 @@
 // storage port, held until it replies, as menu opcodes go to the display
 // plane. The persistence opcodes need both of its bits. execution_accepted
 // pulses for every accepted Execution request, closing restore staging.
+// ENABLE_KEYBOARD_EVENTS is fes.keyboard.events on bit 24, in place of
+// ENABLE_KEYBOARD's rows: its two opcodes are checked here and answered by
+// the machine's keyboard over the storage port.
 /* verilator lint_off DECLFILENAME */
 module fes_computer_mailbox_core #(
     parameter bit ENABLE_KEYBOARD = 0,
@@ -50,6 +53,7 @@ module fes_computer_mailbox_core #(
     parameter bit ENABLE_PCXT_MACHINE = 0,
     parameter bit ENABLE_WALL_CLOCK = 0, parameter bit ENABLE_PC_FLOPPY = 0,
     parameter bit ENABLE_MEDIA_BACKPRESSURE = 0,
+    parameter bit ENABLE_KEYBOARD_EVENTS = 0,
     parameter integer MEDIA_AW = 18,
     parameter [31:0] UNIT0_MIN = `FES_COMPUTER_APPLE2_FLOPPY_BYTES,
     parameter [31:0] UNIT0_MAX = `FES_COMPUTER_APPLE2_FLOPPY_BYTES
@@ -145,7 +149,8 @@ module fes_computer_mailbox_core #(
         (ENABLE_PCXT_FLOPPY ? `FES_COMPUTER_INTERFACE_MEDIA_PCXT_FLOPPY_CAPABILITY_MASK : 32'd0) |
         (PCXT_WRITE ? `FES_COMPUTER_INTERFACE_MEDIA_PCXT_FLOPPY_WRITE_CAPABILITY_MASK : 32'd0) |
         (ENABLE_PC_FLOPPY ? `FES_COMPUTER_INTERFACE_MEDIA_PC_FLOPPY_CAPABILITY_MASK : 32'd0) |
-        (ENABLE_PCXT_MACHINE ? `FES_COMPUTER_INTERFACE_PCXT_MACHINE_CAPABILITY_MASK : 32'd0);
+        (ENABLE_PCXT_MACHINE ? `FES_COMPUTER_INTERFACE_PCXT_MACHINE_CAPABILITY_MASK : 32'd0) |
+        (ENABLE_KEYBOARD_EVENTS ? `FES_COMPUTER_INTERFACE_KEYBOARD_EVENTS_CAPABILITY_MASK : 32'd0);
     localparam [15:0] CAPABILITIES_HIGH = CAPABILITIES_1_1[31:16];
     localparam bit MINOR_1 = CAPABILITIES_HIGH != 16'd0;
     localparam bit DATA = ENABLE_PERSISTENCE && (ENABLE_PC386_MACHINE || ENABLE_PCXT_MACHINE);
@@ -773,6 +778,21 @@ module fes_computer_mailbox_core #(
                         opcode <= 7'(`FES_COMPUTER_OPCODE_DATA_INFO) ? !DATA :
                         opcode == 7'(`FES_COMPUTER_OPCODE_WALL_CLOCK) ? !ENABLE_WALL_CLOCK : !ENABLE_ATA_DISK)
                         reject(E_OPCODE);
+                    else begin
+                        defer_ack = 1'b1;
+                        storage_request <= 1'b1;
+                        storage_opcode <= opcode;
+                        storage_index <= index;
+                        storage_argument <= argument;
+                    end
+                end
+                7'(`FES_COMPUTER_OPCODE_KEYBOARD_EVENT),
+                7'(`FES_COMPUTER_OPCODE_KEYBOARD_STATUS): begin
+                    if (!ENABLE_KEYBOARD_EVENTS) reject(E_OPCODE);
+                    else if (opcode == 7'(`FES_COMPUTER_OPCODE_KEYBOARD_STATUS) && index != 8'd0) reject(E_INDEX);
+                    else if (argument > (opcode == 7'(`FES_COMPUTER_OPCODE_KEYBOARD_EVENT) ?
+                                         16'(`FES_COMPUTER_KEYBOARD_EVENT_PRESS) : 16'd0)) reject(E_ARGUMENT);
+                    else if (opcode == 7'(`FES_COMPUTER_OPCODE_KEYBOARD_EVENT) && exec_reset) reject(E_STATE);
                     else begin
                         defer_ack = 1'b1;
                         storage_request <= 1'b1;

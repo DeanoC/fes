@@ -331,7 +331,7 @@ func FromInspection(inspection corepackage.Inspection, path string) Core {
 
 // descriptorInputs names the input devices a package requires: "keyboard"
 // when a physical keyboard is required and "mouse" for a required fes.mouse
-// interface. fes.keyboard.hid is a USB keyboard. Exact fes.keyboard 1.0 is
+// interface. fes.keyboard.hid and fes.keyboard.events are a USB keyboard. Exact fes.keyboard 1.0 is
 // the simple-computer matrix. That matrix is a typing keyboard when the
 // package also requires fes.video.session-display 1.0, the computer plane
 // the ZX81 bring-up package declares with it, and the package is not a
@@ -346,7 +346,7 @@ func descriptorInputs(d corepackage.Descriptor) []string {
 			continue
 		}
 		switch {
-		case iface.ID == "fes.keyboard.hid":
+		case iface.ID == "fes.keyboard.hid" || iface.ID == "fes.keyboard.events":
 			keyboard = true
 		case typing && iface.ID == "fes.keyboard" && iface.Major == 1 && iface.Minor == 0:
 			keyboard = true

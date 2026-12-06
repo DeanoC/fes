@@ -287,7 +287,7 @@ func observeRuntimeInput(ctx context.Context, runtime *misterruntime.Runtime) (i
 			keyboard = true
 		case "fes.mouse.relative":
 			mouse = true
-		case "fes.keyboard.hid":
+		case "fes.keyboard.hid", "fes.keyboard.events":
 			keyboardHID = true
 		}
 	}
