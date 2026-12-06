@@ -24,5 +24,5 @@ assign {
     mmio_valid, mmio_write, mmio_address, mmio_byteenable, mmio_wdata,
     dma_done, dma_rdata, flush_done, io_req, io_write, io_port, io_size, io_wdata,
     inta_req, trace_retire, trace_vector, trace_halt, trace_unimplemented, shutdown,
-    trace_mem_idle, trace_gov_hold, x87_irq13, arch_eip, arch_sel
+    trace_mem_idle, trace_gov_hold, x87_irq13, arch_eip, arch_sel, lfb
 } = shell_stimulus;
