@@ -211,7 +211,9 @@ standalone diagnostic retains its internal-RAM selection and no PR control.
 The normal board-selected producer is
 `boards/de25nano/producers/build_zx81_package.py`, selected by the parent registry for
 `fes.zx81` on `de25-nano`. It selects the shared standard ZX81 core, allocated
-session display and fixed audio, with the same internal16K base as DE10.
+session display and fixed audio. Unlike DE10's internal16K base, each model gets its
+stock internal RAM: 1 KiB ZX81 and ZX80, 2 KiB TS1000, 16 KiB TS1500, mirrored through
+`$4000`–`$7FFF`.
 The package declares `de25-linux-computer-v1` and its nine required interfaces,
 including cassette SAVE and scanout1.3. It declares no reserved HPS DDR window.
 The reduced BRAM project remains a separate diagnostic.

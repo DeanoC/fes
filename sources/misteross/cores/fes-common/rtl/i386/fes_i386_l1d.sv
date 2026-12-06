@@ -233,7 +233,12 @@ module fes_i386_l1d import fes_i386_pkg::*; (
     logic [31:0]      ev_wd, od_wd;
     logic [3:0]       ev_be, od_be;
     logic [8:0]       ev_ra, od_ra;
-    assign od_ra = addr[11:3];
+    // Each bank's read address goes through logic, so the arrays' address
+    // registers are the banks' own (ev_q, od_q: a read returns what the array
+    // held before the edge). A bare addr would let Quartus take M1's address
+    // registers for od's instead, and build the write of the cycle before
+    // around the array in logic.
+    assign od_ra = rd ? addr[11:3] : 9'd0;
     assign ev_ra = addr[11:3] + 9'(addr[2]);
     logic [3:0][31:0] ev_q, od_q;
     always_ff @(posedge clk) begin
@@ -308,11 +313,18 @@ module fes_i386_l1d import fes_i386_pkg::*; (
         end
         assign hit_m1[w] = vm1[w] && (pg ? (tlb_ma & eqv[w]) != 16'd0 : tag[w] == page0);
     end
-    logic clr_m1, clr_m2;  // M1's set, or M2's, is cleared on this edge
-    assign clr_m1 = inv_all || inv_valid && inv_line[6:0] == addr[11:5] || st_commit && st_cross && st_line1[6:0] == addr[11:5]
-                 || pw_valid && pw_addr[11:5] == addr[11:5];
-    assign clr_m2 = inv_all || inv_valid && inv_line[6:0] == q_addr[11:5] || st_commit && st_cross && st_line1[6:0] == q_addr[11:5]
-                 || pw_valid && pw_addr[11:5] == q_addr[11:5];
+    // own_set: the set the CPU's own events use, at most one of them on an
+    // edge. A store commits only on an edge D to WB advance; the walker's
+    // A/D store (pw_valid) and a fill's start and end come only with D to WB
+    // frozen, and in different states of the slow path. own_clr: the first
+    // two, which clear the whole set.
+    logic       clr_m1, clr_m2;  // M1's set, or M2's, is cleared on this edge
+    logic       own_clr;
+    logic [6:0] own_set;
+    assign own_clr = pw_valid || st_commit && st_cross;
+    assign own_set = pw_valid ? pw_addr[11:5] : st_commit && st_cross ? st_line1[6:0] : q_line0[6:0];
+    assign clr_m1 = inv_all || inv_valid && inv_line[6:0] == addr[11:5] || own_clr && own_set == addr[11:5];
+    assign clr_m2 = inv_all || inv_valid && inv_line[6:0] == q_addr[11:5] || own_clr && own_set == q_addr[11:5];
     always_ff @(posedge clk) begin
         if (reset) begin
             hit <= 4'd0;
@@ -642,18 +654,22 @@ module fes_i386_l1d import fes_i386_pkg::*; (
     end
 
     // The valid bits: a fill's victim clears as it starts and sets as it ends;
-    // DMA, FLUSH and a store into the next line clear.
+    // DMA, FLUSH and a store into the next line clear. One decode of own_set
+    // serves the fill, the store and the walker's store.
+    logic [3:0] way_clr, way_set;
+    for (genvar w = 0; w < 4; w++) begin : g_own
+        assign way_clr[w] = own_clr || start_c && cached0 && !q_cross && free == 2'(w);
+        assign way_set[w] = set_valid && victim == 2'(w);
+    end
     for (genvar k = 0; k < 128; k++) begin : g_valid
+        logic own, dma;
+        assign own = own_set == 7'(k);
+        assign dma = inv_all || inv_valid && inv_line[6:0] == 7'(k);
         for (genvar w = 0; w < 4; w++) begin : g_way
-            logic clear;
-            assign clear = inv_all || inv_valid && inv_line[6:0] == 7'(k)
-                        || st_commit && st_cross && st_line1[6:0] == 7'(k)
-                        || pw_valid && pw_addr[11:5] == 7'(k)
-                        || start_c && cached0 && !q_cross && q_line0[6:0] == 7'(k) && free == 2'(w);
             always_ff @(posedge clk) begin
                 if (reset) valid_bits[k][w] <= 1'b0;
-                else if (set_valid && q_line0[6:0] == 7'(k) && victim == 2'(w)) valid_bits[k][w] <= 1'b1;
-                else if (clear) valid_bits[k][w] <= 1'b0;
+                else if (own && way_set[w]) valid_bits[k][w] <= 1'b1;
+                else if (dma || own && way_clr[w]) valid_bits[k][w] <= 1'b0;
             end
         end
     end

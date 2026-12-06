@@ -147,8 +147,10 @@ are part of the source.
 The ROM keeps the published ZX81 interface that programs and `.p` files depend
 on: system variables, restarts, the display interrupt and NMI routines, the
 keyboard tables, the core's tape trap addresses and the commonly called entry
-points (KEYBOARD `$02BB`, DECODE `$07BD`, PRINT-AT `$08F5`, CLS `$0A2A`, FAST
-`$0F23`, SLOW `$0F2B`, BREAK-1 `$0F46`). The rest of the layout is its own.
+points (KEYBOARD `$02BB`, DECODE `$07BD`, PRINT-AT `$08F5`, CLS `$0A2A`, the
+block move at the end of RECLAIM-2 `$0A6E`, FAST `$0F23`, SLOW `$0F2B`, BREAK-1
+`$0F46`). The rest of the layout is its own. 1K Tetris calls `$0A6E` to copy a
+new best score: it copies BC bytes from HL to DE and returns HL = the old DE.
 Display timing matches the original on the core (PAL 310 lines, NTSC 262), with
 the collapsed display file below 3.25 KiB of RAM. Tape `LOAD`/`SAVE` use the
 core's `.p` traps, and a loaded program keeps its FAST/SLOW state and autorun

@@ -172,6 +172,17 @@ RAM = ('Area advisory: a small logical RAM placed alone in a physical M20K. Thes
        'banks; the window guards\' two-bank command stores (fes_hps_ddr_guard) and the arbiter\'s unpack '
        'FIFOs; and the window bridge\'s four-deep command FIFO (Platform Designer mm_ccb). Area is '
        'bounded by the fit\'s resource report, not by this rule.')
+FLP_486DX_CACHE_AREA = ('Area advisory: a small logical RAM alone in a physical M20K. These rows appeared '
+                        'on the 6da96048 486DX seed-1 fit after main\'s #2598 486DX read cache grew from '
+                        '128 to 256 KiB, with this PR\'s F2SDRAM write_rsp_fifo kept in block RAM. Area is '
+                        'bounded by the fit\'s resource report, not by this rule. The 43 fes_scanout and '
+                        '5 fes_win_cdc rows remain under the existing reviewed small-rams basis.')
+F2SDRAM_WRITE_RSP_FIFO = re.escape(
+    'soc_inst|mm_interconnect_0|subsys_hps_f2sdram_adapter_axi4_sub_agent|write_rsp_fifo|'
+    'my_altera_avalon_sc_fifo_wr|infer_mem_rtl_0|auto_generated|altera_syncram_impl1|ALTERA_SYNCRAM')
+MEM_CDC_RSP_FIFO = re.escape(
+    'soc_inst|subsys_periph|mm_interconnect_1|fes_mem_cdc_s0_agent_rsp_fifo|infer_mem_rtl_0|'
+    'auto_generated|altera_syncram_impl1|ALTERA_SYNCRAM')
 TENSION = ('Placement advisory: registers in the machine netlist with many endpoints spread across the '
            'CPU. The named ones are fes_i386_cpu control registers (stall, drain, wait, reset and fault '
            'flags) and the machine reset; the others are auto-named machine-netlist registers. Every clock '
@@ -202,7 +213,8 @@ RETIMED_ENABLE_CLEAR = r'(?:cpu_[a-z0-9_]+|_[0-9]+_)(?:\[[0-9]+\])?~(?:DUPLICATE
 # The C28 DX fits reported indexed and unindexed mixed duplicate spellings
 # for CPU controls and decoder state. Both forms require live fitted proof.
 RETIMED_TENSION_NODES = S + ('(?:' + RETIMED_STEM + RETIMED_LOCATION + '|' + RETIMED_ENABLE_CLEAR
-                             + '|' + CPU_CONTROL_STEM + r'~DUPLICATE_Duplicate(?:_[0-9]+)?)')
+                             + '|' + CPU_CONTROL_STEM + r'~DUPLICATE_Duplicate(?:_[0-9]+)?'
+                             + '|' + CPU_CONTROL_STEM + r'~DUPLICATE\.rtm_bwd_[0-9]+)')
 RETIMED_TENSION = ('Fitter-placement advisory, both models (#2263). A located name must agree with its reported '
                    'register X/Y location. Every reported register needs exact unique '
                    'TimeQuest ownership on the machine clock and only machine-clock data keepers '
@@ -261,16 +273,21 @@ WINDOW_FAULT = ('Machine to peripheral: the fault record (port bits and reason).
 BIU_RESET = ('fes_i386_cpu\'s BIU reset, a machine-clock register: it drives synchronous clears, and the '
              'synthesis netlist also uses it in clock enables (fetch prediction). It is not an '
              'asynchronous reset; its paths are timed in the machine clock. In the post-fit atom database '
-             'for 486DX seed 1 at b840b088, cpu_biu_reset~_Duplicate_2.comb is a bypassed FF. Its '
+             'for 486DX seed 1 at b840b088, cpu_biu_reset~_Duplicate_2.comb is a bypassed FF whose '
              'non-inverting input comes from a copy of the BIU reset register with the same data and clock '
-             'as the original. Its output drives the reported cache clear and fetch-prediction enable. '
+             'as the original, and whose output drives the reported cache-clear and fetch-prediction loads. '
              'In the post-fit atom database for 486DX at 5895a025 (#2599), cpu_biu_reset~_Duplicate.comb '
              'is the same structure: a bypassed FF whose only, non-inverting input is the Q of '
              'cpu_biu_reset~_Duplicate_3, which has the original\'s D source and machine clock; TimeQuest '
              'reports a positive-unate D-to-Q arc through it; it drives the interrupt-take and cache '
-             'clears and the fetch-prediction enable. Deano accepted that spelling on 3 Dec 2026 (#2599).')
-# Only these measured passthrough spellings are covered. Other .comb nodes may be actual logic.
-BIU_RESET_DRIVER = r'cpu_biu_reset(?:' + COPY + r'|~_Duplicate(?:_2)?\.comb)'
+             'clears and the fetch-prediction enable. Deano accepted that spelling on 3 Dec 2026 (#2599). '
+             'Those measurements do not establish other fitted spellings: either .comb alias below is '
+             'admitted only after the registered producer proves that exact fitted node as a unique '
+             'machine-clock register with the live retimed-topology and timing checks.')
+# Only these observed passthrough spellings are candidates. Each must also pass the live fitted proof;
+# other .comb nodes may be actual logic.
+BIU_RESET_FIT_PROOF = r'cpu_biu_reset~_Duplicate(?:_2)?\.comb'
+BIU_RESET_DRIVER = r'cpu_biu_reset(?:' + COPY + r'|~_Duplicate\.comb|~_Duplicate_2\.comb)'
 MACHINE_RESET = ('pc386_system\'s machine reset, a machine-clock register fed by the board\'s reset '
                  'synchroniser: it drives asynchronous clears (8259 masks), synchronous clears and, '
                  'through the netlist, RTC clock enables. Its recovery and removal are timed in the '
@@ -317,11 +334,14 @@ BASES = (
      # window_fault_record's SDC collects fault_launch[*] alone, so no copy is admitted.
      'match': {0: nodes(WINDOW + r'fault_launch\[\d+\]'), 1: nodes(WINDOW + r'machine_fault\[\d+\]'),
                2: re.escape(MACHINE), 3: re.escape(SYS)}},
-    lint('biu-reset', BIU_RESET_DRIVER, BIU_RESET),
+    {**lint('biu-reset', BIU_RESET_DRIVER, BIU_RESET),
+     'fit_proof': S + BIU_RESET_FIT_PROOF},
     lint('machine-reset', 'reset' + COPY, MACHINE_RESET),
     advisory('FLP-10000', 'small-rams', 3, nodes(
         '(?:' + S + r'[^|]+|' + E + r'window\|port[0-2]\|command_[a-z]+_rtl_\d+|' + E + r'arbiter\|unpack[12]\|[^ ]+|'
         + re.escape('soc_inst|subsys_periph|fes_win_cdc|fes_win_cdc|cmd_fifo|') + r'[^ ]+)(?:\|[^ ]+)?'), RAM),
+    advisory('FLP-10000', 'f2sdram-write-rsp-fifo', 3, nodes(F2SDRAM_WRITE_RSP_FIFO), FLP_486DX_CACHE_AREA),
+    advisory('FLP-10000', 'mem-cdc-rsp-fifo', 3, nodes(MEM_CDC_RSP_FIFO), FLP_486DX_CACHE_AREA),
     CPU_CONTROL_TENSION,
     RETIMED_CONTROL_TENSION,
 )

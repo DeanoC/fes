@@ -391,6 +391,24 @@ precise exception handling drain older work. This integrated stack queue is
 part of the 486DX lane and is separate from the standalone arithmetic backend
 described below.
 
+Both models' board builds select `response-fifo-memory-blocks-v1`
+(`RESPONSE_FIFO_STORAGE` in `boards/de25nano/pc386/build.py`; the other DE25
+machine boards do not). Platform Designer generates two FIFOs on the memory
+path with register storage: the F2SDRAM adapter's AXI agent holds each pending
+write's command packet (16 entries, with a 16-entry read FIFO beside it), and
+the agent in front of `fes_mem_cdc` holds one entry per pending read (193).
+After generation and the shared FIFO reset derivation, `machine/board.py` sets
+`USE_MEMORY_BLOCKS` on those two instances' parameter lists and changes nothing
+else, so the compiled project differs from Platform Designer's output in those
+two interconnect files. It refuses any other FIFO shape, keeps the generated
+files in `combined/hps/response-fifo-originals/`, records both digests of each
+in `combined/hps/response-fifo-storage.json`, and re-derives and compares the
+project's files before and after the compile; `generation.json` carries the
+same receipt. Depth, ports and latency are unchanged.
+`boards/de25nano/machine/response_fifo_sim.py` simulates a generated project's
+FIFO in both storages. That is host simulation and gives no hardware
+acceptance.
+
 The standalone [DE25 x87 arithmetic backend](../../boards/de25nano/x87/README.md)
 accepts decoded 80-bit add/subtract/multiply/compare requests at one per clock,
 with registered shared operand normalization, an iterative divide/square-root
@@ -434,7 +452,8 @@ register path and allocated display RTL. Its diagnostic ROM/internal16K model
 checks real CPU writes and retained RAM across kernel-only display publication,
 drain, new grant bases and sequence restart. It reuses the allocated frame bench;
 `--bench all` includes it. These simulations do not qualify a package. The
-canonical `boards/de25nano/producers/build_zx81_package.py` selects the internal-16K board,
+canonical `boards/de25nano/producers/build_zx81_package.py` selects each model's stock internal
+RAM (1 KiB ZX81 and ZX80, 2 KiB TS1000, 16 KiB TS1500),
 and the explicit runtime profile uses the shared computer driver. The
 [dated native evidence](../../../../docs/validation/2026-11-04-de25-standard-zx81/README.md#native-lost-process-recovery)
 identifies its exact older sealed core; a rebuild with the new reset export

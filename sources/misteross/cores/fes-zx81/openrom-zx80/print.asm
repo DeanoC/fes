@@ -134,11 +134,13 @@ print_str:
 ; CLS: no rows yet; two rows of lower part.
 st_cls: rst 0x20
 cls:    ld (iy+Y_DF_SZ),2
-; An empty display file, the print position at the top.
+; An empty display file, the print position at the top. DF_EA: all of it
+; is editor output (INPUT moves DF_EA to after the program's output).
 cls_rows:
         ld hl,(D_FILE)
         inc hl
         ld (DF_END),hl
+        ld (DF_EA),hl
         ld hl,0x1721            ; the top row, empty
         ld (S_POSN),hl
         ret

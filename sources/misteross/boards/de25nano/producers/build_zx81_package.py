@@ -70,6 +70,9 @@ class Model:
     key: str
     name: str
     description: str
+    # The model's stock internal RAM in KiB. boards/de25nano/shared-rtl/zx81_machine.sv
+    # sizes its builtin RAM from the same model define; the tests check both agree.
+    ram_kib: int
     # The ZX80 cassette entry is $0207, where ZX81 SAVE completes; tape write
     # belongs to the models that run the ZX81 ROM SAVE path, as on DE10.
     tape_write: bool = True
@@ -79,20 +82,20 @@ class Model:
         return MODEL_CORE_IDS[self.key]
 
 
-# Every model runs the open ROM linked into its bitstream and the canonical
-# internal 16 KiB RAM.
+# Every model runs the open ROM linked into its bitstream and its stock internal RAM.
 MACHINES = {model.key: model for model in (
     Model('zx81', 'ZX81',
-          'Standard DE25 ZX81 with allocated session display, controllers and cassette SAVE'),
+          'Standard DE25 ZX81 (1 KiB RAM) with allocated session display, controllers and cassette SAVE',
+          ram_kib=1),
     Model('zx80', 'ZX80',
-          'Standard DE25 Sinclair ZX80 (PAL, 4 KiB open ROM, no NMI) with allocated session '
-          'display, controllers and cassette LOAD', tape_write=False),
+          'Standard DE25 Sinclair ZX80 (PAL, 4 KiB open ROM, 1 KiB RAM, no NMI) with allocated session '
+          'display, controllers and cassette LOAD', ram_kib=1, tape_write=False),
     Model('ts1000', 'TS1000',
-          'Standard DE25 Timex Sinclair 1000 (NTSC) with allocated session display, controllers '
-          'and cassette SAVE'),
+          'Standard DE25 Timex Sinclair 1000 (NTSC, 2 KiB RAM) with allocated session display, controllers '
+          'and cassette SAVE', ram_kib=2),
     Model('ts1500', 'TS1500',
-          'Standard DE25 Timex Sinclair 1500 (NTSC) with allocated session display, controllers '
-          'and cassette SAVE'))}
+          'Standard DE25 Timex Sinclair 1500 (NTSC, 16 KiB RAM) with allocated session display, controllers '
+          'and cassette SAVE', ram_kib=16))}
 # The --model choices de25_seal_plan.py builds, one package each.
 MODELS = tuple(MACHINES)
 # DE25 mailbox/library cap for ZX81-family .p images. Non-ZX80 tapes load at
@@ -153,7 +156,7 @@ def create_build_record(root, repository, revision, identities, execution, captu
             'source_closure_policy': common.SOURCE_POLICY,
             'f2sdram_master_profile': 'scanout-only', 'fabric_initiator_policy': FABRIC,
             'programming_profile': 'de25-linux-computer-v1', 'standard_core': True, 'linux_dma': True,
-            'expansion_socket': False, 'internal_ram_kib': 16, 'audio_clock_requested_hz': 12288000,
+            'expansion_socket': False, 'internal_ram_kib': machine.ram_kib, 'audio_clock_requested_hz': 12288000,
             'fifo_reset_sharing': common.SHARED_FIFO_RESETS,
             'f2s_data_width': 0, 'f2sdram_data_width': 256, 'scanout_master_data_width': 128, 'hps_warm_reset_handshake': True,
             'reset_timing_policy': common.TIMED_RESET_RELEASE,

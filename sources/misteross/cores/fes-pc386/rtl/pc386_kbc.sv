@@ -42,9 +42,12 @@ module pc386_kbc #(
     wire move_ready;
     assign mouse_ready = !reset && move_ready;
 
-    // Controller state
-    reg [7:0] ram [0:31];
-    wire [7:0] command = ram[0];
+    // Controller state. The command byte is in flip-flops; RAM bytes 1-31 are
+    // an MLAB with one write and one read, and a byte not written since reset
+    // reads as zero (ram_written), as a cleared RAM would.
+    reg [7:0] command;
+    (* ramstyle = "MLAB" *) reg [7:0] ram [0:31];
+    reg [31:0] ram_written;
     reg obf, aux_obf, ibf, last_command;
     reg [7:0] output_byte;
     reg [1:0] output_port;               // bit 1 A20, bit 0 CPU running
@@ -52,6 +55,9 @@ module pc386_kbc #(
     localparam NONE = 3'd0, WRITE_RAM = 3'd1, WRITE_OUTPUT = 3'd2, WRITE_KEYBOARD_BUFFER = 3'd3,
                WRITE_AUX_BUFFER = 3'd4, WRITE_AUX = 3'd5;
     reg [4:0] pending_index;
+    wire [7:0] ram_byte = wdata[4:0] == 5'd0 ? command : ram_written[wdata[4:0]] ? ram[wdata[4:0]] : 8'h00;
+    wire ram_store = !reset && access && write && !a2 && pending == WRITE_RAM;
+    always @(posedge clk) if (ram_store) ram[pending_index] <= wdata;
     reg response_valid, response_aux;
     reg [7:0] response;
     reg [15:0] pace;
@@ -144,7 +150,6 @@ module pc386_kbc #(
     end
 
     wire paced = pace == 0;
-    integer n;
     always @(posedge clk) begin
         cpu_reset <= 0;
         keyboard_rx <= 0;
@@ -152,9 +157,9 @@ module pc386_kbc #(
         keyboard_take <= 0;
         aux_take <= 0;
         if (reset) begin
-            for (n = 1; n < 32; n = n + 1) ram[n] <= 0;
+            ram_written <= 0;
             // Keyboard interface and both interrupts enabled, aux disabled, XLAT.
-            ram[0] <= 8'h63;
+            command <= 8'h63;
             obf <= 0; aux_obf <= 0; ibf <= 0; last_command <= 1;
             output_byte <= 0; output_port <= 2'b11;
             pending <= NONE; pending_index <= 0;
@@ -200,14 +205,14 @@ module pc386_kbc #(
                 if (a2) begin
                     pending <= NONE;
                     casez (wdata)
-                        8'b001?????: begin response <= ram[wdata[4:0]]; response_aux <= 0; response_valid <= 1; end
+                        8'b001?????: begin response <= ram_byte; response_aux <= 0; response_valid <= 1; end
                         8'b011?????: begin pending <= WRITE_RAM; pending_index <= wdata[4:0]; end
-                        8'ha7: ram[0][5] <= 1;
-                        8'ha8: ram[0][5] <= 0;
+                        8'ha7: command[5] <= 1;
+                        8'ha8: command[5] <= 0;
                         8'ha9, 8'hab, 8'he0: begin response <= 8'h00; response_aux <= 0; response_valid <= 1; end
-                        8'haa: begin response <= 8'h55; response_aux <= 0; response_valid <= 1; ram[0][2] <= 1; end
-                        8'had: ram[0][4] <= 1;
-                        8'hae: ram[0][4] <= 0;
+                        8'haa: begin response <= 8'h55; response_aux <= 0; response_valid <= 1; command[2] <= 1; end
+                        8'had: command[4] <= 1;
+                        8'hae: command[4] <= 0;
                         8'hc0: begin response <= 8'h80; response_aux <= 0; response_valid <= 1; end
                         8'hd0: begin
                             response <= {2'b00, irq12, irq1, 2'b00, output_port};
@@ -225,7 +230,10 @@ module pc386_kbc #(
                 end else begin
                     pending <= NONE;
                     case (pending)
-                        WRITE_RAM: ram[pending_index] <= wdata;
+                        WRITE_RAM: begin
+                            if (pending_index == 5'd0) command <= wdata;
+                            ram_written[pending_index] <= 1;
+                        end
                         WRITE_OUTPUT: begin
                             output_port <= wdata[1:0];
                             if (!wdata[0]) cpu_reset <= 1;
@@ -235,7 +243,7 @@ module pc386_kbc #(
                         WRITE_AUX: begin
                             device_byte <= wdata;
                             aux_rx <= 1;
-                            ram[0][5] <= 0;
+                            command[5] <= 0;
                             pace <= 16'(BYTE_US);
                         end
                         default: begin
@@ -243,7 +251,7 @@ module pc386_kbc #(
                             // keyboard and enables its interface.
                             device_byte <= wdata;
                             keyboard_rx <= 1;
-                            ram[0][4] <= 0;
+                            command[4] <= 0;
                             pace <= 16'(BYTE_US);
                         end
                     endcase
@@ -271,39 +279,25 @@ module pc386_ps2_fifo (
     output wire head_key_repeat,
     output wire [4:0] space
 );
-    reg [7:0] bytes [0:15];
-    reg last_bytes [0:15];
-    reg [7:0] key_bits [0:15];
-    reg key_makes [0:15];
-    reg key_repeats [0:15];
+    // One entry a byte, written at one address a clock, so it is an MLAB:
+    // {key_repeat, key_make, key_bit, last, byte}.
+    (* ramstyle = "MLAB" *) reg [18:0] entries [0:15];
     reg [3:0] read_at, write_at;
     reg [4:0] count;
+    // A byte pushed with the clear (a reset's ACK) is kept, at slot 0.
+    wire store = push && (clear || count != 16);
+    wire [3:0] store_at = clear ? 4'd0 : write_at;
     assign valid = count != 0;
-    assign head = bytes[read_at];
-    assign head_last = last_bytes[read_at];
-    assign head_key_bit = key_bits[read_at];
-    assign head_key_make = key_makes[read_at];
-    assign head_key_repeat = key_repeats[read_at];
+    assign {head_key_repeat, head_key_make, head_key_bit, head_last, head} = entries[read_at];
     assign space = 5'd16 - count;
     always @(posedge clk) begin
+        if (store) entries[store_at] <= {push_key_repeat, push_key_make, push_key_bit, push_last, push_byte};
         if (clear) begin
-            // A byte pushed with the clear (a reset's ACK) is kept.
             read_at <= 0;
             write_at <= {3'b0, push};
             count <= {4'b0, push};
-            if (push) begin
-                bytes[0] <= push_byte; last_bytes[0] <= push_last;
-                key_bits[0] <= push_key_bit; key_makes[0] <= push_key_make; key_repeats[0] <= push_key_repeat;
-            end
         end else begin
-            if (push && count != 16) begin
-                bytes[write_at] <= push_byte;
-                last_bytes[write_at] <= push_last;
-                key_bits[write_at] <= push_key_bit;
-                key_makes[write_at] <= push_key_make;
-                key_repeats[write_at] <= push_key_repeat;
-                write_at <= write_at + 1'b1;
-            end
+            if (push && count != 16) write_at <= write_at + 1'b1;
             if (pop && count != 0) read_at <= read_at + 1'b1;
             count <= count + {4'b0, push && count != 16} - {4'b0, pop && count != 0};
         end
