@@ -273,11 +273,16 @@ WINDOW_FAULT = ('Machine to peripheral: the fault record (port bits and reason).
 BIU_RESET = ('fes_i386_cpu\'s BIU reset, a machine-clock register: it drives synchronous clears, and the '
              'synthesis netlist also uses it in clock enables (fetch prediction). It is not an '
              'asynchronous reset; its paths are timed in the machine clock. In the post-fit atom database '
-             'for 486DX seed 1 at b840b088, cpu_biu_reset~_Duplicate_2.comb is a bypassed FF. Its '
+             'for 486DX seed 1 at b840b088, cpu_biu_reset~_Duplicate_2.comb is a bypassed FF whose '
              'non-inverting input comes from a copy of the BIU reset register with the same data and clock '
-             'as the original. Its output drives the reported cache clear and fetch-prediction enable.')
-# Only this measured passthrough spelling is covered. Other .comb nodes may be actual logic.
-BIU_RESET_DRIVER = r'cpu_biu_reset(?:' + COPY + r'|~_Duplicate_2\.comb)'
+             'as the original, and whose output drives the reported cache-clear and fetch-prediction loads. '
+             'That measurement does not establish other fitted spellings: either .comb alias below is '
+             'admitted only after the registered producer proves that exact fitted node as a unique '
+             'machine-clock register with the live retimed-topology and timing checks.')
+# Only these observed passthrough spellings are candidates. Each must also pass the live fitted proof;
+# other .comb nodes may be actual logic.
+BIU_RESET_FIT_PROOF = r'cpu_biu_reset~_Duplicate(?:_2)?\.comb'
+BIU_RESET_DRIVER = r'cpu_biu_reset(?:' + COPY + r'|~_Duplicate\.comb|~_Duplicate_2\.comb)'
 MACHINE_RESET = ('pc386_system\'s machine reset, a machine-clock register fed by the board\'s reset '
                  'synchroniser: it drives asynchronous clears (8259 masks), synchronous clears and, '
                  'through the netlist, RTC clock enables. Its recovery and removal are timed in the '
@@ -324,7 +329,8 @@ BASES = (
      # window_fault_record's SDC collects fault_launch[*] alone, so no copy is admitted.
      'match': {0: nodes(WINDOW + r'fault_launch\[\d+\]'), 1: nodes(WINDOW + r'machine_fault\[\d+\]'),
                2: re.escape(MACHINE), 3: re.escape(SYS)}},
-    lint('biu-reset', BIU_RESET_DRIVER, BIU_RESET),
+    {**lint('biu-reset', BIU_RESET_DRIVER, BIU_RESET),
+     'fit_proof': S + BIU_RESET_FIT_PROOF},
     lint('machine-reset', 'reset' + COPY, MACHINE_RESET),
     advisory('FLP-10000', 'small-rams', 3, nodes(
         '(?:' + S + r'[^|]+|' + E + r'window\|port[0-2]\|command_[a-z]+_rtl_\d+|' + E + r'arbiter\|unpack[12]\|[^ ]+|'

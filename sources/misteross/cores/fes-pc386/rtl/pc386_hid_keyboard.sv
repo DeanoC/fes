@@ -180,6 +180,12 @@ module pc386_hid_keyboard (
     (* ramstyle = "M10K" *) reg queued_table [0:255];
     // The transitions whose final byte is in the keyboard FIFO: {make, bit}.
     (* ramstyle = "M10K" *) reg [8:0] flight_table [0:15];
+    // set2 as a ROM, read beside the two tables: at a diff position's
+    // evaluation it holds that bit's entry, and in the clock a completed
+    // press is decided it holds the pressed key's, kept for its repeats.
+    (* ramstyle = "M10K" *) reg [9:0] set2_rom [0:255];
+    initial for (int usage = 0; usage < 256; usage++) set2_rom[usage] = set2(8'(usage));
+    reg [9:0] read_entry, repeat_entry;
 
     reg [135:0] observed;
     reg [9:0] age;
@@ -227,7 +233,7 @@ module pc386_hid_keyboard (
     wire issue = diffing && !fetched && !key_valid && !key_complete && !rolling;
     wire evaluate = diffing && fetched && !key_valid;
     wire differs = read_stable != read_queued && read_stable == want_press;
-    wire [9:0] entry = set2(diffing ? bit_index : repeat_bit);
+    wire [9:0] entry = diffing ? read_entry : repeat_entry;
     wire start = evaluate && differs && key_scanning && length(entry[9:8], entry[7:0], want_press) != 0;
     wire silent = evaluate && differs && !start;   // no code, Pause's release, or scanning disabled
     // A position that needs nothing reads the next one as it advances, so the
@@ -267,6 +273,7 @@ module pc386_hid_keyboard (
         if (queued_write) queued_table[queued_at] <= queued_value;
         read_stable <= stable_table[read_at];
         read_queued <= queued_table[read_at];
+        read_entry <= set2_rom[read_at];
         if (projected && !reset) flight_table[flight_write] <= {make, sending_bit};
         rollback_entry <= flight_table[rollback_at];
     end
@@ -422,12 +429,13 @@ module pc386_hid_keyboard (
         forward_queued <= queued_value;
         // The tables at the repeat key, kept through their writes
         repeat_bit <= repeat_bit_now;
+        if (pressed) repeat_entry <= read_entry;
         repeat_stable <= stable_write && index == repeat_bit_now ? observed[0] : repeat_stable_now;
         repeat_queued <= queued_write && queued_at == repeat_bit_now ? queued_value : repeat_queued_now;
         if (reset || stop) begin
             repeating <= 0; repeat_due <= 0;
             if (reset) begin
-                waiting_delay <= 0; repeat_bit <= 0; elapsed <= 0;
+                waiting_delay <= 0; repeat_bit <= 0; repeat_entry <= {NONE, 8'h00}; elapsed <= 0;
                 repeat_stable <= 0; repeat_queued <= 0;
             end
         end else if (pressed) begin
