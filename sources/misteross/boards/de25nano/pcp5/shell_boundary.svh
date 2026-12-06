@@ -10,7 +10,7 @@ wire [511:0] shell_responses = {
     ddr_waitrequest, ddr_readdata, ddr_readdatavalid,
     mmio_ready, mmio_rvalid, mmio_rdata,
     dma_valid, dma_write, dma_address, dma_wdata, flush_request,
-    io_ack, io_rdata, intr, inta_ack, inta_vector, x87_f0, x87_f1
+    io_ack, io_rdata, intr, inta_ack, inta_vector, x87_f0, x87_f1, lfb
 };
 always_ff @(posedge clk) begin
     if (cold_reset || reset)

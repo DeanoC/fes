@@ -17,6 +17,7 @@
 // the picture rectangle (160, 0, 960, 720).
 module pc386_machine #(
     parameter bit NATIVE_CAPTURE = 0,
+    parameter bit VBE = 0,  // Bochs DISPI and the linear frame buffer (docs/pc386-machine-design.md, VBE)
     parameter integer ISA_N = 1, ISA_D = 12,
     parameter integer PIT_N = 21, PIT_D = 880,
     parameter integer RTC_N = 256, RTC_D = 781250,
@@ -24,6 +25,7 @@ module pc386_machine #(
     parameter integer DMA_N = 1, DMA_D = 24,
     parameter integer DOT0_N = 1007, DOT0_D = 4000,
     parameter integer DOT1_N = 14161, DOT1_D = 50000,
+    parameter integer DOT2_N = 2, DOT2_D = 5,
     parameter integer ATA_RESET_CLOCKS = 1000
 ) (
     input wire clk, reset, port2_reset,
@@ -43,10 +45,11 @@ module pc386_machine #(
     output wire flush_request,
     input wire flush_done,
     output wire cpu_reset,
-    // CPU MMIO, by dword address below 1 MiB: A0000h-BFFFFh the VGA,
-    // E0000h-EFFFFh the EMS board's frame when it is fitted
+    // CPU MMIO, by physical dword address: A0000h-BFFFFh the VGA,
+    // E0000h-EFFFFh the EMS board's frame when it is fitted, and with VBE
+    // 03E00000h-03FFFFFFh the VGA's linear frame buffer
     input wire mem_valid, mem_write,
-    input wire [19:2] mem_address,
+    input wire [25:2] mem_address,
     input wire [3:0] mem_byteenable,
     input wire [31:0] mem_wdata,
     output wire mem_ready, mem_rvalid,
@@ -182,7 +185,8 @@ module pc386_machine #(
 );
     wire vga_valid, vga_write, vga_done;
     wire [15:0] vga_port;
-    wire [7:0] vga_wdata, vga_rdata;
+    wire vga_word;
+    wire [15:0] vga_wdata, vga_rdata;
     wire ems_reg_write;
     wire [1:0] ems_reg_index;
     wire [7:0] ems_reg_wdata;
@@ -218,7 +222,8 @@ module pc386_machine #(
     );
     pc386_at_core #(
         .ISA_N(ISA_N), .ISA_D(ISA_D), .PIT_N(PIT_N), .PIT_D(PIT_D), .RTC_N(RTC_N), .RTC_D(RTC_D),
-        .US_N(US_N), .US_D(US_D), .DMA_N(DMA_N), .DMA_D(DMA_D), .ATA_RESET_CLOCKS(ATA_RESET_CLOCKS)
+        .US_N(US_N), .US_D(US_D), .DMA_N(DMA_N), .DMA_D(DMA_D), .ATA_RESET_CLOCKS(ATA_RESET_CLOCKS),
+        .VBE(VBE)
     ) at (
         .clk(clk), .reset(reset),
         .io_valid(io_valid), .io_write(io_write), .io_port(io_port), .io_size(io_size), .io_wdata(io_wdata),
@@ -230,8 +235,8 @@ module pc386_machine #(
         .dma_ack_valid(dma_ack_valid), .dma_ack_write(dma_ack_write), .dma_ack_tc(dma_ack_tc),
         .dma_ack_channel(dma_ack_channel), .dma_ack_wdata(dma_ack_wdata), .dma_ack_done(dma_ack_done),
         .dma_ack_rdata(dma_ack_rdata),
-        .vga_valid(vga_valid), .vga_write(vga_write), .vga_port(vga_port), .vga_wdata(vga_wdata),
-        .vga_done(vga_done), .vga_rdata(vga_rdata),
+        .vga_valid(vga_valid), .vga_write(vga_write), .vga_port(vga_port), .vga_word(vga_word),
+        .vga_wdata(vga_wdata), .vga_done(vga_done), .vga_rdata(vga_rdata),
         .sound_access(sound_access), .sound_write(sound_write), .sound_adlib(sound_adlib),
         .sound_address(sound_address), .sound_wdata(sound_wdata), .sound_rdata(sound_rdata),
         .device_irq(device_irq), .speaker(speaker), .nmi_mask(nmi_mask),
@@ -269,8 +274,10 @@ module pc386_machine #(
 
     // MMIO: the frame goes to the board, everything else to the VGA. The CPU
     // waits for a read's answer before it sends another access, so at most
-    // one of them answers in a clock.
-    wire ems_select = mem_address[19:16] == 4'he;
+    // one of them answers in a clock. The CPU sends the linear frame buffer
+    // as MMIO only with VBE (fes_i386_pkg::attr's lfb).
+    wire lfb_select = mem_address[25:21] == 5'h1f;
+    wire ems_select = !lfb_select && mem_address[19:16] == 4'he;
     wire vga_ready, vga_rvalid, ems_ready, ems_rvalid;
     wire [31:0] vga_rdata32, ems_rdata;
     assign mem_ready = ems_select ? ems_ready : vga_ready;
@@ -299,12 +306,14 @@ module pc386_machine #(
     wire [63:0] capture_writedata;
     wire [1:0] present_buffer;
     wire [15:0] frame_sequence;
-    pc386_vga #(.NATIVE_CAPTURE(NATIVE_CAPTURE), .DOT0_N(DOT0_N), .DOT0_D(DOT0_D), .DOT1_N(DOT1_N), .DOT1_D(DOT1_D)) vga (
+    pc386_vga #(.NATIVE_CAPTURE(NATIVE_CAPTURE), .VBE(VBE), .DOT0_N(DOT0_N), .DOT0_D(DOT0_D),
+                .DOT1_N(DOT1_N), .DOT1_D(DOT1_D), .DOT2_N(DOT2_N), .DOT2_D(DOT2_D)) vga (
         .system_clocks(system_clocks),
         .clk(clk), .reset(reset),
-        .io_valid(vga_valid), .io_write(vga_write), .io_port(vga_port), .io_wdata(vga_wdata),
+        .io_valid(vga_valid), .io_write(vga_write), .io_word(vga_word), .io_port(vga_port), .io_wdata(vga_wdata),
         .io_done(vga_done), .io_rdata(vga_rdata),
-        .mem_valid(mem_valid && !ems_select), .mem_write(mem_write), .mem_address(mem_address[16:2]),
+        .mem_valid(mem_valid && !ems_select), .mem_write(mem_write), .mem_lfb(lfb_select),
+        .mem_address(mem_address[20:2]),
         .mem_byteenable(mem_byteenable), .mem_wdata(mem_wdata), .mem_ready(vga_ready),
         .mem_rvalid(vga_rvalid), .mem_rdata(vga_rdata32),
         .p1_address(p1_address), .p1_burstcount(p1_burstcount), .p1_read(p1_read), .p1_write(p1_write),

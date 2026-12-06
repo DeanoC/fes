@@ -206,6 +206,14 @@
 namespace {
 
 constexpr uint32_t RAM_BYTES = 16u << 20;
+// The machine's VBE (pc386_machine VBE, built with FES_PC386_VBE): the linear
+// frame buffer at 03E00000h-03FFFFFFh is VGA MMIO.
+#ifdef FES_PC386_VBE
+constexpr bool VBE = true;
+#else
+constexpr bool VBE = false;
+#endif
+constexpr uint32_t LFB_BASE = 0x03e00000, LFB_END = 0x04000000;
 constexpr double CLOCK_HZ = 100e6;
 constexpr uint64_t SYS_PERIOD_PS = 10000;
 constexpr uint64_t PIXEL_HALF_PS = 6734;   // 74.25 MHz
@@ -693,7 +701,9 @@ public:
     }
     // The EMS board's frame, when the board is fitted.
     bool in_frame(uint32_t paddr) const { return ems_pages && paddr >= 0xe0000 && paddr < 0xf0000; }
-    bool mmio_range(uint32_t paddr) const { return (paddr >= 0xa0000 && paddr < 0xc0000) || in_frame(paddr); }
+    bool mmio_range(uint32_t paddr) const {
+        return (paddr >= 0xa0000 && paddr < 0xc0000) || in_frame(paddr) || (VBE && paddr >= LFB_BASE && paddr < LFB_END);
+    }
     // MMIO: each access becomes dword requests in address order.
     void read(uint32_t paddr, unsigned length, uint8_t *data) override {
         std::memset(data, 0xff, length);
@@ -752,12 +762,13 @@ public:
             return;
         }
         if (trace)
-            std::fprintf(trace, "%c %llu %05x %x %08x\n", write ? 'W' : 'R', (unsigned long long)start,
-                         dword - 0xa0000, enables, value);
+            std::fprintf(trace, "%c %llu %05x %x %08x\n", write ? 'W' : 'R', (unsigned long long)start, dword,
+                         enables, value);
     }
 
     static const char *io_class(uint16_t port, bool write) {
         if (port >= 0x3b0 && port <= 0x3df) return write ? "vga-out" : "vga-in";
+        if (dispi(port)) return write ? "dispi-out" : "dispi-in";
         if (port == 0x1f0) return "isa16";
         return "isa8";
     }
@@ -780,9 +791,13 @@ public:
         record_io(write, port, length, value, result, start);
         return result;
     }
+    // VBE's DISPI ports, which the VGA takes with VBE.
+    static bool dispi(uint16_t port) { return VBE && (port == 0x1ce || port == 0x1cf); }
+    // The VGA's ports: the trace's I/O.
+    static bool vga_port(uint16_t port) { return (port >= 0x3b0 && port <= 0x3df) || dispi(port); }
     // A CPU I/O access issued now.
     void open_io(bool write, uint16_t port) {
-        vga_write_open = write && port >= 0x3b0 && port <= 0x3df;
+        vga_write_open = write && vga_port(port);
         vga_waits = 0;
     }
     // A CPU I/O access the machine completed now: its time from the request
@@ -794,7 +809,7 @@ public:
         ++io_times[{io_class(port, write), length, cycles - start - vga_waits}];
         if (vga_waits) ++io_waits[{io_class(port, write), length, vga_waits}];
         vga_write_open = false;
-        if (trace && port >= 0x3b0 && port <= 0x3df)
+        if (trace && vga_port(port))
             std::fprintf(trace, "%c %llu %03x %u %08x\n", write ? 'O' : 'I', (unsigned long long)start, port, length,
                          write ? value : result);
         if (trace_io && port != 0x80)
@@ -894,6 +909,7 @@ public:
         }
         cpu.attr_upper = map;
         cpu.ram_top = RAM_BYTES >> 20;
+        cpu.lfb = VBE;
         cpu.queue16 = 0;  // the coherent profile
         // The i386dx+387 identity (--x87 1) on the RTL as pc386_system wires
         // it: x87_present, the machine's F0h and F1h writes in, and the

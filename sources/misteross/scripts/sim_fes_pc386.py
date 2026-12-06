@@ -303,6 +303,7 @@ OPL2_SAMPLES = 20000
 # The machine without the CPU: the AT core, the VGA, the presenter, port 2
 # and the shared display plane.
 MACHINE_RTL = AT_RTL + (
+    CORE / 'rtl/pc386_dispi.sv',
     CORE / 'rtl/pc386_vga.sv',
     CORE / 'rtl/pc386_vga_scanout.sv',
     CORE / 'rtl/pc386_presenter.sv',
@@ -340,9 +341,15 @@ EXPECTED_IO = {
     ('isa8', 1): ISA8 + OVERHEAD, ('isa8', 2): 2 * ISA8 + OVERHEAD, ('isa8', 4): 4 * ISA8 + OVERHEAD,
     ('isa16', 1): ISA16 + OVERHEAD, ('isa16', 2): ISA16 + OVERHEAD, ('isa16', 4): ISA16 + 2 * ISA8 + OVERHEAD,
     ('vga-out', 1): 4, ('vga-out', 2): 7, ('vga-out', 4): 13,
+    ('dispi-out', 2): 4,
 }
 VGA_READ_MINIMUM = {1: 6, 2: 11, 4: 21}
 VGA_READ_BOUND = 200
+# A DISPI word is one VGA cycle. A read waits for the FIFO as a VGA read does,
+# and behind a VBE mode set for the clear engine's 2 MiB of zero bursts on
+# port 1: about 3 ms on the bench's DDR model, bounded at 4 ms.
+DISPI_READ_MINIMUM = 6
+DISPI_READ_BOUND = 400_000
 EXPECTED_INTA = 2 * ISA8 + OVERHEAD
 # The floppy controller alone, for its replay (US_D=4: a microsecond is four
 # clocks, so the bench's drive times stay short).
@@ -352,6 +359,7 @@ VGA_RTL = (
     CORE / 'rtl/pc386_rate.sv',
     CORE / 'rtl/pc386_io.sv',
     CORE / 'rtl/pc386_ram.sv',
+    CORE / 'rtl/pc386_dispi.sv',
     CORE / 'rtl/pc386_vga.sv',
     CORE / 'rtl/pc386_vga_scanout.sv',
     CORE / 'sim/vga_replay_top.sv',
@@ -379,10 +387,13 @@ PLANE_RTL = PRESENTER_RTL + (
 )
 VGA_SNAPS = ('text', 'text-font', 'text-bright', 'mode13', 'mode13-cycle', 'modey', 'modey-flip',
              'modey-split', 'modey-fade', 'mode12', 'final')
+# sim/vbe_test.asm's pictures and the checks it makes itself.
+VBE_SNAPS = ('vbe-banked', 'vbe-lfb', 'vbe-dac8', 'vbe-flip', 'vbe-320', 'vbe-400', 'vbe-virtual', 'final')
+VBE_CHECKS = ('vbe-info', 'vbe-caps', 'vbe-dac8', 'vbe-state')
 
 
 # The suites that build and run machine_tb (machine_testbench).
-MACHINE_SUITES = frozenset(('boot', 'vga', 'sound', 'game', 'wfw', 'rtl-stops', 'a20', 'c2xx', 'floppy',
+MACHINE_SUITES = frozenset(('boot', 'vga', 'vbe', 'sound', 'game', 'wfw', 'rtl-stops', 'a20', 'c2xx', 'floppy',
                             'floppy-boot', 'ems', 'share', 'wait', 'speaker', 'x87', 'scroll', 'cpu-profile'))
 
 
@@ -561,11 +572,12 @@ def timing_failures(report: dict) -> list[str]:
     failures = []
     for key, histogram in report['io'].items():
         klass, size = key.split()
-        if klass == 'vga-in':
+        if klass in ('vga-in', 'dispi-in'):
             times = [int(t) for t in histogram]
-            if min(times) < VGA_READ_MINIMUM[int(size)] or max(times) > VGA_READ_BOUND:
-                failures.append(f'IO {key}: {min(times)}-{max(times)} clocks, expected '
-                                f'{VGA_READ_MINIMUM[int(size)]}-{VGA_READ_BOUND}')
+            low, high = (VGA_READ_MINIMUM[int(size)], VGA_READ_BOUND) if klass == 'vga-in' \
+                else (DISPI_READ_MINIMUM, DISPI_READ_BOUND)
+            if min(times) < low or max(times) > high:
+                failures.append(f'IO {key}: {min(times)}-{max(times)} clocks, expected {low}-{high}')
             continue
         expected = EXPECTED_IO.get((klass, int(size)))
         if expected is None or set(histogram) != {str(expected)}:
@@ -581,19 +593,25 @@ def machine_build(base: str, threads: int) -> str:
     return base if threads <= 1 else f'{base}-t{threads}'
 
 
-def machine_testbench(args, linked: list[Path]) -> Path:
+def machine_testbench(args, linked: list[Path], vbe: bool = False) -> Path:
+    """machine_tb; with vbe, its machine is the DE25's VBE build (pc386_machine VBE, FES_PC386_VBE) in
+    machine-vbe/."""
     # cpu_profile.vlt exposes the signals --cpu-profile reads (cpu_profile.h).
     # At --cpu-level 4 the RTL is the 486SX identity (I486 = 1), as the level-4 oracle backs it.
     parameters = {'I486': "1'b1"} if args.cpu_level == 4 else None
     threads = getattr(args, 'threads', 1)
     if getattr(args, 'cpu_core', 'i386') == 'i486dx':
+        if vbe:
+            raise SimError('the VBE machine_tb takes the integer core')
         return i486dx_machine_testbench(args, linked, parameters)
-    name = machine_build('machine', threads)
+    name = machine_build('machine-vbe' if vbe else 'machine', threads)
     cpu = verilate(args.verilator, name, 'fes_i386_cpu', CPU_RTL + (CORE / 'sim/cpu_profile.vlt',), None, [],
                    args.jobs, parameters, threads=threads)
     write_cpu_profile_layout(cpu.parent)
     return verilate_with_audio(args, name, CORE / 'sim/machine_tb.cpp', [*linked, cpu],
-                               top='pc386_machine', rtl=MACHINE_RTL, include=(cpu.parent,), threads=threads)
+                               {'VBE': "1'b1"} if vbe else None, top='pc386_machine', rtl=MACHINE_RTL,
+                               include=(cpu.parent,), threads=threads,
+                               flags=('-CFLAGS', '-DFES_PC386_VBE') if vbe else ())
 
 
 def i486dx_machine_testbench(args, linked: list[Path], parameters: dict | None) -> Path:
@@ -638,12 +656,13 @@ def write_cpu_profile_layout(obj: Path) -> Path:
 
 def verilate_with_audio(args, name: str, testbench: Path, linked: list[Path],
                         parameters: dict[str, int] | None = None, top: str = TOP,
-                        rtl: tuple[Path, ...] = AT_RTL, include: tuple[Path, ...] = (), threads: int = 1) -> Path:
+                        rtl: tuple[Path, ...] = AT_RTL, include: tuple[Path, ...] = (), threads: int = 1,
+                        flags: tuple[str, ...] = ()) -> Path:
     """Build the audio model and link it beside the AT core in a testbench."""
     audio = verilate(args.verilator, name, 'pc386_audio', AUDIO_RTL, None, [], args.jobs, threads=threads)
     return verilate(args.verilator, name, top, rtl, testbench,
                     [*linked, audio, NUKED / 'opl3.c'], args.jobs, parameters, (audio.parent, *include),
-                    threads=threads)
+                    flags=flags, threads=threads)
 
 
 def run_machine(testbench: Path, suite: str, arguments: list[str], images: dict, watch=None) -> dict:
@@ -651,12 +670,13 @@ def run_machine(testbench: Path, suite: str, arguments: list[str], images: dict,
     directory = OUTPUT / suite
     directory.mkdir(parents=True, exist_ok=True)
     command = [str(testbench), '--bios', str(images['bios']), '--vgabios', str(images['vgabios']), *arguments]
+    # machine_tb prints guest text cells in the PC's CP437 code page.
     if watch is None:
-        result = subprocess.run(command, cwd=directory, capture_output=True, text=True)
+        result = subprocess.run(command, cwd=directory, capture_output=True, text=True, encoding='cp437')
     else:
         out, err = directory / 'machine.stdout', directory / 'machine.stderr'
-        with out.open('w') as stdout, err.open('w') as stderr:
-            process = subprocess.Popen(command, cwd=directory, stdout=stdout, stderr=stderr, text=True)
+        with out.open('w', encoding='cp437') as stdout, err.open('w', encoding='cp437') as stderr:
+            process = subprocess.Popen(command, cwd=directory, stdout=stdout, stderr=stderr, text=True, encoding='cp437')
             try:
                 while process.poll() is None:
                     watch()
@@ -669,7 +689,8 @@ def run_machine(testbench: Path, suite: str, arguments: list[str], images: dict,
                 if process.poll() is None:
                     process.kill()
                     process.wait()
-        result = subprocess.CompletedProcess(command, process.returncode, out.read_text(), err.read_text())
+        result = subprocess.CompletedProcess(command, process.returncode,
+                                              out.read_text(encoding='cp437'), err.read_text(encoding='cp437'))
         out.unlink()
         err.unlink()
     (directory / 'machine.log').write_text(result.stdout + result.stderr)
@@ -786,13 +807,15 @@ def rtl_failures(report: dict, run: str) -> list[str]:
 
 
 def vga_reference_objects(args) -> list[Path]:
-    """Bochs's VGA and GUI renderer from the oracle's configured checkout, and the adapter."""
+    """Bochs's VGA (its core, and its VGA with DISPI for VBE) and GUI renderer from the oracle's configured
+    checkout, and the adapter."""
     bochs = oracle.build_bochs(oracle.bochs_source(args.download), args.jobs)
     output = OUTPUT / 'vga-reference'
     output.mkdir(parents=True, exist_ok=True)
     flags = ['-std=c++17', '-O2', f'-I{bochs}', f'-I{bochs}/instrument/fes', f'-I{bochs}/gui', f'-I{bochs}/iodev',
              f'-I{CORE / "sim"}']
-    sources = {'vgacore.o': bochs / 'iodev/display/vgacore.cc', 'gui.o': bochs / 'gui/gui.cc',
+    sources = {'vgacore.o': bochs / 'iodev/display/vgacore.cc', 'vga.o': bochs / 'iodev/display/vga.cc',
+               'ddc.o': bochs / 'iodev/display/ddc.cc', 'gui.o': bochs / 'gui/gui.cc',
                'vga_reference.o': CORE / 'sim/vga_reference.cpp'}
     inputs = [CORE / 'sim/vga_reference.h', CORE / 'sim/pc386_presenter_model.h']
     objects = []
@@ -810,9 +833,11 @@ def vga_reference_objects(args) -> list[Path]:
     return objects + [bochs / 'fes-paramtree.o']
 
 
-def run_replay(args, suite: str, trace: Path) -> dict:
-    testbench = verilate(args.verilator, 'vga-replay', 'vga_replay_top', VGA_RTL, CORE / 'sim/vga_replay_tb.cpp',
-                         vga_reference_objects(args), args.jobs)
+def run_replay(args, suite: str, trace: Path, vbe: bool = False) -> dict:
+    """Replay a machine_tb VGA trace against Bochs's VGA; with vbe, the VBE VGA against Bochs's DISPI."""
+    testbench = verilate(args.verilator, 'vga-replay-vbe' if vbe else 'vga-replay', 'vga_replay_top', VGA_RTL,
+                         CORE / 'sim/vga_replay_tb.cpp', vga_reference_objects(args), args.jobs,
+                         {'VBE': "1'b1"} if vbe else None, flags=('-CFLAGS', '-DFES_PC386_VBE') if vbe else ())
     frames = OUTPUT / suite / 'replay-frames'
     shutil.rmtree(frames, ignore_errors=True)
     frames.mkdir(parents=True)
@@ -825,7 +850,7 @@ def run_replay(args, suite: str, trace: Path) -> dict:
         if kind == 'REPLAY':
             name, value = rest.split()
             report['counts'][name] = int(value)
-        elif kind in ('FRAME', 'READ-MISMATCH', 'VRAM-MISMATCH'):
+        elif kind in ('FRAME', 'REPLAY-MISMATCH', 'READ-MISMATCH', 'VRAM-MISMATCH'):
             report['mismatches'].append(line)
         elif kind == 'SUMMARY':
             report['summary'] = rest
@@ -883,18 +908,18 @@ def games_memory_failures(screen: list[str]) -> list[str]:
     return failures
 
 
-def vga_test_disk(args) -> Path:
-    """The VGA test program on a 1 MiB disk."""
+def vga_test_disk(args, program: str = 'vga_test') -> Path:
+    """A VGA test program (sim/<program>.asm: vga_test, or vbe_test) on a 1 MiB disk."""
     nasm = test386.nasm(args.download, args.jobs)
-    directory = OUTPUT / 'vga'
+    directory = OUTPUT / ('vbe' if program == 'vbe_test' else 'vga')
     directory.mkdir(parents=True, exist_ok=True)
-    binary = directory / 'vga_test.bin'
-    result = subprocess.run([str(nasm), '-f', 'bin', '-o', str(binary), str(CORE / 'sim/vga_test.asm')],
+    binary = directory / f'{program}.bin'
+    result = subprocess.run([str(nasm), '-f', 'bin', '-o', str(binary), str(CORE / f'sim/{program}.asm')],
                             capture_output=True, text=True)
     if result.returncode:
-        raise SimError('nasm failed on vga_test.asm\n' + result.stderr)
+        raise SimError(f'nasm failed on {program}.asm\n' + result.stderr)
     data = binary.read_bytes()
-    disk = directory / 'vga_test.img'
+    disk = directory / f'{program}.img'
     disk.write_bytes(data + bytes((1 << 20) - len(data)))
     return disk
 
@@ -1526,7 +1551,7 @@ def parse_system(text: str) -> dict:
     return report
 
 
-def system_failures(report: dict, *, expect_floppy: bool = True) -> list[str]:
+def system_failures(report: dict, *, expect_floppy: bool = True, expect_crc: bool = True) -> list[str]:
     """Check media CRCs at launch, standalone boot and the disk and record at Stop."""
     failures = []
     if report.get('mailbox'):
@@ -1534,7 +1559,7 @@ def system_failures(report: dict, *, expect_floppy: bool = True) -> list[str]:
     end = report.get('end') or {}
     if end.get('reason') != 'prompt':
         failures.append(f'the system did not reach the prompt: {end.get("reason")}')
-    if report.get('crc_rejected') is None:
+    if expect_crc and report.get('crc_rejected') is None:
         failures.append('a wrong CRC was not rejected')
     if expect_floppy and report.get('floppy') is None:
         failures.append('the held launch floppy did not become ready')
@@ -1612,7 +1637,7 @@ def fixture_with(args, suite: str, source: str, name: str, base: Path | None = N
     return disk
 
 
-def run_system(args, *, expect_floppy: bool = True) -> dict:
+def run_system(args, *, expect_floppy: bool = True, expect_crc: bool = True) -> dict:
     """FreeDOS to the prompt on pc386_system, everything below top.sv, with the
     DDR ports on one window model and a host that does the runtime's launch,
     keyboard and mouse input and Stop through the mailbox and the window."""
@@ -1635,7 +1660,7 @@ def run_system(args, *, expect_floppy: bool = True) -> dict:
     report['command'] = [str(Path(arg).relative_to(ROOT)) if arg.startswith(str(ROOT)) else arg for arg in command]
     report['exit'] = run.returncode
     report['governor'] = {'preset': args.preset, 'frequency': args.frequency, 'turbo': args.turbo}
-    report['failures'] = system_failures(report, expect_floppy=expect_floppy)
+    report['failures'] = system_failures(report, expect_floppy=expect_floppy, expect_crc=expect_crc)
     governed = bool(args.preset) and not args.turbo
     if report.get('status') and report['status'].get('governed') != int(governed):
         report['failures'].append(f'preset {args.preset}, turbo {args.turbo}: the governor '
@@ -1822,6 +1847,41 @@ def run_vga(args, linked: list[Path]) -> dict:
     report['benches'] = benches
     for bench in benches.values():
         report['failures'] += bench['failures']
+    return report
+
+
+def run_vbe(args, linked: list[Path]) -> dict:
+    """The VBE test disk on the DE25's VBE machine, its trace replayed against Bochs's VGA with DISPI."""
+    images = firmware.images(args.download, args.jobs)
+    disk = vga_test_disk(args, 'vbe_test')
+    testbench = machine_testbench(args, linked, vbe=True)
+    frames = OUTPUT / 'vbe/frames'
+    shutil.rmtree(frames, ignore_errors=True)
+    frames.mkdir(parents=True)
+    trace = OUTPUT / 'vbe/vga.trace'
+    print('Running the VBE test disk (this takes minutes)', flush=True)
+    report = run_machine(testbench, 'vbe', ['--disk', str(disk), '--limit-seconds', str(args.limit_seconds),
+                                            '--until-debug', 'DONE', '--trace', str(trace), '--frames', str(frames)],
+                         images)
+    lines = [entry['text'] for entry in report['debug'] if entry['port'] == '0e9']
+    report['failures'] += [f'the test program: {line}' for line in lines if line.startswith('FAIL ')]
+    for name in VBE_CHECKS:
+        if f'CHECK {name} ok' not in lines:
+            report['failures'].append(f'no passing check {name}')
+    for name in VBE_SNAPS:
+        if name not in report['snaps']:
+            report['failures'].append(f'no capture at marker {name}')
+        elif name not in report['present']:
+            report['failures'].append(f'no 720p frame at marker {name}')
+        elif report['present'][name]['mismatches']:
+            report['failures'].append(f'720p frame at {name}: {report["present"][name]["mismatches"]} pixels '
+                                      'differ from the presenter model')
+    print('Replaying the VBE trace against Bochs\'s VGA with DISPI', flush=True)
+    report['replay'] = run_replay(args, 'vbe', trace, vbe=True)
+    report['failures'] += report['replay']['failures']
+    for name in VBE_SNAPS:
+        if not report['replay']['counts'].get(f'frames-matched-at-{name}'):
+            report['failures'].append(f'trace replay matched no frame of {name}')
     return report
 
 
@@ -2310,7 +2370,7 @@ def main() -> int:
                                             'benches', 'boot', 'rtl-stops',
                                             'a20', 'c2xx', 'ems', 'share', 'wait', 'speaker', 'x87', 'scroll',
                                             'cpu-profile',
-                                            'sound', 'game', 'wfw', 'vga', 'system', 'governor', 'all'),
+                                            'sound', 'game', 'wfw', 'vga', 'vbe', 'system', 'governor', 'all'),
                         default='all',
                         help='simulation suite to run')
     parser.add_argument('--download', action='store_true', help='fetch Bochs, dev86, FreeDOS and NASM if missing')
@@ -2408,7 +2468,8 @@ def main() -> int:
         return 2
     failed = False
     try:
-        suites = ('devices', 'fdc', 'floppy-verify', 'storage', 'audio', 'opl2', 'benches', 'boot', 'vga', 'sound') \
+        suites = ('devices', 'fdc', 'floppy-verify', 'storage', 'audio', 'opl2', 'benches', 'boot', 'vga', 'vbe',
+                  'sound') \
             if args.suite == 'all' \
             else (args.suite,)
         for suite in suites:
@@ -2467,6 +2528,8 @@ def main() -> int:
                 report = run_scroll(args, oracle.link_inputs(args.jobs, args.download))
             elif suite == 'cpu-profile':
                 report = run_cpu_profile(args, oracle.link_inputs(args.jobs, args.download))
+            elif suite == 'vbe':
+                report = run_vbe(args, oracle.link_inputs(args.jobs, args.download))
             else:
                 run = run_boot if suite == 'boot' else run_vga
                 report = run(args, oracle.link_inputs(args.jobs, args.download))
@@ -2484,7 +2547,7 @@ def main() -> int:
                 for check in report['record_checks']:
                     print('CHECK', 'PASS' if check['pass'] else 'FAIL', check['check'])
                 print('END', report['end'])
-            elif suite in ('boot', 'vga', 'sound', 'game'):
+            elif suite in ('boot', 'vga', 'vbe', 'sound', 'game'):
                 for row in report['screen']:
                     print('|' + row + '|')
                 for name, present in report['present'].items():

@@ -53,6 +53,7 @@ module fes_i486dx_l1i import fes_i386_pkg::*; (
     input  logic             a20m,
     input  logic [23:0][1:0] attr_upper,
     input  logic [6:0]       ram_top,
+    input  logic             lfb,
     // The fetch port.
     input  logic [27:0]      mem_block,
     input  logic             mem_load,
@@ -146,7 +147,7 @@ module fes_i486dx_l1i import fes_i386_pkg::*; (
     assign p_new = phys({mem_block, 4'd0}, a20m);
     assign itlb_use = itlb_hit && !itlb_off;
     assign page_new = pg ? itlb_q.pp[TW-1:0] : p_new[PA-1:12];
-    assign at_new = !pg ? attr(p_new, attr_upper, ram_top) : itlb_use ? itlb_q.at : ATTR_HOLE;
+    assign at_new = !pg ? attr(p_new, attr_upper, ram_top, lfb) : itlb_use ? itlb_q.at : ATTR_HOLE;
     (* keep *) logic [7:0][TW-1:0] page;
     always_ff @(posedge clk) begin
         if (mem_load) begin

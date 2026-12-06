@@ -23,14 +23,16 @@ module pc386_de25_sim #(
     parameter integer DMA_N = 1, DMA_D = 24,
     parameter integer DOT0_N = 1007, DOT0_D = 4000,
     parameter integer DOT1_N = 14161, DOT1_D = 50000,
+    parameter integer DOT2_N = 2, DOT2_D = 5,
     parameter integer OPL2_N = 7, OPL2_D = 14080,
     parameter integer AUDIO_N = 3, AUDIO_D = 6250,
     parameter integer GOV_N = 1, GOV_D = 1000,
     parameter integer ATA_RESET_CLOCKS = 1000,
     parameter ROM_HEX = "build/firmware/pc386/pc386-rom.hex",
-    // The CPU identity and the 387, as the DE25 producer elaborates them
-    // (pc386/build.py I486 and X87_PRESENT), both passed on to pc386_system
+    // The CPU identity, the 387 and VBE, as the DE25 producer elaborates them
+    // (pc386/build.py I486, X87_PRESENT and VBE), passed on to pc386_system
     parameter bit I486 = 1'b1,
+    parameter bit VBE = 1'b1,
     parameter integer X87_PRESENT = 1
 ) (
     input wire clk, pixel_clk, pixel_locked,
@@ -104,9 +106,10 @@ module pc386_de25_sim #(
         .NATIVE_CAPTURE(NATIVE_CAPTURE != 0), .CAPTURE_AUDIO_N(CAPTURE_AUDIO_N), .CAPTURE_AUDIO_D(CAPTURE_AUDIO_D),
         .ISA_N(ISA_N), .ISA_D(ISA_D), .PIT_N(PIT_N), .PIT_D(PIT_D), .RTC_N(RTC_N), .RTC_D(RTC_D),
         .US_N(US_N), .US_D(US_D), .DMA_N(DMA_N), .DMA_D(DMA_D), .DOT0_N(DOT0_N), .DOT0_D(DOT0_D),
-        .DOT1_N(DOT1_N), .DOT1_D(DOT1_D), .OPL2_N(OPL2_N), .OPL2_D(OPL2_D),
+        .DOT1_N(DOT1_N), .DOT1_D(DOT1_D), .DOT2_N(DOT2_N), .DOT2_D(DOT2_D), .OPL2_N(OPL2_N), .OPL2_D(OPL2_D),
         .AUDIO_N(AUDIO_N), .AUDIO_D(AUDIO_D), .GOV_N(GOV_N), .GOV_D(GOV_D),
-        .ATA_RESET_CLOCKS(ATA_RESET_CLOCKS), .ROM_HEX(ROM_HEX), .I486(I486), .X87_PRESENT(X87_PRESENT)
+        .ATA_RESET_CLOCKS(ATA_RESET_CLOCKS), .ROM_HEX(ROM_HEX), .I486(I486), .X87_PRESENT(X87_PRESENT),
+        .VBE(VBE)
     ) system (
         .clk(clk), .pixel_clk(pixel_clk), .pixel_locked(pixel_locked),
         .gpo(gpo), .build_id(build_id), .gpi(gpi), .exec_reset(exec_reset), .ddr_hold(ddr_hold),

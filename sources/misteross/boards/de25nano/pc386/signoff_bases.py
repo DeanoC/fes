@@ -46,13 +46,13 @@ TABLE = 'boards/de25nano/pc386/signoff_bases.py'
 # publication and does not change its payload, ownership or CDC handshake.
 # Each fit checks its reported crossings against the same constraints and bases.
 SOURCES = {
-    'cores/fes-common/rtl/i386/fes_i386_cpu.sv': 'e3fc5ea3d20a2318e41739d7e2aed132303d8b82299f4b2a1f35813355ab0328',
-    'cores/fes-pc386/rtl/pc386_at_core.sv': '0241952770f36193c71ba1af4c5674a947793b0eba1f2d006ef95ddcc1791999',
+    'cores/fes-common/rtl/i386/fes_i386_cpu.sv': '87c3eebf2a8c3f69abe29f936cd75c340afe71ab1c139c4028b90efd579a13ef',
+    'cores/fes-pc386/rtl/pc386_at_core.sv': '201ff571b0f3b4e737841f4c4d59e9cba39df85103f193b0b2e60a8c0e57d5cd',
     'cores/fes-pc386/rtl/pc386_presenter.sv': 'aed6df2bcb71cf1d975d5591d20d3c35258a25839743f088f9a29bc028a251b3',
-    'cores/fes-pc386/rtl/pc386_vga_scanout.sv': '03dab9f10e05320e36114d7e024e0b26b36290c1b6d236864e42aa5ca6970162',
+    'cores/fes-pc386/rtl/pc386_vga_scanout.sv': 'e7600d87e8fb8fa024dbec60ad64f59f910b3ccd096228aa00fc9839a819bf1a',
     'cores/fes-pc386/rtl/pc386_snapshot.sv': '795254ffa671badf5c158abdc4b660461ad239683030546f4c5a9fd7bc5237c4',
-    'cores/fes-pc386/rtl/pc386_machine.sv': 'eedaf743652a705478df5abb3ae2aab5b659928e8ec616407f578bb2ce57555d',
-    'cores/fes-pc386/rtl/pc386_io.sv': '4ae84cced9c83f8e13b8811a6fcd43130f23f10e38931214d9505b4f19296ece',
+    'cores/fes-pc386/rtl/pc386_machine.sv': '2a1a6c65b9ac93fb5ef5bce3fcaa75443c9e6e0dc0bbc7356101b7850d7adf65',
+    'cores/fes-pc386/rtl/pc386_io.sv': '85405a7a1fea16fbe0259fc9c4cbfecc830458dff6d4659a66281cf84fed5f0f',
     'cores/fes-pc386/rtl/pc386_audio.sv': '3e3d1f4f7e872b9c8e99356099ed110f7040928c32c5ba91a981276cc2a4993a',
     'boards/de25nano/pc386/fes_de25_hps_window_control.v':
         'e908ff30afeec9e1ea0fc51a7c85afe8d8a572b81a1604c1dde09e859ed695bf',
@@ -276,7 +276,12 @@ BIU_RESET = ('fes_i386_cpu\'s BIU reset, a machine-clock register: it drives syn
              'for 486DX seed 1 at b840b088, cpu_biu_reset~_Duplicate_2.comb is a bypassed FF whose '
              'non-inverting input comes from a copy of the BIU reset register with the same data and clock '
              'as the original, and whose output drives the reported cache-clear and fetch-prediction loads. '
-             'That measurement does not establish other fitted spellings: either .comb alias below is '
+             'In the post-fit atom database for 486DX at 5895a025 (#2599), cpu_biu_reset~_Duplicate.comb '
+             'is the same structure: a bypassed FF whose only, non-inverting input is the Q of '
+             'cpu_biu_reset~_Duplicate_3, which has the original\'s D source and machine clock; TimeQuest '
+             'reports a positive-unate D-to-Q arc through it; it drives the interrupt-take and cache '
+             'clears and the fetch-prediction enable. Deano accepted that spelling on 3 Dec 2026 (#2599). '
+             'Those measurements do not establish other fitted spellings: either .comb alias below is '
              'admitted only after the registered producer proves that exact fitted node as a unique '
              'machine-clock register with the live retimed-topology and timing checks.')
 # Only these observed passthrough spellings are candidates. Each must also pass the live fitted proof;

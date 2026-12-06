@@ -49,6 +49,7 @@ module pc386_system #(
     parameter integer DMA_N = 1, DMA_D = 24,
     parameter integer DOT0_N = 1007, DOT0_D = 4000,
     parameter integer DOT1_N = 14161, DOT1_D = 50000,
+    parameter integer DOT2_N = 2, DOT2_D = 5,  // 40 MHz, VBE's 800 x 600 dot clock
     parameter integer OPL2_N = 7, OPL2_D = 14080,
     parameter integer AUDIO_N = 3, AUDIO_D = 6250,
     // Optional independent recording cadence. Zero publishes the mixer samples unchanged.
@@ -58,7 +59,10 @@ module pc386_system #(
     parameter ROM_HEX = "build/firmware/pc386/pc386-rom.hex",
     // The CPU identity (fes_i386_cpu I486, #1962): 0 the 386DX every package
     // builds; 1 a 486SX (CPUID, no VME). A build parameter, no record word.
-    parameter bit I486 = 1'b0
+    parameter bit I486 = 1'b0,
+    // VBE (docs/pc386-machine-design.md, VBE): Bochs DISPI and the linear
+    // frame buffer at 03E00000h. A build parameter, no record word.
+    parameter bit VBE = 1'b0
 ) (
     input wire clk, pixel_clk, pixel_locked,
     // The HPS's GP mailbox
@@ -341,7 +345,8 @@ module pc386_system #(
         .NATIVE_CAPTURE(NATIVE_CAPTURE),
         .ISA_N(ISA_N), .ISA_D(ISA_D), .PIT_N(PIT_N), .PIT_D(PIT_D), .RTC_N(RTC_N), .RTC_D(RTC_D),
         .US_N(US_N), .US_D(US_D), .DMA_N(DMA_N), .DMA_D(DMA_D), .DOT0_N(DOT0_N), .DOT0_D(DOT0_D),
-        .DOT1_N(DOT1_N), .DOT1_D(DOT1_D), .ATA_RESET_CLOCKS(ATA_RESET_CLOCKS)
+        .DOT1_N(DOT1_N), .DOT1_D(DOT1_D), .DOT2_N(DOT2_N), .DOT2_D(DOT2_D),
+        .ATA_RESET_CLOCKS(ATA_RESET_CLOCKS), .VBE(VBE)
     ) machine (
         .clk(clk), .reset(reset), .system_clocks(system_clocks),
         .port2_reset(p2_reset), .pixel_clk(pixel_clk), .pixel_locked(pixel_locked),
@@ -350,7 +355,7 @@ module pc386_system #(
         .io_rdata(io_rdata), .inta_vector(inta_vector), .intr(intr), .a20m(a20m),
         .cpu_shutdown(cpu_shutdown), .flush_request(flush_request), .flush_done(flush_done),
         .cpu_reset(machine_cpu_reset),
-        .mem_valid(mem_valid), .mem_write(mem_write), .mem_address(cpu_mmio_address[17:0]),
+        .mem_valid(mem_valid), .mem_write(mem_write), .mem_address(cpu_mmio_address),
         .mem_byteenable(mem_byteenable), .mem_wdata(mem_wdata), .mem_ready(mem_ready),
         .mem_rvalid(mem_rvalid), .mem_rdata(mem_rdata),
         .dma_valid(dma_valid), .dma_write(dma_write), .dma_address(dma_address), .dma_wdata(dma_wdata),
@@ -554,7 +559,7 @@ module pc386_system #(
         .init_ldtr_sel(16'h0), .init_ldtr_base(32'h0), .init_ldtr_limit(32'hffff), .init_ldtr_ar(16'h0082),
         .init_ldtr_valid(1'b1), .init_tr_sel(16'h0), .init_tr_base(32'h0), .init_tr_limit(32'hffff),
         .init_tr_ar(16'h008b),
-        .a20m(a20m), .attr_upper(ATTR_UPPER), .ram_top(7'd16), .queue16(queue16),
+        .a20m(a20m), .attr_upper(ATTR_UPPER), .ram_top(7'd16), .lfb(VBE), .queue16(queue16),
         .gov_preset(gov_preset), .gov_frequency(gov_frequency), .gov_turbo(gov_turbo),
         .ddr_address(cpu_ddr_address), .ddr_burstcount(cpu_ddr_burstcount), .ddr_read(cpu_ddr_read),
         .ddr_write(cpu_ddr_write), .ddr_writedata(cpu_ddr_writedata), .ddr_byteenable(cpu_ddr_byteenable),

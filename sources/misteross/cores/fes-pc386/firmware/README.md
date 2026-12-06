@@ -7,7 +7,7 @@ built from the vendored sources here by
 | Image | Source | Build | Size | Licence |
 | --- | --- | --- | --- | --- |
 | `pc386-bios.bin`, at F0000h | [`rombios/`](rombios/): the Bochs ROM BIOS `rombios.c` at Bochs `REL_3_1_FINAL` (`30cfd566`) | `BIOS-bochs-legacy`: `-DLEGACY`, no 32-bit part | 64 KiB | LGPL-2.1-or-later |
-| `pc386-vgabios.bin`, at C0000h | [`vgabios/`](vgabios/): the LGPL VGABios 0.9d (`12d978bd`) | without `-DVBE -DPCIBIOS` | 32 KiB | LGPL-2.1-or-later |
+| `pc386-vgabios.bin`, at C0000h | [`vgabios/`](vgabios/): the LGPL VGABios 0.9d (`12d978bd`) | with `-DVBE`, without `-DPCIBIOS` | 32 KiB | LGPL-2.1-or-later |
 
 Each tree's `source.json` records the upstream repository and commit, every
 file's upstream path and hash, and the dated local changes; a changed file
@@ -127,6 +127,19 @@ a modified library:
   ([#1553](https://github.com/DeanoC/fes/issues/1553)). SCROLLT.COM's
   `modeset` check (`--suite scroll`) sets modes 13h, 93h and 03h and counts
   the registers kept.
+- VBE ([#2217](https://github.com/DeanoC/fes/issues/2217)): `vbe.c` and
+  `vbe.h` are vendored and the VGA BIOS is built with `-DVBE`, for the DISPI
+  interface pc386's VGA has where its `VBE` parameter is on
+  ([design](../../../docs/pc386-machine-design.md#vbe)). Where it is off,
+  `vbe_init` reads no DISPI ID back and the BIOS offers no VBE. Four local
+  changes: POST does not print VBE's banner ("Bochs VBE Display Adapter
+  enabled", or its red "NO Bochs VBE Support" line), so the boot screen is
+  the same with and without DISPI; `pci_get_lfb_addr` in `vgabios.c` returns "no PCI LFB" without
+  probing ports CF8h and CFCh, since pc386 has no PCI; `vbe.h` puts the LFB
+  at 03E00000h, the top 2 MiB of the CPU's 64 MiB physical space, instead
+  of E0000000h; and `mode_info_check_mode` in `vbe.c` rejects the 4-bit
+  planar modes, which the hardware does not support yet. The image ends at
+  7EDAh, 294 bytes short of 32 KiB.
 
 - `rombios.c`, `rombios.h`: the floppy change line, slice F2 of
   [removable media](../../../../../docs/design/pc386-removable-media.md)

@@ -822,8 +822,9 @@ class MachineFindingsTests(unittest.TestCase):
         self.assertEqual([g['rows'] for g in entry['groups']], [6, 3])
         for driver in ('machine_at_decoder_state[1]~DUPLICATE', 'cpu_biu_reset~_Duplicate_', 'cpu_md_busy~DUPLICATE',
                        'reset_n~DUPLICATE', 'cpu_biu_reset_q', 'reset~_Duplicate~DUPLICATE',
-                       'cpu_biu_reset.comb', 'cpu_biu_reset~_Duplicate_3.comb', 'cpu_md_busy~_Duplicate.comb',
-                       'reset~_Duplicate_2.comb',
+                       'cpu_biu_reset.comb', 'cpu_biu_reset~_Duplicate_3.comb', 'cpu_biu_reset~_Duplicate_1.comb',
+                       'cpu_biu_reset~_DuplicateDUPLICATE.comb', 'cpu_md_busy~_Duplicate.comb',
+                       'reset~_Duplicate_2.comb', 'reset~_Duplicate.comb',
                        'cpu_biu_reset~_Duplicate_2Xcomb',
                        'cpu_biu_reset~_Duplicate1_', 'reset~DUPLICATE2', 'cpu_biu_reset~_Duplicate1DUPLICATE~DUPLICATE',
                        'reset~DUPLICATE~_Duplicate_1', 'reset~DUPLICATE~_Duplicate_2DUPLICATE', 'reset~DUPLICATE~_Duplicate', 'reset~DUPLICATE~_DuplicateDUPLICATE', 'cpu_biu_reset~DUPLICATE~_Duplicate1', 'reset~DUPLICATE~_Duplicate_3'):

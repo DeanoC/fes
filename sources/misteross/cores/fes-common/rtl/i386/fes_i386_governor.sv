@@ -26,9 +26,9 @@
 // zero. A cycle's reference clocks follow the frequency the governor runs
 // at, worked out at reset as the step is. Under a preset with local-bus
 // video (the 486 presets; governor.toml video), an MMIO access in the VGA
-// window (A0000h-BFFFFh, mmio_vga) instead takes a local-bus VGA cycle
-// ([local_bus]) per 32-bit dword it touches; other MMIO (an ISA EMS board's
-// frame) and I/O stay on the ISA charge.
+// window (A0000h-BFFFFh, or the VBE linear frame buffer; mmio_vga) instead
+// takes a local-bus VGA cycle ([local_bus]) per 32-bit dword it touches;
+// other MMIO (an ISA EMS board's frame) and I/O stay on the ISA charge.
 //
 // Each step is a register: WB's retirement, the ROM address and the memory
 // and ISA charges, the ROM's word, the charge, the debt, hold. So the classes and the

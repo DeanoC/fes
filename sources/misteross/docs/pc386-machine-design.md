@@ -331,7 +331,7 @@ it; for SB 2.0 it accepts only 1.
 | Window offset | Size | Contents | Port |
 | --- | --- | --- | --- |
 | `0x00000000` | 8 MiB | Display-plane slots, fixed by [session display](../../mister-packages/docs/session-display.md) | 2, through the splitter |
-| `0x00800000` | 256 KiB | VRAM | 1 |
+| `0x00800000` | 256 KiB, or 2 MiB with [VBE](#vbe) | VRAM | 1 |
 | `0x00A00000` | 3 × 2 MiB | Capture frame buffers | 2 |
 | `0x01000000` | 20 KiB | Status ring: the head, then 256 records of 64 bytes | 2 |
 | `0x01005000` | 68 KiB | Native capture PCM ring and head (DE10) | 2 |
@@ -404,8 +404,10 @@ package with `fes.pc386.machine` and `fes.memory.hps-ddr`, after the DDR ports
 leave reset and before the record restore, the runtime writes zeros through
 4 MiB fes-window grants over guest RAM (`0x04000000`, 16 MiB: everything below
 `ram_top`, which covers conventional, upper, HMA and extended memory) and VRAM
-(`0x00800000`, 256 KiB). Each revoke writes the zeros back from the HPS caches,
-so they are in DDR before release. It logs phase `guest_memory` with the time
+(`0x00800000`, 256 KiB). With [VBE](#vbe) the rest of its 2 MiB is not
+zeroed at launch; a VBE mode set clears it unless the guest asks it not to,
+as Bochs's does. Each revoke writes the zeros back from the HPS caches, so
+they are in DDR before release. It logs phase `guest_memory` with the time
 taken. A guest reset (Ctrl-Alt-Del, the 8042 reset line, a shutdown) never
 reaches the runtime, so it keeps memory as a real AT does.
 
@@ -788,7 +790,8 @@ Register-level IBM VGA, everything the VGA BIOS and the targets program:
 ### VRAM and the planar logic
 
 VRAM is 256 KiB at window offset `0x00800000`: 65,536 words of 32 bits, one
-byte per plane, so the four planes at one planar offset are one word. DDR
+byte per plane, so the four planes at one planar offset are one word. With
+[VBE](#vbe) it is 2 MiB, of which the planar logic uses the first 256 KiB. DDR
 port 1 is 64 bits wide and carries two VRAM words per beat.
 
 Address translation follows the sequencer memory mode and the graphics
@@ -948,6 +951,79 @@ the common clock. See the [operator commands](../cores/fes-pc386/README.md#nativ
 
 The planar 16-colour modes (0Dh, 0Eh, 10h, 12h) and CGA modes 04h–06h come from
 the same logic and the VGA BIOS but are not acceptance-gated.
+
+### VBE
+
+VBE ([#2217](https://github.com/DeanoC/fes/issues/2217)) is Bochs's
+display interface (DISPI), the one the LGPL VGABios's VBE code drives, so
+the BIOS needs no new code and Bochs's `bx_vga_c` is the reference. It is
+a machine parameter, `VBE`: on for DE25, off for DE10 until a fit shows the
+room. With it off, ports 1CEh and 1CFh read FFh and the LFB is a hole, as
+today. One VGA BIOS serves both: its `vbe_init` writes the DISPI ID and
+reads it back, and finds no VBE when the hardware has none.
+
+**What a guest sees.** VBE 2.0, 8 bits per pixel, modes up to 800 × 600 and
+2 MiB of video memory, banked at A0000h (64 KiB window, 64 KiB or 32 KiB
+granularity, separate read and write banks) and linear at `03E00000h`.
+That covers Death Rally's VBE 1.0 check, Powerslave's 640 × 400 and the
+Build games' VESA modes, with the 8-bit DAC width that VBE function 08h
+offers. Deeper modes (15, 16, 24 and 32 bits) and 4-bit planar VBE modes are
+later slices: the hardware reports 800 × 600 × 8 through DISPI's
+capabilities, so the BIOS lists only the modes that fit, and a local BIOS
+change hides the 4-bit modes.
+
+**Registers.** DISPI is two 16-bit ports: 1CEh selects an index, 1CFh reads
+or writes it. The I/O decoder hands 1CEh and 1CFh to the VGA as one 16-bit
+cycle for a word access, instead of two byte cycles, so `OUT DX, AX` works
+as on Bochs. Each register follows Bochs's `vbe_write`: ID (B0C0h to B0C5h),
+XRES, YRES and BPP (only while disabled, in range, else ignored), ENABLE
+(enable, capabilities, 32 KiB granularity, no-clear, LFB; enabling resets
+the virtual size to the mode and the offsets to 0 and, without no-clear,
+zeroes all 2 MiB), BANK (with Bochs's read and write select bits), VIRT
+WIDTH and VIRT HEIGHT, X and Y OFFSET (the display start) and VIDEO MEMORY
+64K (32). The DAC keeps 8 bits a component; in 6-bit mode a write stores
+the value shifted left by 2 and a read returns it shifted back, which is
+Bochs's DAC across a width change.
+
+**Memory.** VRAM grows to 2 MiB at the same window offset, `0x00800000`,
+which leaves the capture buffers where they are. Its words already hold the
+four planes' bytes at one planar offset, so linear byte `L` is plane
+`L & 3` at offset `L >> 2`: VBE's linear memory is the same DDR bytes as
+chain-4. While VBE is enabled, an A0000h–AFFFFh access goes to linear byte
+`bank × granularity + (A & FFFFh)`, an access at B0000h–BFFFFh reads 0 and
+writes nothing (Bochs's `vbe_mem_read`), and the planar engine is bypassed:
+each dword is one VRAM word with its byte enables. The same path serves the
+LFB. Enabling without no-clear zeroes VRAM from a clear engine on port 1
+(about 3 ms); the VGA holds CPU accesses until it finishes.
+
+**The LFB in the CPU.** The attribute map gains one region: with the CPU's
+`lfb` input set, `03E00000h`–`03FFFFFFh`, the top 2 MiB of the 64 MiB
+physical space, is uncached MMIO ahead of the `ram_top` hole. Guest RAM is
+16 MiB, so nothing else lives there. The machine routes that region to the
+VGA's linear port. The governor charges LFB accesses as video, like
+A0000h–BFFFFh (#2005), so the period presets keep their bus cost. The VBE
+BIOS learns the address from a local change to `pci_get_lfb_addr`, which
+returns it without probing PCI, since pc386 has none.
+
+**Scanout.** With VBE enabled the scanout ignores the CRTC and runs its own
+raster from the DISPI mode: 25.175 MHz with 800-dot lines up to 640 pixels
+wide (449 lines up to 400 high, 70 Hz; else 525, 60 Hz) and 40 MHz with
+1056-dot lines and 628 lines for 800 × 600 (60 Hz). Modes up to 400 wide
+double each pixel, and modes up to 300 high double each line, as mode 13h
+does. Input status 1 follows that raster. A separate fetcher reads each line
+from `virtual start + line × line offset`, unaligned, into its own
+two-line buffer of 1 KiB lines; the pixel goes through the PEL mask and the
+DAC as a 256-colour mode does. The display start latches at vertical
+retrace, as the CRTC start address does, so VBE page flips don't tear.
+Capture and the presenter are unchanged: 800 × 600 is their limit, and every
+mode fits it. Capture keeps an 8-bit DAC's full values, but the presenter's
+line buffers keep 6 bits a component, so with VBE function 08h's 8-bit DAC
+HDMI shows each colour to 6 bits; a 24-bit presenter is a later slice.
+
+**Reference.** The VGA replay check builds Bochs's `bx_vga_c` with VBE
+instead of `bx_vgacore_c`, set to the same capabilities and 2 MiB, so DISPI
+register reads, linear and banked VRAM and the VBE frames are checked as the
+standard VGA is. The LFB is translated to Bochs's `E0000000h` there.
 
 ### Alternatives rejected
 
@@ -1548,12 +1624,14 @@ on the default entry.
 | Image | Source | Size | Licence |
 | --- | --- | --- | --- |
 | System BIOS | [Bochs ROM BIOS](https://github.com/bochs-emu/Bochs/tree/master/bochs/bios) `rombios.c`, the `BIOS-bochs-legacy` build (`-DLEGACY`: no 32-bit PCI and ACPI part, `BX_CPU 3`) | 65,536 bytes | LGPL-2.1-or-later |
-| VGA BIOS | [LGPL VGABios](https://github.com/bochs-emu/VGABIOS) `vgabios.c`, built without the `-DVBE -DPCIBIOS` flags the published `VGABIOS-lgpl-latest.bin` uses | At most 32,768 bytes | LGPL-2.1 |
+| VGA BIOS | [LGPL VGABios](https://github.com/bochs-emu/VGABIOS) `vgabios.c` and `vbe.c`, built with `-DVBE` and without the `-DPCIBIOS` flag the published `VGABIOS-lgpl-latest.bin` also uses | At most 32,768 bytes | LGPL-2.1 |
 
 Both are written for an emulated AT-class PC with a standard VGA, which this
-machine is. The published VGABIOS image would also work: its VBE probe of
-ports 1CEh–1CFh reads FFh and leaves VBE off. Building without those flags
-just removes dead code. SeaBIOS (LGPL-3.0) stays the alternative if they prove
+machine is. One VGA BIOS serves both boards. Its VBE code probes ports
+1CEh–1CFh at POST: on DE25, which has [VBE](#vbe), it finds DISPI and installs
+the VBE functions; on DE10 the probe reads FFh and VBE stays off. There is no
+PCI, so the LFB address is VBE_DISPI_LFB_PHYSICAL_ADDRESS rather than a PCI
+BAR. SeaBIOS (LGPL-3.0) stays the alternative if they prove
 harder to fit; its emulator target assumes a PCI chipset for shadow RAM, which
 this machine lacks, so it would need porting.
 

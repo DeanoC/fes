@@ -357,6 +357,39 @@ class BuildTest(unittest.TestCase):
         self.assertNotIn('SB16', game)
         self.assertIn('TOOL     EXE', self.listing(image, '::MARKS/TOOL'))
 
+    def sidecar(self, data):
+        digest = hashlib.sha256(data).hexdigest()
+        (self.store / 'sidecars').mkdir(parents=True, exist_ok=True)
+        (self.store / 'sidecars' / digest).write_bytes(data)
+        return digest
+
+    def test_a_config_replaces_a_copied_file_and_one_marked_add_puts_a_new_file_beside_them(self):
+        game = self.data['drives']['test']['titles'][0]
+        game['config'] = [{'path': 'GAME\\GAME.CFG', 'sha256': self.sidecar(b'sb 220 5 1 h6')},
+                          {'path': 'GAME\\VIDEO.CFG', 'sha256': self.sidecar(b'vesa 640 480'), 'add': True}]
+        image = self.build()
+        listing = self.listing(image, '::GAME')
+        self.assertIn('GAME     CFG        13', listing)
+        self.assertIn('VIDEO    CFG        12', listing)
+        record = json.loads(image.with_suffix('.json').read_text())
+        self.assertEqual(record['titles'][0]['files'], 3)
+        self.assertEqual(self.build(), image)
+
+    def test_a_config_must_replace_a_copied_file_unless_it_is_marked_add(self):
+        game = self.data['drives']['test']['titles'][0]
+        game['config'] = [{'path': 'GAME\\VIDEO.CFG', 'sha256': self.sidecar(b'vesa')}]
+        with self.assertRaisesRegex(drives.DriveError, 'replaces no file the copy wrote'):
+            self.build()
+
+    def test_an_added_config_cannot_replace_a_copied_file_or_start_a_folder(self):
+        game = self.data['drives']['test']['titles'][0]
+        game['config'] = [{'path': 'GAME\\GAME.CFG', 'sha256': self.sidecar(b'sb'), 'add': True}]
+        with self.assertRaisesRegex(drives.DriveError, 'adds a file the copy already wrote'):
+            self.build()
+        game['config'] = [{'path': 'OTHER\\VIDEO.CFG', 'sha256': self.sidecar(b'vesa'), 'add': True}]
+        with self.assertRaisesRegex(drives.DriveError, 'adds to a folder the copy did not write'):
+            self.build()
+
     def test_a_changed_source_is_refused(self):
         self.data['drives']['test']['titles'][0]['sha256'] = '0' * 64
         with self.assertRaisesRegex(drives.DriveError, 'the manifest pins'):

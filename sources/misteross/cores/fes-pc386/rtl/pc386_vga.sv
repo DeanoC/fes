@@ -7,9 +7,21 @@
 // port reads and MMIO reads wait until the FIFO and the write coalescer have
 // drained. The planar engine turns each MMIO dword into VRAM word writes, one
 // per clock: bytes that land at the same planar offset (a chain-4 dword, an
-// odd/even pair) share a word. VRAM is 65,536 words of 32 bits, one byte per
-// plane, in HPS DDR on port 1; a four-line coalescer of 32-byte lines turns
-// word writes into four-beat bursts.
+// odd/even pair) share a word. VRAM is words of 32 bits, one byte per plane,
+// in HPS DDR on port 1: 65,536 of them (256 KiB) for the VGA, 524,288 (2 MiB)
+// with VBE; a four-line coalescer of 32-byte lines turns word writes into
+// four-beat bursts.
+//
+// VBE (docs/pc386-machine-design.md, "VBE"): with VBE set, ports 1CEh and
+// 1CFh reach pc386_dispi, a word at a time when the CPU's access was one. With
+// DISPI enabled at a depth other than 4 bits, every memory access is linear:
+// VRAM byte L is plane L & 3 at offset L >> 2, so linear memory is chain-4's
+// bytes. An A0000h-AFFFFh access goes to byte bank x granularity + (A & FFFFh),
+// one at B0000h-BFFFFh reads 0 and writes nothing, and an LFB access (mem_lfb)
+// goes to byte A; each dword is one VRAM word with its byte enables, past the
+// planar engine and the latches. An LFB access with DISPI off reads FFh and
+// writes nothing. Enabling DISPI without its no-clear flag zeroes all VRAM
+// from a clear engine on port 1 before the next FIFO entry.
 //
 // Address translation (CPU address A within the memory map window):
 //   chain-4 (sequencer 4 bit 3)   plane A[1:0] at offset A >> 2
@@ -25,23 +37,26 @@
 // window offset 00800000h, CAPTURE_BASE of 00A00000h.
 module pc386_vga #(
     parameter bit NATIVE_CAPTURE = 0,
+    parameter bit VBE = 0,
     parameter [28:0] VRAM_BASE = 29'h06100000,
     parameter [28:0] CAPTURE_BASE = 29'h06140000,
     parameter integer DOT0_N = 1007, DOT0_D = 4000,      // 25.175 MHz at 100 MHz
-    parameter integer DOT1_N = 14161, DOT1_D = 50000     // 28.322 MHz at 100 MHz
+    parameter integer DOT1_N = 14161, DOT1_D = 50000,    // 28.322 MHz at 100 MHz
+    parameter integer DOT2_N = 2, DOT2_D = 5             // 40 MHz at 100 MHz: VBE 800 x 600
 ) (
     input wire clk, reset,
     input wire [63:0] system_clocks,
-    // VGA ports: one byte per handshake, valid held until done
-    input wire io_valid, io_write,
+    // VGA ports: one byte, or a DISPI word (io_word), per handshake, valid
+    // held until done
+    input wire io_valid, io_write, io_word,
     input wire [15:0] io_port,
-    input wire [7:0] io_wdata,
+    input wire [15:0] io_wdata,
     output reg io_done,
-    output reg [7:0] io_rdata,
-    // MMIO: dword offsets within A0000h-BFFFFh. Writes post; a read is taken
-    // once and answered with rvalid.
-    input wire mem_valid, mem_write,
-    input wire [16:2] mem_address,
+    output reg [15:0] io_rdata,
+    // MMIO: dword offsets within A0000h-BFFFFh, or within the 2 MiB LFB with
+    // mem_lfb. Writes post; a read is taken once and answered with rvalid.
+    input wire mem_valid, mem_write, mem_lfb,
+    input wire [20:2] mem_address,
     input wire [3:0] mem_byteenable,
     input wire [31:0] mem_wdata,
     output wire mem_ready,
@@ -97,7 +112,7 @@ module pc386_vga #(
     reg [3:0] plane_enable, pel_pan, color_select;
     reg [7:0] pel_mask, dac_read_index, dac_write_index;
     reg [1:0] dac_read_cycle, dac_write_cycle, dac_state;
-    reg [5:0] dac_red, dac_green;
+    reg [7:0] dac_red, dac_green;   // 8 bits a component; 6-bit mode keeps them shifted left by 2
     reg [31:0] latch;
     // The palette and the CRTC's readback copy are small RAMs, read
     // asynchronously: the palette by the scanout's pixel path and by register
@@ -111,8 +126,9 @@ module pc386_vga #(
     reg [24:0] crtc_set;
 
     // ---- Front FIFO --------------------------------------------------------------
-    // {io, address[16:2] or port, byte enables, data}
-    localparam integer ENTRY = 1 + 15 + 4 + 32;
+    // {io, lfb, address[20:2] or port, byte enables, data}; a DISPI word has
+    // byte enables 0011.
+    localparam integer ENTRY = 1 + 1 + 19 + 4 + 32;
     wire fifo_full, fifo_empty;
     wire [4:0] fifo_count;
     wire [ENTRY-1:0] head;
@@ -123,16 +139,17 @@ module pc386_vga #(
         .pop(fifo_pop), .dout(head), .empty(fifo_empty), .count(fifo_count)
     );
     wire head_io = head[ENTRY-1];
-    wire [14:0] head_address = head[ENTRY-2 -: 15];
+    wire head_lfb = head[ENTRY-2];
+    wire [18:0] head_address = head[ENTRY-3 -: 19];
     wire [3:0] head_enables = head[35:32];
     wire [31:0] head_data = head[31:0];
 
     // ---- CPU request intake ---------------------------------------------------
     // A read (port or memory) parks here until the FIFO and coalescer drain.
     reg io_taken;
-    reg read_pending, read_is_io;
+    reg read_pending, read_is_io, read_lfb;
     reg [15:0] read_port;
-    reg [14:0] read_address;
+    reg [18:0] read_address;
     reg [3:0] read_enables;
     wire io_new = io_valid && !io_taken && !read_pending;
     wire io_write_take = io_new && io_write && !fifo_full;
@@ -141,8 +158,9 @@ module pc386_vga #(
     assign mem_ready = mem_write ? mem_write_take : mem_read_take;
     always @* begin
         fifo_push = io_write_take || mem_write_take;
-        fifo_in = io_write_take ? {1'b1, 5'b0, io_port[9:0], 4'b0001, 24'b0, io_wdata}
-                                : {1'b0, mem_address, mem_byteenable, mem_wdata};
+        fifo_in = io_write_take ? {1'b1, 1'b0, 9'b0, io_port[9:0], io_word ? 4'b0011 : 4'b0001, 16'b0,
+                                   io_word ? io_wdata : {8'b0, io_wdata[7:0]}}
+                                : {1'b0, mem_lfb, mem_address, mem_byteenable, mem_wdata};
     end
 
     // ---- Planar translation --------------------------------------------------
@@ -172,8 +190,58 @@ module pc386_vga #(
     endfunction
     wire [15:0] head_dword, read_dword;
     wire head_inside, read_dword_inside;
-    assign {head_dword, head_inside} = translate({head_address, 2'b00}, memory_map, chain_four, !odd_even_disable);
-    assign {read_dword, read_dword_inside} = translate({read_address, 2'b00}, memory_map, chain_four, !odd_even_disable);
+    assign {head_dword, head_inside} = translate({head_address[14:0], 2'b00}, memory_map, chain_four, !odd_even_disable);
+    assign {read_dword, read_dword_inside} = translate({read_address[14:0], 2'b00}, memory_map, chain_four, !odd_even_disable);
+
+    // ---- VBE: DISPI and linear memory --------------------------------------------
+    wire dispi_enabled, dispi_busy, dispi_clear, dispi_gran32, dispi_dac8, dispi_lfb;
+    wire [5:0] dispi_bpp;
+    wire [11:0] dispi_xres, dispi_yres;
+    wire [20:0] dispi_line_offset, dispi_start;
+    wire [8:0] dispi_write_bank, dispi_read_bank;
+    wire [15:0] dispi_rdata;
+    wire [9:0] head_port10 = head_address[9:0];
+    wire head_dispi = VBE && head_io && (head_port10 == 10'h1ce || head_port10 == 10'h1cf);
+    wire read_dispi = VBE && (read_port[9:0] == 10'h1ce || read_port[9:0] == 10'h1cf);
+    wire dispi_write;   // the engine applies the head's DISPI write
+    generate if (VBE) begin: dispi_unit
+        pc386_dispi dispi (
+            .clk(clk), .reset(reset),
+            .write(dispi_write), .data_port(head_port10[0]), .wdata(head_data[15:0]), .busy(dispi_busy),
+            .read_data_port(read_port[0]), .rdata(dispi_rdata),
+            .enabled(dispi_enabled), .bpp(dispi_bpp), .xres(dispi_xres), .yres(dispi_yres),
+            .line_offset(dispi_line_offset), .virtual_start(dispi_start),
+            .write_bank(dispi_write_bank), .read_bank(dispi_read_bank),
+            .granularity_32k(dispi_gran32), .dac_8bit(dispi_dac8), .lfb_enabled(dispi_lfb),
+            .clear(dispi_clear)
+        );
+    end else begin: no_dispi
+        assign {dispi_enabled, dispi_busy, dispi_clear, dispi_gran32, dispi_dac8, dispi_lfb} = 0;
+        assign {dispi_bpp, dispi_xres, dispi_yres, dispi_line_offset, dispi_start} = 0;
+        assign {dispi_write_bank, dispi_read_bank, dispi_rdata} = 0;
+    end endgenerate
+    wire linear = VBE && dispi_enabled && dispi_bpp != 6'd4;
+    wire lfb_active = linear && dispi_lfb;
+    // An access's VRAM word in linear memory, and whether it has one: an LFB
+    // offset is the byte; A0000h-AFFFFh goes through the bank; past the
+    // memory, B0000h-BFFFFh, or an LFB access unless DISPI and ENABLE bit 6 are active, it has none.
+    function automatic [19:0] linear_word(input lfb, input [18:0] address, input [8:0] bank, input gran32,
+                                          input on);
+        reg [24:0] byte_address;
+        begin
+            byte_address = ({16'b0, bank} << (gran32 ? 15 : 16)) + {8'b0, address[13:0], 2'b00};
+            if (lfb) linear_word = {on, address};
+            else linear_word = {on && !address[14] && byte_address[24:21] == 4'd0, byte_address[20:2]};
+        end
+    endfunction
+    wire head_linear_ok, read_linear_ok;
+    wire [18:0] head_linear_word, read_linear_word;
+    assign {head_linear_ok, head_linear_word} = linear_word(head_lfb, head_address, dispi_write_bank, dispi_gran32,
+                                                            head_lfb ? lfb_active : linear);
+    assign {read_linear_ok, read_linear_word} = linear_word(read_lfb, read_address, dispi_read_bank, dispi_gran32,
+                                                            read_lfb ? lfb_active : linear);
+    wire head_linear = linear || head_lfb;   // past the planar engine
+    wire read_linear = linear || read_lfb;
     reg [15:0] read_offset [0:3];
     reg [3:0] byte_planes [0:3];
     wire [3:0] byte_inside = {4{head_inside}};
@@ -219,7 +287,9 @@ module pc386_vga #(
     // group member that targets it.
     reg [3:0] remaining;
     reg head_loaded;
-    wire [3:0] live = (head_loaded ? remaining : head_enables) & byte_inside & {4{video_enable}};
+    wire [3:0] pending_bytes = head_loaded ? remaining : head_enables;
+    wire [3:0] live = head_linear ? pending_bytes & {4{head_linear_ok}} :
+                      pending_bytes & byte_inside & {4{video_enable}};
     reg [1:0] first;
     reg [3:0] group;
     reg [3:0] group_planes;
@@ -229,7 +299,8 @@ module pc386_vga #(
     always @* begin
         first = 0;
         for (g = 3; g >= 0; g = g - 1) if (live[g]) first = g[1:0];
-        group = live & (chain_four ? 4'b1111 : !odd_even_disable ? (first[1] ? 4'b1100 : 4'b0011) :
+        group = head_linear ? live :
+                live & (chain_four ? 4'b1111 : !odd_even_disable ? (first[1] ? 4'b1100 : 4'b0011) :
                                                                    4'b0001 << first);
         group_planes = 0;
         for (p = 0; p < 4; p = p + 1) plane_cpu[p] = 0;
@@ -244,14 +315,16 @@ module pc386_vga #(
                 write_mode == 2'd2 ? {7'b0, plane_cpu[p][p]} : plane_cpu[p],
                 latch[8 * p +: 8], set_reset[p], enable_set_reset[p], rotate, raster_op, bit_mask);
     end
-    wire [3:0] group_enables = group_planes & map_mask;
+    // A linear dword is one word: its bytes are the planes.
+    wire [31:0] write_word = head_linear ? head_data : group_word;
+    wire [3:0] group_enables = head_linear ? live : group_planes & map_mask;
 
     // ---- Coalescer -----------------------------------------------------------------
     // Four 32-byte lines (eight VRAM words, four DDR beats) kept as a queue in
     // allocation order; the oldest drains first. A write that hits the draining
     // line waits for it.
     reg line_valid [0:3];
-    reg [12:0] line_tag [0:3];
+    reg [15:0] line_tag [0:3];
     reg [31:0] line_mask [0:3];
     reg [1:0] line_head, line_tail;
     reg [2:0] lines_used;
@@ -261,8 +334,9 @@ module pc386_vga #(
     reg [6:0] idle;
     reg flush_all;
     wire word_valid;
-    wire [15:0] word_offset = byte_at(head_dword, first, chain_four, !odd_even_disable);
-    wire [12:0] word_tag = word_offset[15:3];
+    wire [18:0] word_offset = head_linear ? head_linear_word :
+                              {3'b0, byte_at(head_dword, first, chain_four, !odd_even_disable)};
+    wire [15:0] word_tag = word_offset[18:3];
     reg hit;
     reg [1:0] hit_line;
     integer l, n;   // each always block keeps its own loop variable
@@ -283,20 +357,22 @@ module pc386_vga #(
     wire [1:0] drain_next = drain_beat + {1'b0, drain_accept};
     pc386_ram #(.WIDTH(64), .DEPTH(16), .BYTES(8)) line_data (
         .clk(clk), .write(word_accept), .waddress({word_line, word_offset[2:1]}),
-        .wdata({group_word, group_word}),
+        .wdata({write_word, write_word}),
         .wbyteenable(word_offset[0] ? {group_enables, 4'b0} : {4'b0, group_enables}),
         .read(1'b1), .raddress({line_tail, drain_prepared ? drain_next : 2'd0}), .rdata(drain_data)
     );
 
     // ---- Engine ----------------------------------------------------------------------
     localparam [2:0] E_RUN = 3'd0, E_READ_DRAIN = 3'd1, E_READ_ISSUE = 3'd2, E_READ_WAIT = 3'd3,
-                     E_READ_ANSWER = 3'd4, E_IO_READ = 3'd5;
+                     E_READ_ANSWER = 3'd4, E_IO_READ = 3'd5, E_CLEAR_DRAIN = 3'd6, E_CLEAR = 3'd7;
     reg [2:0] engine;
+    assign dispi_write = engine == E_RUN && !fifo_empty && head_dispi && !dispi_busy;
     assign word_valid = engine == E_RUN && !fifo_empty && !head_io && live != 0;
     // The head retires when its last group is written, or at once for a
-    // register write or an access entirely outside the window.
+    // register write or an access entirely outside the window; a DISPI write
+    // once pc386_dispi takes it.
     wire head_retire = engine == E_RUN && !fifo_empty &&
-                       (head_io || live == 0 || (word_accept && (live & ~group) == 0));
+                       (head_io ? !head_dispi || dispi_write : live == 0 || (word_accept && (live & ~group) == 0));
     always @* fifo_pop = head_retire;
     reg [1:0] read_lowest, read_highest;
     integer r;
@@ -308,8 +384,8 @@ module pc386_vga #(
     // The dword's bytes share offset bits 15:2, so a read is one beat, or two
     // when its enabled bytes straddle offset bit 1.
     wire read_low_bit = read_offset[read_lowest][1];
-    wire [14:0] read_first_beat = {read_dword[15:2], read_low_bit};
-    wire [2:0] read_beat_count = {2'b0, !read_low_bit && read_offset[read_highest][1]} + 3'd1;
+    wire [17:0] read_first_beat = read_linear ? read_linear_word[18:1] : {3'b0, read_dword[15:2], read_low_bit};
+    wire [2:0] read_beat_count = read_linear ? 3'd1 : {2'b0, !read_low_bit && read_offset[read_highest][1]} + 3'd1;
     reg [2:0] read_received;
     wire cpu_read_data;
     reg [7:0] register_value;
@@ -319,8 +395,12 @@ module pc386_vga #(
     // The scanout's single-beat reads go first; a drain burst, once started,
     // finishes. Read data returns in order, tagged by owner.
     wire scan_request;
-    wire [14:0] scan_beat;
-    wire scan_grant = scan_request && !p1_read && !p1_write && !draining_active;
+    wire [17:0] scan_beat;
+    reg clear_active, clear_wrapped;
+    reg [17:0] clear_beat;
+    reg [4:0] clear_left;
+    wire clear_done = clear_beat == 18'd0 && clear_wrapped;
+    wire scan_grant = scan_request && !p1_read && !p1_write && !draining_active && !clear_active;
     reg draining_active;
     wire cpu_read_issue = engine == E_READ_ISSUE && !p1_read && !p1_write && !scan_request;
     wire owner_full, owner_empty, owner_scan;
@@ -341,14 +421,28 @@ module pc386_vga #(
         if (reset) begin
             p1_read <= 0; p1_write <= 0; p1_address <= 0; p1_burstcount <= 0; owner_count <= 0;
             draining <= 0; draining_active <= 0; drain_beat <= 0; drain_prepared <= 0;
+            clear_active <= 0; clear_beat <= 0; clear_left <= 0;
         end else begin
             if (p1_readdatavalid) owner_count <= owner_count + 3'd1 == owner_beats ? 3'd0 : owner_count + 3'd1;
             if (p1_read && !p1_waitrequest) p1_read <= 0;
             if (scan_grant) begin
-                p1_read <= 1; p1_address <= VRAM_BASE + {14'b0, scan_beat}; p1_burstcount <= 8'd1;
+                p1_read <= 1; p1_address <= VRAM_BASE + {11'b0, scan_beat}; p1_burstcount <= 8'd1;
             end else if (cpu_read_issue) begin
-                p1_read <= 1; p1_address <= VRAM_BASE + {14'b0, read_first_beat};
+                p1_read <= 1; p1_address <= VRAM_BASE + {11'b0, read_first_beat};
                 p1_burstcount <= {5'b0, read_beat_count};
+            end
+            // Clear: 16-beat bursts of zeros over all 2 MiB, between scanout reads.
+            if (engine == E_CLEAR && !clear_active && !p1_read && !p1_write && !scan_request && clear_left == 0 &&
+                !clear_done) begin
+                clear_active <= 1;
+                p1_write <= 1;
+                p1_address <= VRAM_BASE + {11'b0, clear_beat};
+                p1_burstcount <= 8'd16;
+                clear_left <= 5'd16;
+            end else if (clear_active && !p1_waitrequest) begin
+                clear_left <= clear_left - 5'd1;
+                clear_beat <= clear_beat + 18'd1;
+                if (clear_left == 5'd1) begin p1_write <= 0; clear_active <= 0; end
             end
             // Drain: a prepare clock reads beat 0, then four beats go out.
             if (!draining && lines_used != 0 &&
@@ -358,10 +452,11 @@ module pc386_vga #(
                 drain_beat <= 0;
             end else if (draining && !draining_active && !drain_prepared) begin
                 drain_prepared <= 1;
-            end else if (draining && !draining_active && drain_prepared && !p1_read && !p1_write && !scan_request) begin
+            end else if (draining && !draining_active && drain_prepared && !p1_read && !p1_write && !scan_request &&
+                         !clear_active) begin
                 draining_active <= 1;
                 p1_write <= 1;
-                p1_address <= VRAM_BASE + {14'b0, line_tag[line_tail], 2'b00};
+                p1_address <= VRAM_BASE + {11'b0, line_tag[line_tail], 2'b00};
                 p1_burstcount <= 8'd4;
             end else if (draining_active && drain_accept) begin
                 drain_beat <= drain_next;
@@ -376,8 +471,12 @@ module pc386_vga #(
     end
     // The RAM reads drain_next, so its output is the beat on the port: it
     // moves to the next beat in the clock after one is taken.
-    assign p1_writedata = drain_data;
-    assign p1_byteenable = line_mask[line_tail][8 * drain_beat +: 8];
+    // Every clear beat is zero with all bytes written.
+    always @(posedge clk)
+        if (reset || engine != E_CLEAR) clear_wrapped <= 0;
+        else if (clear_active && !p1_waitrequest && clear_beat == 18'h3ffff) clear_wrapped <= 1;
+    assign p1_writedata = clear_active ? 64'd0 : drain_data;
+    assign p1_byteenable = clear_active ? 8'hff : line_mask[line_tail][8 * drain_beat +: 8];
     wire drain_retire = draining_active && drain_accept && drain_beat == 2'd3;
 
     always @(posedge clk) begin
@@ -418,7 +517,7 @@ module pc386_vga #(
 
     // Register read value, with Bochs's masks; the read's side effects
     // (flip-flop, DAC read index) are applied with it.
-    wire [7:0] dac_read_data;
+    wire [7:0] dac_read_data;   // the component as stored, 8 bits
     wire [3:0] scan_palette_index;
     wire [7:0] scan_palette = palette_set[scan_palette_index] ? palette_scan[scan_palette_index] : 8'h00;
     wire [7:0] attr_read = attr_index < 5'd16 ? (palette_set[attr_index[3:0]] ? palette_cpu[attr_index[3:0]] : 8'h00) :
@@ -461,7 +560,8 @@ module pc386_vga #(
                 10'h3c6: register_value = pel_mask;
                 10'h3c7: register_value = {6'b0, dac_state};
                 10'h3c8: register_value = dac_write_index;
-                10'h3c9: register_value = dac_state == 2'd3 ? dac_read_data : 8'h3f;
+                10'h3c9: register_value = dac_state == 2'd3 ? (dispi_dac8 ? dac_read_data : {2'b0, dac_read_data[7:2]}) :
+                                                              8'h3f;
                 10'h3ca: register_value = feature;
                 10'h3cc: register_value = {misc[7:5], 1'b0, misc[3:0]};
                 10'h3ce: register_value = gc_index;
@@ -502,6 +602,8 @@ module pc386_vga #(
         end
     end
 
+    // A linear read: the dword's bytes from one VRAM word.
+    wire [31:0] linear_read_word = read_linear_word[0] ? p1_readdata[63:32] : p1_readdata[31:0];
     integer q;
     // A register write the engine applies this clock, for the RAM copies.
     wire port_write = !reset && engine == E_RUN && !fifo_empty && head_io && head_claimed;
@@ -519,13 +621,15 @@ module pc386_vga #(
     end
     wire dac_write = engine == E_RUN && !fifo_empty && head_io && head_claimed &&
                      head_port == 10'h3c9 && dac_write_cycle == 2'd2;
+    // A component as the DAC keeps it: 8 bits, or 6 shifted left by 2.
+    wire [7:0] dac_component = dispi_dac8 ? head_byte : {head_byte[5:0], 2'b00};
     always @(posedge clk) begin
         io_done <= 0;
         mem_rvalid <= 0;
         if (!io_valid) io_taken <= 0;
         if (reset) begin
             engine <= E_RUN; io_taken <= 0; read_pending <= 0; read_is_io <= 0;
-            read_port <= 0; read_address <= 0; read_enables <= 0; read_received <= 0;
+            read_port <= 0; read_address <= 0; read_lfb <= 0; read_enables <= 0; read_received <= 0;
             io_rdata <= 0; mem_rdata <= 0; remaining <= 0; head_loaded <= 0; flush_all <= 0;
             misc <= 8'hc3; feature <= 0; video_enable <= 1; crtc_written <= 0;
             seq_index <= 0; seq_reset <= 2'b11; seq_clocking <= 0; map_mask <= 0; char_map <= 0;
@@ -544,11 +648,12 @@ module pc386_vga #(
             latch <= 0;
         end else begin
             // Intake: a write posts at once; a read parks.
-            if (io_write_take) begin io_done <= 1; io_rdata <= 8'hff; io_taken <= 1; end
+            if (io_write_take) begin io_done <= 1; io_rdata <= 16'hffff; io_taken <= 1; end
             if (io_new && !io_write) begin
                 read_pending <= 1; read_is_io <= 1; read_port <= io_port; io_taken <= 1;
             end else if (mem_read_take) begin
-                read_pending <= 1; read_is_io <= 0; read_address <= mem_address; read_enables <= mem_byteenable;
+                read_pending <= 1; read_is_io <= 0; read_address <= mem_address; read_lfb <= mem_lfb;
+                read_enables <= mem_byteenable;
             end
 
             if (head_retire) head_loaded <= 0;
@@ -591,8 +696,8 @@ module pc386_vga #(
                         10'h3c7: begin dac_read_index <= head_byte; dac_read_cycle <= 0; dac_state <= 2'd3; end
                         10'h3c8: begin dac_write_index <= head_byte; dac_write_cycle <= 0; dac_state <= 2'd0; end
                         10'h3c9: begin
-                            if (dac_write_cycle == 2'd0) dac_red <= head_byte[5:0];
-                            if (dac_write_cycle == 2'd1) dac_green <= head_byte[5:0];
+                            if (dac_write_cycle == 2'd0) dac_red <= dac_component;
+                            if (dac_write_cycle == 2'd1) dac_green <= dac_component;
                             dac_write_cycle <= dac_write_cycle == 2'd2 ? 2'd0 : dac_write_cycle + 2'd1;
                             if (dac_write_cycle == 2'd2) dac_write_index <= dac_write_index + 8'd1;
                         end
@@ -626,13 +731,17 @@ module pc386_vga #(
                         10'h3ba, 10'h3da: feature <= head_byte & 8'h08;
                         default: ;
                     endcase
-                    if (read_pending && fifo_empty) begin
+                    // Enabling DISPI without no-clear: drain, then zero VRAM.
+                    if (dispi_write && dispi_clear) begin engine <= E_CLEAR_DRAIN; flush_all <= 1; end
+                    else if (read_pending && fifo_empty && !dispi_busy) begin
                         if (read_is_io) engine <= E_IO_READ;
                         else begin engine <= E_READ_DRAIN; flush_all <= 1; end
                     end
                 end
+                E_CLEAR_DRAIN: if (coalescer_empty) begin flush_all <= 0; engine <= E_CLEAR; end
+                E_CLEAR: if (clear_done && !clear_active) engine <= E_RUN;
                 E_IO_READ: begin
-                    io_rdata <= register_value;
+                    io_rdata <= read_dispi ? dispi_rdata : {8'h00, register_value};
                     io_done <= 1;
                     read_pending <= 0;
                     engine <= E_RUN;
@@ -647,8 +756,19 @@ module pc386_vga #(
                 E_READ_DRAIN: if (coalescer_empty) begin
                     flush_all <= 0;
                     read_received <= 0;
+                    // A bank window hole (B0000h-BFFFFh) reads 0, Bochs's
+                    // vbe_mem_read. An absent LFB reads FFh, including when
+                    // DISPI is enabled without its LFB bit.
+                    if (read_linear && !read_linear_ok) begin
+                        mem_rdata <= read_lfb || !linear ? 32'hffffffff : 32'h0;
+                        mem_rvalid <= 1;
+                        read_pending <= 0;
+                        engine <= E_RUN;
+                    end else if (read_linear) begin
+                        read_result <= 32'hffffffff;
+                        engine <= E_READ_ISSUE;
                     // Nothing inside the window, or the VGA disabled: FFh, no latch load.
-                    if (!video_enable || (read_enables & read_inside) == 0) begin
+                    end else if (!video_enable || (read_enables & read_inside) == 0) begin
                         mem_rdata <= 32'hffffffff;
                         mem_rvalid <= 1;
                         read_pending <= 0;
@@ -659,7 +779,11 @@ module pc386_vga #(
                     end
                 end
                 E_READ_ISSUE: if (cpu_read_issue) engine <= E_READ_WAIT;
-                E_READ_WAIT: if (cpu_read_data) begin
+                E_READ_WAIT: if (cpu_read_data && read_linear) begin
+                    for (q = 0; q < 4; q = q + 1)
+                        if (read_enables[q]) read_result[8 * q +: 8] <= linear_read_word[8 * q +: 8];
+                    engine <= E_READ_ANSWER;
+                end else if (cpu_read_data) begin
                     for (q = 0; q < 4; q = q + 1)
                         if (byte_arrives[q]) read_result[8 * q +: 8] <= result_byte[q];
                     // Every read loads the latches from the highest byte read.
@@ -680,8 +804,8 @@ module pc386_vga #(
 
     // ---- Scanout, DAC and capture ---------------------------------------------
     pc386_vga_scanout #(
-        .NATIVE_CAPTURE(NATIVE_CAPTURE), .CAPTURE_BASE(CAPTURE_BASE),
-        .DOT0_N(DOT0_N), .DOT0_D(DOT0_D), .DOT1_N(DOT1_N), .DOT1_D(DOT1_D)
+        .NATIVE_CAPTURE(NATIVE_CAPTURE), .VBE(VBE), .CAPTURE_BASE(CAPTURE_BASE),
+        .DOT0_N(DOT0_N), .DOT0_D(DOT0_D), .DOT1_N(DOT1_N), .DOT1_D(DOT1_D), .DOT2_N(DOT2_N), .DOT2_D(DOT2_D)
     ) scanout (
         .clk(clk), .reset(reset), .system_clocks(system_clocks),
         .misc(misc), .video_enable(video_enable), .crtc_written(crtc_written), .seq_reset(seq_reset),
@@ -695,7 +819,9 @@ module pc386_vga #(
         .pel_pan(pel_pan), .color_select(color_select), .pel_mask(pel_mask),
         .palette_index(scan_palette_index), .palette_value(scan_palette),
         .dac_write(dac_write), .dac_write_index(dac_write_index),
-        .dac_write_data({dac_red, dac_green, head_byte[5:0]}),
+        .dac_write_data({dac_red, dac_green, dac_component}), .dac_8bit(dispi_dac8),
+        .vbe_enabled(linear), .vbe_bpp(dispi_bpp), .vbe_xres(dispi_xres), .vbe_yres(dispi_yres),
+        .vbe_line_offset(dispi_line_offset), .vbe_start(dispi_start),
         .dac_read_index(dac_read_index), .dac_read_cycle(dac_read_cycle), .dac_read_data(dac_read_data),
         .status(status),
         .fetch_request(scan_request), .fetch_beat(scan_beat), .fetch_grant(scan_grant),

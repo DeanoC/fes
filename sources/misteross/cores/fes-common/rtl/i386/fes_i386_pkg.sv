@@ -553,9 +553,15 @@ package fes_i386_pkg;
 
     // The attribute of a physical address (with phys's above bit): 640 KiB to
     // 1 MiB by the machine's map, 16 KiB a slot from A0000h; RAM elsewhere
-    // below ram_top MiB.
-    function automatic attr_e attr(input logic [PA:0] p, input logic [23:0][1:0] upper, input logic [6:0] ram_top);
-        if (p[PA] || {1'b0, p[PA-1:20]} >= ram_top) attr = ATTR_HOLE;
+    // below ram_top MiB. With lfb, the top 2 MiB of the physical space
+    // (03E00000h-03FFFFFFh) is MMIO: the VGA's VBE linear frame buffer.
+    function automatic logic lfb_window(input logic [PA:0] p);
+        lfb_window = !p[PA] && p[PA-1:21] == '1;
+    endfunction
+    function automatic attr_e attr(input logic [PA:0] p, input logic [23:0][1:0] upper, input logic [6:0] ram_top,
+                                   input logic lfb);
+        if (lfb && lfb_window(p)) attr = ATTR_MMIO;
+        else if (p[PA] || {1'b0, p[PA-1:20]} >= ram_top) attr = ATTR_HOLE;
         else if (p[PA-1:20] != '0 || p[19:14] < 6'd40) attr = ATTR_RAM;
         else attr = attr_e'(upper[5'(p[19:14] - 6'd40)]);
     endfunction

@@ -20,7 +20,8 @@ module pc386_at_core #(
     parameter integer RTC_N = 256, RTC_D = 781250,     // 32,768 Hz
     parameter integer US_N = 1, US_D = 100,            // 1 MHz: PS/2 pacing
     parameter integer DMA_N = 1, DMA_D = 24,           // 4.17 MHz DMA clock
-    parameter integer ATA_RESET_CLOCKS = 1000
+    parameter integer ATA_RESET_CLOCKS = 1000,
+    parameter bit VBE = 0                              // DISPI ports 1CEh-1CFh go to the VGA
 ) (
     input wire clk, reset,
     // CPU I/O and interrupt acknowledge
@@ -54,9 +55,10 @@ module pc386_at_core #(
     // VGA ports
     output wire vga_valid, vga_write,
     output wire [15:0] vga_port,
-    output wire [7:0] vga_wdata,
+    output wire vga_word,                   // a DISPI word cycle
+    output wire [15:0] vga_wdata,
     input wire vga_done,
-    input wire [7:0] vga_rdata,
+    input wire [15:0] vga_rdata,
     // Sound port: the Sound Blaster base range and 388h-389h, isa8 cycles
     output wire sound_access, sound_write, sound_adlib,
     output wire [3:0] sound_address,
@@ -154,7 +156,7 @@ module pc386_at_core #(
     wire cycle_write, cycle_word, cycle_inta, cycle_cs, cycle_strobe, cycle_access;
     wire [15:0] cycle_wdata;
     reg [15:0] cycle_rdata;
-    pc386_io #(.ISA_N(ISA_N), .ISA_D(ISA_D)) decoder (
+    pc386_io #(.ISA_N(ISA_N), .ISA_D(ISA_D), .VBE(VBE)) decoder (
         .clk(clk), .reset(reset),
         .io_valid(io_valid), .io_write(io_write), .io_port(io_port), .io_size(io_size), .io_wdata(io_wdata),
         .inta_valid(inta_valid), .busy(io_busy), .io_done(io_done), .inta_done(inta_done),
@@ -166,7 +168,8 @@ module pc386_at_core #(
     );
     assign vga_write = cycle_write;
     assign vga_port = port;
-    assign vga_wdata = cycle_wdata[7:0];
+    assign vga_word = cycle_word;
+    assign vga_wdata = cycle_wdata;
 
     wire io_cycle = !cycle_inta;
     wire select_dma1 = io_cycle && port[15:4] == 12'h000;
