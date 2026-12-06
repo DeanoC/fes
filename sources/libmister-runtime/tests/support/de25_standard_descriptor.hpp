@@ -71,7 +71,7 @@ inline mister::CoreDescriptor De25AtariStDescriptor() {
 inline mister::CoreDescriptor De25Pc386Descriptor() {
  mister::CoreDescriptor d=De25StandardShellDescriptor("fes.pc386");
  d.abi={"fes.computer",1,1};d.interfaces.clear();
- for(const char* id:{"fes.video.fixed-720p60","fes.keyboard.hid","fes.audio.pcm-s16-stereo-48k","fes.mouse.relative",
+ for(const char* id:{"fes.video.fixed-720p60","fes.keyboard.events","fes.audio.pcm-s16-stereo-48k","fes.mouse.relative",
      "fes.memory.hps-ddr","fes.video.session-display","fes.fabric.video.display-plane","fes.media.ata-disk",
      "fes.persistence.words","fes.rtc.wall-clock","fes.pc386.machine","fes.fabric.de25-hps-window",
      "fes.fabric.de25-ata-paged"})

@@ -359,6 +359,8 @@ public:
 	{
 		return hardware_->SetKeyboardHid(rows);
 	}
+	bool KeyboardPending() override { return hardware_->KeyboardPending(); }
+	Error ServiceKeyboard() override { return hardware_->ServiceKeyboard(); }
 	Error InsertComputerMedia(std::uint8_t unit, const std::string& path,
 		std::uint32_t size) override
 	{

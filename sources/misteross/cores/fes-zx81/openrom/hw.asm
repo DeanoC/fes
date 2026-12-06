@@ -194,6 +194,15 @@ findchr: jp decode              ; DECODE (FINDCHR)
 print_at_entry: jp print_at_cc  ; PRINT-AT
         org 0x0a2a
 cls_entry: jp cls               ; CLS
+; The block move that ends RECLAIM-2: copy BC bytes from HL up to DE, and
+; return HL = the old DE, DE past the copy, BC = 0. 1K Tetris calls it to
+; copy a new best score.
+        org 0x0a6e
+copy_entry:
+        push de
+        ldir
+        pop hl
+        ret
         org 0x0f23
 fast_entry:
         res 6,(iy+Y_CDFLAG)

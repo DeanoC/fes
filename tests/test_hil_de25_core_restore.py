@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -13,6 +14,26 @@ RESTORE_MARKER = 'RESTORE_TOOL="$FES_SOURCE/scripts/de25_restore.py"'
 
 
 class De25CoreRestoreTests(unittest.TestCase):
+    def test_exact_head_runner_rejects_measurement_before_preflight(self) -> None:
+        for flag in ("FES_DE25_QUAKE_PAIR", "FES_DE25_QUAKE_CONSOLE_TIMING"):
+            with self.subTest(flag=flag), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                tools = root / "bin"
+                tools.mkdir()
+                for tool in ("dirname", "mkdir"):
+                    (tools / tool).symlink_to(shutil.which(tool))
+                evidence = root / "evidence"
+                result = subprocess.run(
+                    ["/bin/bash", str(DRIVER), "D25", "2665", "a" * 40, str(root / "build"), str(evidence)],
+                    capture_output=True, text=True, timeout=5,
+                    env={"PATH": str(tools), flag: "1"},
+                )
+                self.assertEqual(result.returncode, 3, result.stderr)
+                self.assertIn("Quake measurement options are not valid for exact-head HIL acceptance", result.stdout)
+                self.assertEqual((evidence / "verdict").read_text(), "NOTSTARTED\n")
+                self.assertEqual(list((evidence / "logs").iterdir()), [])
+                self.assertEqual(list((evidence / "out").iterdir()), [])
+
     def run_restore_epilogue(
         self, verifier_rc: int, ocr: str = "Home\n\n= FES", *, first_ocr: str = "", capture_rc: int = 0
     ) -> tuple[subprocess.CompletedProcess[str], str, str, str]:

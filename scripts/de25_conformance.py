@@ -54,7 +54,7 @@ COVERED_PREFIXES = ("fes.media.", "fes.mouse.", "fes.audio.")
 USAGES = {**{chr(ord("a") + i): 0x04 + i for i in range(26)},
           **{str(i): 0x1E + i - 1 for i in range(1, 10)}, "0": 0x27,
           "enter": 0x28, "escape": 0x29, "backspace": 0x2A, "tab": 0x2B, "space": 0x2C,
-          "minus": 0x2D, "equal": 0x2E, "backslash": 0x31, "comma": 0x36, "period": 0x37, "slash": 0x38,
+          "minus": 0x2D, "equal": 0x2E, "backslash": 0x31, "semicolon": 0x33, "comma": 0x36, "period": 0x37, "slash": 0x38,
           "delete": 0x4C, "right": 0x4F, "left": 0x50, "down": 0x51, "up": 0x52, "leftctrl": 0xE0}
 TEXT_KEYS = {" ": "space", ",": "comma", ".": "period", "-": "minus", "=": "equal", "/": "slash"}
 MODIFIERS = {"ctrl": 0x01, "shift": 0x02, "alt": 0x04}
@@ -104,17 +104,24 @@ def zx81_text(text: str) -> bytes:
     return bytes(out)
 
 
-def zx81_p(message: str) -> bytes:
+def zx81_p(message: str, collapsed: bool = True) -> bytes:
     """A program-less ZX81 .p whose saved display holds `message` on line 0.
 
     LOAD restores the display file, so the message is on screen once the
-    tape has loaded.  The file is memory 0x4009..E_LINE-1.
+    tape has loaded.  The file is memory 0x4009..E_LINE-1.  By default the
+    display is collapsed (the message, then 23 empty lines), as a 1 KiB ZX81
+    saves it: a full 793-byte display fills a 1 KiB machine, which then
+    refuses keys.  The 16 KiB TS1500 showed a blank screen after loading the
+    collapsed tape on Kit D25, so its tape carries the full display
+    (collapsed=False), which it loads.
     """
     d_file = 0x407D
-    display = bytearray([0x76])
-    for row in range(24):
-        line = zx81_text(message) if row == 0 else b""
-        display += line.ljust(32, b"\x00") + b"\x76"
+    if collapsed:
+        display = bytearray([0x76]) + zx81_text(message) + b"\x76" + b"\x76" * 23
+    else:
+        display = bytearray([0x76])
+        for row in range(24):
+            display += (zx81_text(message) if row == 0 else b"").ljust(32, b"\x00") + b"\x76"
     vars_ = d_file + len(display)
     e_line = vars_ + 1
     sv = bytearray()
@@ -502,8 +509,13 @@ def pc386_freedos() -> bytes:
         return disk.read_bytes()
 
 
+# Seconds between key taps.  A core whose ROM takes longer over a key (the
+# 1 KiB ZX81 redraws a collapsed display) sets a longer key_gap.
+KEY_GAP = 0.15
+
 FIXTURES = {
     "zx81-fes-tape-ok.p": lambda: zx81_p("FES TAPE OK"),
+    "zx81-fes-tape-ok-full.p": lambda: zx81_p("FES TAPE OK", collapsed=False),
     "zx80-fes-tape-ok.o": lambda: zx80_o("FES TAPE OK"),
     "spectrum-fes-tape-ok.tap": lambda: spectrum_tap("FES TAPE OK"),
     "spectrum-fes-tape-pulses.pzx": lambda: spectrum_pzx("FES TAPE PULSES OK"),
@@ -526,15 +538,38 @@ def load_spec(path: Path = SPEC) -> dict:
     spec = json.loads(path.read_text())
     if spec.get("format") != 1 or not isinstance(spec.get("cores"), dict):
         raise ValueError("unsupported conformance spec")
-    # A model that runs another core's steps unchanged names it: {"same_as": core}.
+    # A model that runs another core's steps names it: {"same_as": core}.  It
+    # may swap fixtures those steps use: {"same_as": core, "fixtures": {old: new}}.
     declared = dict(spec["cores"])
     for core, entry in declared.items():
         if "same_as" in entry:
             base = declared.get(entry["same_as"])
-            if set(entry) != {"same_as"} or not isinstance(base, dict) or "same_as" in base:
-                raise ValueError(f"{core}: same_as names one core with steps of its own, and nothing else")
-            spec["cores"][core] = base
+            swap = entry.get("fixtures", {})
+            if (set(entry) - {"same_as", "fixtures"} or not isinstance(base, dict) or "same_as" in base
+                    or not isinstance(swap, dict)):
+                raise ValueError(f"{core}: same_as names one core with steps of its own, and only fixtures besides")
+            for old, new in swap.items():
+                if new not in FIXTURES:
+                    raise ValueError(f"{core}: unknown fixture {new}")
+                used = [s for s in base["steps"] if old in s.get("media", [])[1:]
+                        or f"fixture:{old}" in s.get("cli", [])]
+                if not used:
+                    raise ValueError(f"{core}: {entry['same_as']} uses no fixture {old}")
+            if not swap:
+                spec["cores"][core] = base
+                continue
+            entry = json.loads(json.dumps(base))
+            for step in entry["steps"]:
+                if "media" in step:
+                    step["media"] = [step["media"][0]] + [swap.get(a, a) for a in step["media"][1:]]
+                if "cli" in step:
+                    step["cli"] = [f"fixture:{swap[a[8:]]}" if a.startswith("fixture:") and a[8:] in swap else a
+                                   for a in step["cli"]]
+            spec["cores"][core] = entry
     for core, entry in spec["cores"].items():
+        gap = entry.get("key_gap", KEY_GAP)
+        if isinstance(gap, bool) or not isinstance(gap, (int, float)) or not KEY_GAP <= gap <= 2:
+            raise ValueError(f"{core}: key_gap is seconds between key taps, {KEY_GAP} to 2")
         for interface, reason in (entry.get("not_applicable") or {}).items():
             if not interface.startswith(COVERED_PREFIXES) or not isinstance(reason, str) or len(reason) < 20:
                 raise ValueError(f"{core}: not_applicable needs a covered interface and a stated reason")
@@ -827,7 +862,7 @@ def wait_units(host, value: dict, covers: list[str]) -> tuple[bool, str]:
 
 def run(core: str, steps: list[dict], interfaces: list[str], host: Host, video: str, out: Path,
         kit: str | None = None, recorder=AudioRecorder, package_id: str = "",
-        not_applicable: dict | None = None) -> dict:
+        not_applicable: dict | None = None, key_gap: float = KEY_GAP) -> dict:
     out.mkdir(parents=True, exist_ok=True)
     fixtures = out / "fixtures"
     fixtures.mkdir(exist_ok=True)
@@ -892,7 +927,7 @@ def run(core: str, steps: list[dict], interfaces: list[str], host: Host, video: 
                             ok = False
                             detail.append(f"{token}: {r}")
                             break
-                        time.sleep(0.15)
+                        time.sleep(key_gap)
                     detail.append("keys " + " ".join(step["keys"]))
                 elif "mouse" in step:
                     dx, dy, buttons = step["mouse"]
@@ -1057,7 +1092,8 @@ def main(argv: list[str] | None = None) -> int:
         return 3
     report = run(args.core, entry["steps"], package_interfaces(args.package),
                  Host(args.api, args.fogcast, args.out), args.video, args.out, kit=args.kit,
-                 package_id=args.package_id, not_applicable=entry.get("not_applicable"))
+                 package_id=args.package_id, not_applicable=entry.get("not_applicable"),
+                 key_gap=entry.get("key_gap", KEY_GAP))
     text = json.dumps(report, indent=2)
     (args.out / "conformance.json").write_text(text + "\n")
     print(text)

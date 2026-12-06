@@ -26,8 +26,8 @@
 //     the machine clears its map while disk_clearing, and the reply waits.
 //   - DiskDirty replies with disk_dirty_word, three clocks after
 //     disk_dirty_index names its word.
-// Persistence. Words 0..7, the settings, are registers (machine_settings,
-// word n in bits 16n+15:16n). Words 8..71 hold CMOS 00h..7Fh, two bytes a
+// Persistence. Words 0..7, the settings, are machine_settings (word n in
+// bits 16n+15:16n), held as the 19 bits a valid record can differ in. Words 8..71 hold CMOS 00h..7Fh, two bytes a
 // word, low byte first, in a RAM the machine writes a byte at a time
 // (cmos_write) and reads while cmos_load is high (the word at cmos_load_pair
 // a clock later). Words 8..14 are the clock's registers 00h..0Dh, which change
@@ -72,7 +72,7 @@ module fes_computer_storage #(
     output wire [6:0]   disk_dirty_index,
     input  wire [15:0]  disk_dirty_word,
     // Persistence words
-    output reg  [127:0] machine_settings,
+    output wire [127:0] machine_settings,
     input  wire         cmos_write,
     input  wire [6:0]   cmos_byte_index,
     input  wire [7:0]   cmos_byte,
@@ -104,8 +104,14 @@ module fes_computer_storage #(
     localparam [31:0] MAX_SECTORS = `FES_COMPUTER_ATA_DISK_MAX_SECTORS;
     localparam [7:0] WORDS = 8'(`FES_COMPUTER_PC386_MACHINE_WORD_COUNT);
     localparam [15:0] SB_IRQ_MASK = 16'(`FES_COMPUTER_PC386_SB_IRQ_MASK);
-    localparam [127:0] DEFAULTS = {16'd0, 16'(`FES_COMPUTER_PC386_SB_DMA),
-        16'(`FES_COMPUTER_PC386_SB_IRQ_DEFAULT), 16'(`FES_COMPUTER_PC386_SB_BASE220), 64'd0};
+    // A valid settings record: {SB IRQ, SB base is 240h, word 3, word 2,
+    // frequency, preset}. Words 6 and 7 and every other bit are constants.
+    localparam [18:0] DEFAULTS = {3'(`FES_COMPUTER_PC386_SB_IRQ_DEFAULT), 16'd0};
+    function automatic [127:0] settings_words(input [18:0] held);
+        settings_words = {16'd0, 16'(`FES_COMPUTER_PC386_SB_DMA), 13'd0, held[18:16],
+                          held[15] ? 16'(`FES_COMPUTER_PC386_SB_BASE240) : 16'(`FES_COMPUTER_PC386_SB_BASE220),
+                          15'd0, held[14], 15'd0, held[13], 6'd0, held[12:3], 13'd0, held[2:0]};
+    endfunction
 
     // A deferred reply, and what it waits for.
     localparam [3:0] W_NONE = 4'd0, W_DRAIN = 4'd1, W_CLEAR = 4'd2, W_FENCE = 4'd3, W_DIRTY = 4'd4,
@@ -174,20 +180,20 @@ module fes_computer_storage #(
 
     reg snapshot, staging;
     reg [71:0] staged;
-    reg [127:0] staged_settings;
+    // The staged settings: each word's own check as it is written, and the
+    // bits kept of it. Commit needs every word written since Begin, so all
+    // eight checks are of this staging.
+    reg [18:0] settings_held, staged_held;
+    reg [7:0] staged_ok;
+    assign machine_settings = settings_words(settings_held);
     // M10K leaves undefined a read of the word being written: when the
     // machine writes the CMOS word Freeze's copy is reading, the copy starts
     // again, as it does when the machine takes the read port.
     reg copy_restart;
-    wire [15:0] w0 = staged_settings[15:0], w1 = staged_settings[31:16], w2 = staged_settings[47:32],
-                w3 = staged_settings[63:48], w4 = staged_settings[79:64], w5 = staged_settings[95:80],
-                w6 = staged_settings[111:96], w7 = staged_settings[127:112];
-    wire settings_valid =
-        w0 < 16'(`FES_COMPUTER_PC386_PRESET_COUNT) && w2 <= 16'd1 && w3 <= 16'd1 && w7 == 16'd0 &&
-        (w1 == 16'd0 || (w0 != 16'd0 && w1 >= 16'(`FES_COMPUTER_PC386_FREQUENCY_MIN) &&
-                         w1 <= 16'(`FES_COMPUTER_PC386_FREQUENCY_MAX))) &&
-        (w4 == 16'(`FES_COMPUTER_PC386_SB_BASE220) || w4 == 16'(`FES_COMPUTER_PC386_SB_BASE240)) &&
-        w5 < 16'd8 && SB_IRQ_MASK[w5[3:0]] && w6 == 16'(`FES_COMPUTER_PC386_SB_DMA);
+    wire frequency_ok = argument >= 16'(`FES_COMPUTER_PC386_FREQUENCY_MIN) &&
+                        argument <= 16'(`FES_COMPUTER_PC386_FREQUENCY_MAX);
+    // A frequency override needs a preset other than 0.
+    wire settings_valid = &staged_ok && (staged_held[12:3] == 10'd0 || staged_held[2:0] != 3'd0);
 
     // ---- Wall clock
     reg [1:0] clock_next;
@@ -210,9 +216,9 @@ module fes_computer_storage #(
         frozen_saved = 1'b0; disk_dirty = 1'b0; disk_error = 1'b0; disk_epoch = 16'd0;
         staged_count = 4'd0; staged_size_lo = 16'd0; staged_size_hi = 16'd0; staged_cylinders = 16'd0;
         staged_heads = 16'd0; staged_spt = 16'd0; staged_crc_lo = 16'd0; chs = 25'd0;
-        machine_settings = DEFAULTS; cmos_q = 16'd0;
+        settings_held = DEFAULTS; cmos_q = 16'd0;
         buffer_q = 16'd0; buffer_we = 1'b0; buffer_waddr = 7'd0; buffer_wdata = 16'd0;
-        snapshot = 1'b0; staging = 1'b0; staged = 72'd0; staged_settings = DEFAULTS; copy_restart = 1'b0;
+        snapshot = 1'b0; staging = 1'b0; staged = 72'd0; staged_held = DEFAULTS; staged_ok = 8'd0; copy_restart = 1'b0;
         clock_next = 2'd0; clock_year = 16'd0; clock_month_day = 16'd0; clock_hour_minute = 16'd0;
         wall_apply = 1'b0; wall_year = 16'd0; wall_month = 8'd0; wall_day = 8'd0; wall_hour = 8'd0;
         wall_minute = 8'd0; wall_second = 8'd0; wall_weekday = 8'd0;
@@ -298,7 +304,7 @@ module fes_computer_storage #(
                 // Staged words 8..71 into the CMOS words (cmos_we_copy), then
                 // the settings.
                 if (step == 7'd64) begin
-                    machine_settings <= staged_settings;
+                    settings_held <= staged_held;
                     staging <= 1'b0;
                     reply(1'b0, 16'd0);
                 end else step <= step + 7'd1;
@@ -479,7 +485,29 @@ module fes_computer_storage #(
                             buffer_waddr <= index[6:0];
                             buffer_wdata <= argument;
                             staged[index[6:0]] <= 1'b1;
-                            if (index < 8'd8) staged_settings[index[2:0] * 16 +: 16] <= argument;
+                            if (index < 8'd8) case (index[2:0])
+                                3'd0: begin
+                                    staged_held[2:0] <= argument[2:0];
+                                    staged_ok[0] <= argument < 16'(`FES_COMPUTER_PC386_PRESET_COUNT);
+                                end
+                                3'd1: begin
+                                    staged_held[12:3] <= argument[9:0];
+                                    staged_ok[1] <= argument == 16'd0 || frequency_ok;
+                                end
+                                3'd2: begin staged_held[13] <= argument[0]; staged_ok[2] <= argument <= 16'd1; end
+                                3'd3: begin staged_held[14] <= argument[0]; staged_ok[3] <= argument <= 16'd1; end
+                                3'd4: begin
+                                    staged_held[15] <= argument == 16'(`FES_COMPUTER_PC386_SB_BASE240);
+                                    staged_ok[4] <= argument == 16'(`FES_COMPUTER_PC386_SB_BASE220) ||
+                                                    argument == 16'(`FES_COMPUTER_PC386_SB_BASE240);
+                                end
+                                3'd5: begin
+                                    staged_held[18:16] <= argument[2:0];
+                                    staged_ok[5] <= argument < 16'd8 && SB_IRQ_MASK[argument[3:0]];
+                                end
+                                3'd6: staged_ok[6] <= argument == 16'(`FES_COMPUTER_PC386_SB_DMA);
+                                default: staged_ok[7] <= argument == 16'd0;
+                            endcase
                             reply(1'b0, 16'd0);
                         end
                     end

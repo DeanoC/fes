@@ -1877,7 +1877,7 @@
       "primary_toolchain": "quartus",
       "router": "No nextpnr route of the machine with its CPU; nextpnr builds of pc386 are parked (#1235). `scripts/synth_fes_pc386.py` packs the machine without the CPU and does not route.",
       "quartus": "Quartus (primary, policy). policy: Deano 2026-10-29. nextpnr builds are advisory, and a nextpnr miss is filed as a nextpnr issue, not a blocker. The registered producer, `cores/fes-pc386/tools/build_pc386_product.py`, seals the experimental package `fes.pc386`, the machine with `fes_i386_cpu`, with Quartus 17.0.2 from the pc386 lock's Yosys netlist.",
-      "features": "Media: the runtime writes an ATA disk image into the DDR window through the fes.computer 1.1 mailbox and `fes_computer_storage` while execution is held, with a commit CRC pass (`pc386_disk`); the floppy controller (`pc386_fdc`) serves drives A: and B: on IRQ 6 and DMA channel 2. Input: fes.keyboard.hid through the HID row model (`pc386_hid_keyboard` inside the 8042) to the PS/2 keyboard (set 2 with XLAT, typematic), and fes.mouse.relative to the PS/2 aux mouse. HDMI: 720p presenter and display plane. Audio: PC speaker, OPL2 and Sound Blaster. CPU: `fes_i386_cpu` with a speed governor that takes its preset, frequency and turbo from the `fes.pc386.machine` record. x87: since slice 2 (#1768) the 387's state, its interface to the CPU, the AT board's error path and the loads, stores and conversions are built inside `fes_i386_cpu`; its arithmetic is slices 3 to 5 and is not built. Mesh/Bluetooth: per-core unverified (host evdev and FogCast only).",
+      "features": "Media: the runtime writes an ATA disk image into the DDR window through the fes.computer 1.1 mailbox and `fes_computer_storage` while execution is held, with a commit CRC pass (`pc386_disk`); the floppy controller (`pc386_fdc`) serves drives A: and B: on IRQ 6 and DMA channel 2. Input: fes.keyboard.events' key presses and releases through `pc386_key_events` inside the 8042 to the PS/2 keyboard (set 2 with XLAT, typematic), and fes.mouse.relative to the PS/2 aux mouse. HDMI: 720p presenter and display plane. Audio: PC speaker, OPL2 and Sound Blaster. CPU: `fes_i386_cpu` with a speed governor that takes its preset, frequency and turbo from the `fes.pc386.machine` record. x87: since slice 2 (#1768) the 387's state, its interface to the CPU, the AT board's error path and the loads, stores and conversions are built inside `fes_i386_cpu`; its arithmetic is slices 3 to 5 and is not built. Mesh/Bluetooth: per-core unverified (host evdev and FogCast only).",
       "notes": "Phases M1-M5 are done. M5's experimental package `fes.pc386` (`build_pc386_product.py --with-lockstep`) puts `fes_i386_cpu` in the machine. Each kit result names its own artifact. On seal 254b2bf5 of merge 317310c81 (6 November, Kit B, `max`): a DOOM level played to its exit switch and on into E1M2, a Wolfenstein 3D level played through to floor 2, and Ultima VII Black Gate and Serpent Isle saves loaded after a relaunch. On seal 650bc477 of main 65ec1f22a (10 November, Kit B): FreeDOS with the kit's date and time, Wolfenstein 3D above 30 fps, Ultima VI's speaker pitch at 286-12 and the Black Gate save and load at 386DX-25 pass again; the Wolfenstein 3D playthrough was not rerun, and Serpent Isle's save and load passed in seven launches of eight, the eighth black throughout (#1494). That pitch pass is a regression comparison against the earlier kit run, not a reference: against the named 86Box 286-12 reference the effects play about 2.4 semitones flat, which fails (#1837). Windows for Workgroups 3.11 reaches Program Manager in 386 enhanced mode on build 6ef05309, and Linux 0.99.15, 1.2.13 and 2.0.0 reach a login and a root shell on build 9d784de2, each its own 12 November seal of main; Windows 3.11 is a standing check on each change's seal. DE10 tier 1 accepts the Ultima VI walking uncertainty (#1368, #1840), Ultima VII NPC pace (#1853, #1866), speaker pitch (#2013) and residual pin timing (#1494). Physical comparison follows in #2040. The registered product build in #1977 closed on its first seed with +0.479 ns worst setup slack and zero total negative slack. Timing health and endpoint coverage remain tracked in #1932.",
       "evidence": [
         "sources/misteross/cores/fes-pc386/README.md",
@@ -1931,6 +1931,53 @@
         "path": "sources/misteross/cores/fes-pc386/quartus.lock",
         "version": "17.0.2 Build 602"
       }
+    },
+    {
+      "id": "pcp5",
+      "label": "PCP5 (DE25 diagnostic)",
+      "tier": "bring-up",
+      "covers": [
+        "fes-pcp5"
+      ],
+      "paths": [],
+      "recipe": false,
+      "library_standing": null,
+      "in_bootstrap_image": false,
+      "oss_lock": null,
+      "board": "none",
+      "router": "DE25-Nano development source targeting Agilex 5.",
+      "quartus": "Quartus Pro 26.3 diagnostic fits measure the lean AT motherboard and the Pentium-class execution engine.",
+      "features": "Verilator exercises the U/V integer engine, x87, cache and AT devices. Single-precision floating-point stores and instruction-pair samples are checked against the Pentium-level Bochs reference.",
+      "notes": "The design has no registered package or library entry. A complete Quake timedemo on PCP5 hardware is pending. The measured 486DX control belongs to fes.pc386.",
+      "evidence": [
+        "sources/misteross/cores/fes-pcp5/README.md",
+        "sources/misteross/boards/de25nano/pcp5/README.md"
+      ],
+      "oss_note": "Agilex 5 uses Quartus Pro.",
+      "tier_role": "bring-up",
+      "family": null,
+      "variant": null,
+      "signals": {
+        "as_of": "2026-10-29",
+        "window_start": "2026-08-30",
+        "recent_cutoff": "2026-10-16",
+        "catalog_weight": "weak",
+        "last_rtl_change": null,
+        "last_rtl_sha": null,
+        "last_rtl_subject": null,
+        "last_host_change": null,
+        "last_host_sha": null,
+        "last_host_subject": null,
+        "last_hil_pass": null,
+        "hil_note": null,
+        "hil_scope": null,
+        "open_issues": [],
+        "media_gen": "diagnostic",
+        "image_role": "none",
+        "catalog_standing": null
+      },
+      "quality_tier": null,
+      "check_level": "full"
     },
     {
       "id": "i386",
@@ -2478,39 +2525,41 @@
       {
         "label": "ZX81 family",
         "cells": {
-          "fes.zx81": "sealed",
+          "fes.zx81": "kit-accepted",
           "fes.zx80": "kit-accepted",
           "fes.ts1000": "sealed",
           "fes.ts1500": "kit-accepted"
         },
         "packages": {
           "fes.zx81": {
-            "sha256": "c663984731e56e025dc01a0ad408716341287c13c5103e5320ae07b180e82de9",
-            "evidence": "docs/validation/2026-11-30-de25-zx81-family-hdmi-reseal/smoke-receipt-zx81.json"
+            "sha256": "496f2cde93edac478554bf38b1cd755a75bc2971145d69abbc7e7b51bb7bcdb8",
+            "evidence": "docs/validation/2026-12-05-de25-zx81-family-k12/smoke-receipt-zx81.json",
+            "acceptance": "docs/validation/2026-12-05-de25-zx81-family-k12/acceptance-receipt-zx81.json"
           },
           "fes.zx80": {
-            "sha256": "62149db3c8e3f697372e04dbb7edb3f4e9af0bf72f3169b6d4d1f4717bc7ee9c",
-            "evidence": "docs/validation/2026-12-01-de25-zx81-game-acceptance/smoke-receipt-zx80.json",
-            "acceptance": "docs/validation/2026-12-01-de25-zx81-game-acceptance/acceptance-receipt-zx80.json"
+            "sha256": "f406b30391c764d1e446922822297591fdd261431c8a5ef2ae4e3c0fdbc34aa5",
+            "evidence": "docs/validation/2026-12-05-de25-zx81-family-k12/smoke-receipt-zx80.json",
+            "acceptance": "docs/validation/2026-12-05-de25-zx81-family-k12/acceptance-receipt-zx80.json"
           },
           "fes.ts1000": {
-            "sha256": "93806b63b7f2fb9f8f1ed59f7ebc5ed81633e366df226b2ee4823b4308448ef7",
-            "evidence": "docs/validation/2026-11-30-de25-zx81-family-hdmi-reseal/smoke-receipt-ts1000.json"
+            "sha256": "45c2bba0805a175452c9b47101fd0d3206aec8d374985df0b78b178076db0763",
+            "evidence": "docs/validation/2026-12-05-de25-zx81-family-k12/smoke-receipt-ts1000.json"
           },
           "fes.ts1500": {
-            "sha256": "1518b65de76d4453ade8c8e82ced39134bfb865c31788221300a5f6bf6cdec6e",
-            "evidence": "docs/validation/2026-12-01-de25-zx81-game-acceptance/smoke-receipt-ts1500.json",
-            "acceptance": "docs/validation/2026-12-01-de25-zx81-game-acceptance/acceptance-receipt-ts1500.json"
+            "sha256": "14b71d74af42368e2bf7a50dc20d9c9452c07e6a71211a4df19551716ccaca9d",
+            "evidence": "docs/validation/2026-12-05-de25-zx81-family-k12/smoke-receipt-ts1500.json",
+            "acceptance": "docs/validation/2026-12-05-de25-zx81-family-k12/acceptance-receipt-ts1500.json"
           }
         },
         "issues": [
           2262,
           1568,
           1875,
-          2527
+          2527,
+          2659
         ],
-        "proven": "ZX80 and TS1500: the exact-main packages (sealed at `732fdf20`; no ZX81-family identity moved by main `80d394c2`; same RBF and BUILD_ID as the #2510 seal) passed smoke, conformance and the corpus on Kit D25 in claim K4 at main `80d394c2`: Z5 Quack! on the TS1500, two 800 s runs (about 738 s each outside the game's front end) with 59 games each, a new hiscore, GAME OVER and returns to the front end; Z6 on the ZX80, two runs of over 5 minutes with 19 and 18 sums, every response correct for the input received and the first two matching EightyOne, Stop, relaunch and LIST after reload; silent audio throughout, 60 fps cadence encodes during play, restore verified, no black frame in 210 stills and 7202 video frames (`docs/validation/2026-12-01-de25-zx81-game-acceptance/`). ZX81 and TS1000: exact-main (`ca42c480`) packages passed smoke and conformance on Kit D25 at main `13eff0c0`; the `732fdf20` packages with the same RBFs passed them again in K2, K3 and K4 (`docs/validation/2026-11-30-de25-zx81-family-hdmi-reseal/`, `docs/validation/2026-12-01-de25-zx81-game-acceptance/`). Earlier: MENU and ZX81 baseline promotion, F12 to the media selector (`docs/validation/2026-11-16-de25-kit-parity/`).",
-        "missing": "ZX81 and TS1000: corpus cases Z1–Z4 (1K Tetris, Slicer) are deferred on DE25 until the open-ROM fix for #2527 merges, then a reseal and a Z1–Z4 run (`docs/plans/zx81-game-corpus.md`). Zon X and 16K carts wait on expansions."
+        "proven": "the stock-RAM packages from #2610 (1 KiB ZX81 and ZX80, 2 KiB TS1000, 16 KiB TS1500; sealed at `b041c4ad`, same RBF and BUILD_ID as the #2610 reseal) in claim K12, 4–5 December 2026, run in short slices with the kit released between them (`docs/validation/2026-12-05-de25-zx81-family-k12/`). Smoke, conformance and restore pass on all four packages in each counted claim, except one TS1500 smoke `home_after_stop` black still in claim K12s7 (smoke passed in every other claim). ZX81: Z1 1K Tetris, two 335 s runs, 16 restarts after a loss and line clears in each; Z2 Slicer, 19 and 27 bar crossings reaching row 9, with a death on a bar in each. ZX80: Z6 Complex Maths… WITH DRAGONS!, runs of 304 s and 310 s with 17 sums each, right and wrong in turn; all 16 screen-checked sums judged correctly; the first two match EightyOne. TS1500: Z5 Quack!, two 805 s runs, 61 and 60 games, about 745 s each outside the front end, a new hiscore, GAME OVER and returns to the front end. Silent audio throughout; no black frame in 16800 cadence or 6600 in-play frames. Earlier: ZX80 and TS1500 corpus on the 16 KiB packages in K4 (`docs/validation/2026-12-01-de25-zx81-game-acceptance/`); MENU and ZX81 baseline promotion, F12 to the media selector (`docs/validation/2026-11-16-de25-kit-parity/`).",
+        "missing": "TS1000: corpus is inconclusive in K12. Z3 1K Tetris: r1 passes, r2 restarts after each loss but clears no line. Z4 Slicer: 1 of 3 runs crosses bars (8 crossings). The 2 KiB TS1000 drops typed keys (#2659); acceptance waits on that fix or two whole-objective Z3 and Z4 runs. TS1500: one smoke `home_after_stop` black still in K12s7 is open. Zon X and 16K carts wait on expansions."
       },
       {
         "label": "Spectrum family",

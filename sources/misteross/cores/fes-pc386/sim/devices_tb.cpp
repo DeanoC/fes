@@ -7,6 +7,7 @@
 //
 // Prints PASS <name> or FAIL <name>: <detail> per check; exits 1 on a failure.
 #include "Vpc386_at_core.h"
+#include "key_events_host.h"
 #include "verilated.h"
 
 #include <algorithm>
@@ -88,7 +89,34 @@ struct Bench {
         for (int n = 0; n < 4; ++n) clock();
     }
 
+    // The host of fes.keyboard.events takes a step every 64 clocks: an event
+    // in one clock, its answer from the next.
+    KeyEventsHost keys;
+    KeyEventsHost::Event key_event{};
+    bool key_sent = false, key_accepted = false;
+    uint16_t key_status() {
+        return uint16_t((top.key_event_status & 0x3f) | ((top.key_event_status >> 6) & 0x3f) << 8);
+    }
+    void key_step() {
+        if (key_sent) {
+            keys.finish(key_event, uint16_t((key_accepted ? KeyEventsHost::ACCEPTED : 0) |
+                                            (top.key_event_queued ? KeyEventsHost::QUEUED : 0) | key_status()));
+            key_sent = false;
+            top.key_event_valid = 0;
+        } else if (cycles % 64 == 0 && !top.reset) {
+            if (keys.next(key_event)) {
+                top.key_event_valid = 1;
+                top.key_event_code = key_event.code;
+                top.key_event_press = key_event.press;
+                top.eval();
+                key_accepted = top.key_event_accept;
+                key_sent = true;
+            } else if (!keys.unsettled.empty()) keys.counts(key_status());
+        }
+    }
+
     void clock() {
+        key_step();
         top.disk_rvalid = pending_read &&
                           (held_read_lba < 0 || pending_address / 64 != uint64_t(held_read_lba));
         if (top.disk_rvalid) {
@@ -174,13 +202,8 @@ struct Bench {
     }
     uint8_t cmos(uint8_t index) { out(0x70, index); return in(0x71); }
     void cmos_write(uint8_t index, uint8_t value) { out(0x70, index); out(0x71, value); }
-    // fes.keyboard.hid: usages 00h-7Fh are bits 0-127, the modifiers E0h-E7h
-    // bits 128-135.
-    void key(uint8_t usage, bool down) {
-        unsigned bit = usage >= 0xe0 ? 128u + (usage - 0xe0) : usage;
-        if (down) top.keyboard_rows[bit / 32] |= 1u << (bit % 32);
-        else top.keyboard_rows[bit / 32] &= ~(1u << (bit % 32));
-    }
+    // fes.keyboard.events: the host's keys, sent by clock().
+    void key(uint8_t usage, bool down) { keys.desired[usage] = down; }
     // Every byte the 8042 delivers until none has come for `quiet` clocks.
     std::vector<uint8_t> drain(uint64_t quiet = 300000) {
         std::vector<uint8_t> bytes;
@@ -517,13 +540,12 @@ void kbc(Bench &b) {
     b.key(0x04, false);
     b.drain();
 
-    // Translation and IRQ1, from the host keyboard model's rows: the change
-    // is taken 1 ms after the rows last changed.
+    // Translation and IRQ1, from the host's key events: a key reaches the
+    // guest as soon as the host has sent it.
     pic_init(b);
     b.out(0x21, 0xfd);
     uint64_t pressed_at = b.cycles;
     b.key(0x04, true);
-    bool early = b.wait([&] { return b.top.intr; }, 99000);
     bool raised = b.wait([&] { return b.top.intr; }, 300000);
     uint64_t make_at = b.cycles - pressed_at;
     uint8_t vector = raised ? b.inta() : 0;
@@ -532,8 +554,8 @@ void kbc(Bench &b) {
     b.key(0x04, false);
     b.wait([&] { return (b.in(0x64) & 1) != 0; }, 300000);
     uint8_t brk = b.in(0x60);
-    check("HID A (04h) arrives as set 1 1Eh on IRQ1 once the rows have settled for 1 ms, its break as 9Eh",
-          !early && raised && make_at < 110000 && vector == 0x09 && make == 0x1e && brk == 0x9e,
+    check("A (04h) arrives as set 1 1Eh on IRQ1 within the host's step, its break as 9Eh",
+          raised && make_at < 200 && vector == 0x09 && make == 0x1e && brk == 0x9e,
           hex(vector) + " " + hex(make) + " " + hex(brk) + " after " + std::to_string(make_at));
     b.out(0x21, 0xff);
 
@@ -656,7 +678,7 @@ void kbc(Bench &b) {
 
     // Keep A's make unread in the 8042 while it repeats, disable the keyboard
     // interface, release A, then resume it. Typematic must stop when that
-    // break is projected, or a later repeat will be delivered after it.
+    // release is accepted, or a later repeat will be delivered after it.
     b.key(0x04, true);
     bool unread_make = b.output_within(300000);
     b.run(55000000);
@@ -715,15 +737,16 @@ void kbc(Bench &b) {
     check("keyboard F2 identifies as AB 83, translated to AB 41", id[0] == 0xfa && id[1] == 0xab && id[2] == 0x41,
           hex(id[0]) + " " + hex(id[1]) + " " + hex(id[2]));
 
-    // Sixteen keys in one change: the 8042 holds the first make, the
-    // keyboard's FIFO the next 13, and the model waits with two. F2's
+    // Sixteen keys pressed together: the 8042 holds the first make, the
+    // keyboard's FIFO the next 13, and the last two wait, one accepted and one
+    // with the host. F2's
     // three-byte reply fills the FIFO, EE's echo waits for a free slot, and
     // the last two makes follow it; nothing is dropped. Set 1 makes of
     // usages 04h-13h (A to P).
     static const uint8_t SET1[16] = {0x1e, 0x30, 0x2e, 0x20, 0x12, 0x21, 0x22, 0x23,
                                      0x17, 0x24, 0x25, 0x26, 0x32, 0x31, 0x18, 0x19};
     for (uint8_t usage = 0x04; usage < 0x14; ++usage) b.key(usage, true);
-    b.run(300000);              // settled, scanned, and the FIFO full
+    b.run(300000);              // sent, and the FIFO full
     b.out(0x60, 0xf2);
     b.run(8);                   // the reply takes the last three slots
     b.out(0x60, 0xee);          // its echo waits while the FIFO is full
@@ -740,7 +763,7 @@ void kbc(Bench &b) {
     check("the sixteen breaks follow in usage order", all_broken, hex_bytes(breaks));
 
     // Leave a controller byte in OBF so the host key make stays in the
-    // keyboard FIFO. F5 clears it; the held key must be reconciled after F4.
+    // keyboard FIFO. F5 clears it; the host sends the held key again after F4.
     b.out(0x64, 0x20);
     b.run(100);
     b.key(0x04, true);

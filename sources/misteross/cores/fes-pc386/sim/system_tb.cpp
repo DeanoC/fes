@@ -23,8 +23,9 @@
 // It then follows the boot until the prompt. So that the boot writes the disk,
 // the bench's copy of the FreeDOS fixture runs MD C:\M5 in AUTOEXEC.BAT in
 // place of PATH C:\ (the same length, so the file's size stands). At the
-// prompt it types as the runtime sends a keyboard, KeyboardHid rows (each
-// key held 8 ms, 8 ms apart, Shift in the same change): ECHO M5:Kb!, whose
+// prompt it types as the runtime sends a keyboard, KeyboardEvent requests
+// from the host of key_events_host.h (each key held 8 ms, 8 ms apart, Shift
+// pressed with it): ECHO M5:Kb!, whose
 // output must be M5:Kb!, then INPUT, which runs the disk's INPUT.COM
 // (input_test.asm). Enter's break reaches the 8042 during INPUT.COM's INT 15h
 // C205h, which must still report MOUSE READY (#1330). Then it sends ten
@@ -64,7 +65,7 @@
 //   COUNTER <name>=<value> <cycle>           each change of an underflow or drop counter
 //   DEBUG <text>                             each line of debug-port text
 //   PROMPT <cycle>                           the prompt on the screen's last row
-//   TYPED <cycle> <text>                     a line typed through KeyboardHid
+//   TYPED <cycle> <text>                     a line typed through KeyboardEvent
 //   MOUSE <cycle> <dx> <dy> <buttons>        a MouseRelative packet sent
 //   SCREEN <row> |<80 characters>|           the text screen at the end, from VRAM
 //   STATUS <field>=<value> ...               the status words at the end
@@ -92,6 +93,7 @@
 //                  [--preset N] [--frequency N] [--turbo N] [--exercise-input 0|1]
 #include "Vpc386_system.h"
 #include "Vpc386_system___024root.h"
+#include "key_events_host.h"
 #include "pc386_ddr_model.h"
 
 #include <algorithm>
@@ -112,7 +114,7 @@ constexpr uint32_t IMAGE = 0x08000000u, CHUNK = 65536;
 constexpr double PIXEL_HZ = 74.25e6;
 // fes.computer 1.1 opcodes, errors and states (mister-packages fes_computer.yaml).
 enum : uint8_t {
-    OP_IDENTITY = 1, OP_EXECUTION = 2, OP_KEYBOARD_HID = 3, OP_MOUSE_RELATIVE = 11, OP_DISK_INFO = 16,
+    OP_IDENTITY = 1, OP_EXECUTION = 2, OP_KEYBOARD_EVENT = 33, OP_KEYBOARD_STATUS = 34, OP_MOUSE_RELATIVE = 11, OP_DISK_INFO = 16,
     OP_DISK_CONTROL = 17, OP_DISK_COMMIT = 22, OP_DISK_DIRTY = 23, OP_DATA_CONTROL = 24, OP_DATA_READ = 25,
     OP_DATA_WRITE = 26, OP_WALL_CLOCK = 28,
 };
@@ -215,7 +217,12 @@ public:
         sys_ps = 1e12 / clock_hz;
         limit = uint64_t(limit_seconds * clock_hz);
         geometry();
+#ifdef FES_PCP5_QUAKE
+        settings[4] = 0x220;  // Match the guest BLASTER setting.
+        quake_open();
+#else
         write_test();
+#endif
     }
 
     std::string run() {
@@ -230,6 +237,9 @@ public:
             while (reason.empty()) {
                 clock();
                 if (cycles % 16 == 0) watch();
+#ifdef FES_PCP5_QUAKE
+                if (reason.empty() && cycles >= quake_next) quake_poll();
+#endif
                 if (cycles > limit) reason = "limit";
             }
             if (reason == "prompt" && do_input_exercise) exercise_input();
@@ -251,13 +261,20 @@ public:
             std::printf("MAILBOX %s\n", error.what());
             reason = "mailbox";
         }
+#ifdef FES_PCP5_QUAKE
+        quake_sync();
+        quake_frontier();
+#endif
         report_raster();
         std::printf("END %s cycles=%llu seconds=%.3f\n", reason.c_str(), (unsigned long long)cycles,
                     double(cycles) / clock_hz);
-        return reason == "prompt" ? (checks_failed == 0 ? "prompt" : "checks-failed") : reason;
+        return checks_failed && (reason == "prompt" || reason == "quake-finished") ? "checks-failed" : reason;
     }
 
 private:
+#ifdef FES_PCP5_QUAKE
+#include "quake_system.inc"
+#endif
     // The machine's 720p video word, as machine_tb reads it: complete rasters,
     // and the last one written when FES_PC386_FRAME_OUT names a PPM.
     std::vector<uint32_t> raster = std::vector<uint32_t>(1280 * 720, 0), last_raster;
@@ -286,7 +303,9 @@ private:
         std::printf("FRAME rasters=%llu prompt_rasters=%lld final_rasters=%lld vs_edges=%llu de_edges=%llu nonblack=%llu\n",
                     (unsigned long long)rasters, prompt_rasters, final_rasters, (unsigned long long)video_vs_edges,
                     (unsigned long long)video_de_edges, (unsigned long long)lit);
-        const char *out = std::getenv("FES_PC386_FRAME_OUT");
+        save_raster(std::getenv("FES_PC386_FRAME_OUT"));
+    }
+    void save_raster(const char *out) {
         if (!out || last_raster.empty()) return;
         std::ofstream f(out, std::ios::binary);
         if (!f) throw std::runtime_error(std::string("cannot open the frame output ") + out);
@@ -326,7 +345,7 @@ private:
     uint64_t counters[5] = {};
     bool prompt_seen = false, toggle = false, booted = false, do_input_exercise = true;
     std::vector<std::string> debug_lines;
-    uint16_t rows[9] = {};
+    KeyEventsHost keys;
     // The status words before each clock's edge, by clock; the next record
     // to check, and the counts.
     std::vector<std::array<uint64_t, 6>> history = std::vector<std::array<uint64_t, 6>>(HISTORY);
@@ -396,6 +415,9 @@ private:
 #endif
         for (unsigned n = 0; n < 6; ++n) history[cycles % HISTORY][n] = status(n);
         probe_status();
+#ifdef FES_PCP5_QUAKE
+        quake_audio();
+#endif
         top.clk = 1;
         top.eval();
         hold_sync[1] = hold_sync[0];
@@ -457,11 +479,11 @@ private:
         }
         std::printf("IDENTITY %s\n", words.c_str());
         // Magic, transport 1.0, fes.computer 1.1, then the capability words:
-        // video, keyboard, audio, mouse, HPS DDR and session display; bits
-        // 16-19, plus 22 where floppy drives are fitted.
-        constexpr uint16_t high = FITTED_FLOPPIES ? 0x004f : 0x000f;
+        // video, audio, mouse, HPS DDR and session display; bits 16-19 and
+        // 24 (key events), plus 22 where floppy drives are fitted.
+        constexpr uint16_t high = FITTED_FLOPPIES ? 0x014f : 0x010f;
         if (w[0] != 0x4546 || w[1] != 0x3153 || w[2] != 1 || w[3] != 0 || w[4] != 4 || w[5] != 1 || w[6] != 1 ||
-            w[7] != 0x310b || w[16] != high)
+            w[7] != 0x3109 || w[16] != high)
             throw MailboxError("identity is not fes.computer 1.1 with the pc386 interfaces");
     }
 
@@ -589,33 +611,32 @@ private:
             clock();
             if (cycles % 16 == 0) {
                 watch();
-                if (reason != "prompt") return false;
+                if (!reason.empty() && reason != "prompt") return false;
                 if (done && cycles % 4096 == 0 && done()) return true;
             }
         }
         return !done;
     }
-    // A HID key's change, written as the runtime writes rows: every row that
-    // changed, in order.
-    void key_rows(uint8_t usage, bool shift, bool down) {
-        uint16_t next[9];
-        std::copy(rows, rows + 9, next);
-        unsigned bit = usage >= 0xe0 ? 128u + (usage - 0xe0) : usage;
-        auto set = [&](unsigned b) {
-            if (down) next[b / 16] |= uint16_t(1u << (b % 16));
-            else next[b / 16] &= uint16_t(~(1u << (b % 16)));
-        };
-        set(bit);
-        if (shift) set(128 + 1);                // left Shift
-        for (uint8_t row = 0; row < 9; ++row)
-            if (next[row] != rows[row]) exchange(OP_KEYBOARD_HID, row, next[row]);
-        std::copy(next, next + 9, rows);
+    // A key's change, sent as the runtime sends it: the host's steps, a
+    // millisecond apart, until the core has accepted the difference and every
+    // queued event is delivered or dropped.
+    bool key_change(uint8_t usage, bool shift, bool down) {
+        keys.desired[usage] = down;
+        if (shift) keys.desired[0xe1] = down;   // left Shift
+        for (int steps = 0; !keys.settled(); ++steps) {
+            if (steps == 200) {
+                reason = "keyboard";
+                return false;
+            }
+            keys.step([&](uint8_t code, bool press) { return exchange(OP_KEYBOARD_EVENT, code, press); },
+                      [&] { return exchange(OP_KEYBOARD_STATUS, 0, 0); });
+            if (!keys.settled() && !run_until(0.001)) return false;
+        }
+        return true;
     }
     bool tap(uint8_t usage, bool shift) {
-        key_rows(usage, shift, true);
-        if (!run_until(0.008)) return false;
-        key_rows(usage, shift, false);
-        return run_until(0.008);
+        return key_change(usage, shift, true) && run_until(0.008) && key_change(usage, shift, false) &&
+               run_until(0.008);
     }
     bool type(const std::string &text) {
         std::string shown = text;
@@ -1065,7 +1086,8 @@ int main(int argc, char **argv) {
     }
     try {
         Bench bench(read_file(disk), clock_hz, limit_seconds, prompt, seed, governor, do_input_exercise);
-        return bench.run() == "prompt" ? 0 : 1;
+        const auto result = bench.run();
+        return result == "prompt" || result == "quake-finished" ? 0 : 1;
     } catch (const std::exception &error) {
         std::fprintf(stderr, "system_tb: %s\n", error.what());
         return 1;
