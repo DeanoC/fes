@@ -93,10 +93,10 @@ quake-at-span quake-at-span16 quake-at-span16-flat: $(OUT)/at-span/Vat_span_prob
 	@printf '%s  %s\n' 7cdb244122cc607cc6f162524bfcac60f6d11d8ca2ff07473d6cd962311161fb "$(QUAKE_EXE)" | sha256sum -c -
 	$< "$(QUAKE_EXE)" $(patsubst quake-at-%,--%,$(filter quake-at-span16 quake-at-span16-flat,$@)) $(SPAN_REPLAY_FLAGS)
 
-$(OUT)/at-span/Vat_span_probe: $(PAGING_RTL) $(FP_SOURCES) $(RTL) $(addprefix rtl/pcp5_,divide.sv descriptor.sv gate32.sv task32.sv boot16.sv system_exec.sv ram.sv cached_exec.sv at_memory.sv at_cpu.sv) $(addprefix ../fes-pc386/rtl/pc386_,rate.sv hid_keyboard.sv kbc.sv sysctl.sv ram.sv io.sv ata.sv vga_scanout.sv vga.sv) sim/pcp5_boot_probe.sv sim/at_span_probe.sv sim/at_span_tb.cpp sim/span_fixture.h sim/span16_fixture.h Makefile
+$(OUT)/at-span/Vat_span_probe: $(PAGING_RTL) $(FP_SOURCES) $(RTL) $(addprefix rtl/pcp5_,divide.sv descriptor.sv gate32.sv task32.sv boot16.sv system_exec.sv ram.sv cached_exec.sv at_memory.sv at_cpu.sv) $(addprefix ../fes-pc386/rtl/pc386_,rate.sv kbc.sv sysctl.sv ram.sv io.sv ata.sv vga_scanout.sv vga.sv) sim/pcp5_boot_probe.sv sim/at_span_probe.sv sim/at_span_tb.cpp sim/span_fixture.h sim/span16_fixture.h Makefile
 	mkdir -p $(OUT)/at-span
 	$(VERILATOR) $(PCP5_RTL_FLAGS) --cc --exe --build -j $(JOBS) -O2 $(SPAN_PROBE_FLAGS) $(PCP5_SPAN_FLAGS) --top-module at_span_probe \
-	    --Mdir $(OUT)/at-span $(filter %.sv,$^) $(abspath sim/at_span_tb.cpp)
+	    -I../fes-common/generated --Mdir $(OUT)/at-span $(filter %.sv,$^) $(abspath sim/at_span_tb.cpp)
 
 .PHONY: page-walk
 page-walk: $(OUT)/page-walk/Vpage_walk_tb

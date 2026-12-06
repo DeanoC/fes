@@ -261,8 +261,9 @@ software bundle.
 
 `rows` is exactly nine integers 0..65535. Row 0 bits 0..3 (HID error usages)
 and row 8 bits 8..15 must be zero. The active generation must be a
-`fes.computer` package declaring required `fes.keyboard.hid` 1.0; otherwise the
-result is `unsupported_interface` (phase `compatibility`). The request is a
+`fes.computer` package declaring required `fes.keyboard.hid` 1.0 or
+`fes.keyboard.events` 1.0; otherwise the result is `unsupported_interface`
+(phase `compatibility`). The request is a
 complete snapshot. KeyboardHid (opcode 3) replaces a single row, so the driver
 sends ordinary-key releases, modifier releases, modifier presses, then ordinary
 key presses. It writes rows in ascending order within each phase and skips
@@ -279,6 +280,19 @@ millisecond. A slow multi-row handover can expose intermediate states, including
 when two physical usages map to the same machine key. This order reduces
 modifier/key inversions but does not turn the existing interface into an atomic
 one or guarantee arbitrarily short taps.
+
+For `fes.keyboard.events` the same snapshot is the keys that are down, and
+the driver sends key events instead of rows
+([key events](../../mister-packages/docs/computer-io.md#key-events)). It keeps
+the set the core has accepted and the queued events not yet delivered
+(`KeyboardEvents`). The request sends the difference, in the same order, until
+the core refuses an event. While part of the difference is refused or an
+event is undelivered, a runtime thread takes the later steps: one a
+millisecond, then one every ten once 32 have passed without settling. A step
+takes the hardware as any request does and is skipped while another request
+has it, so a request that arrives during a step is refused `busy` as it
+would be during any other. A core rejection, a missing acknowledgement or an
+impossible status word in a step is an input fault. Hold empties both sets.
 
 ### `set_controller`
 

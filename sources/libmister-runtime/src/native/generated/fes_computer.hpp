@@ -72,6 +72,8 @@ constexpr std::uint32_t FesComputerOpcodeDataRead = 0x19u;
 constexpr std::uint32_t FesComputerOpcodeDataWrite = 0x1au;
 constexpr std::uint32_t FesComputerOpcodeDataInfo = 0x1bu;
 constexpr std::uint32_t FesComputerOpcodeWallClock = 0x1cu;
+constexpr std::uint32_t FesComputerOpcodeKeyboardEvent = 0x21u;
+constexpr std::uint32_t FesComputerOpcodeKeyboardStatus = 0x22u;
 constexpr std::uint32_t FesComputerMouseButtonMask = 0x3u;
 constexpr std::uint32_t FesComputerMediaSnapshotInfoStride = 0x8u;
 constexpr std::uint32_t FesComputerMediaSnapshotFlagsField = 0x0u;
@@ -106,6 +108,14 @@ constexpr std::uint32_t FesComputerKeyboardRowMask = 0xffffu;
 constexpr std::uint32_t FesComputerKeyboardReservedRow0Mask = 0xfu;
 constexpr std::uint32_t FesComputerKeyboardModifierMask = 0xffu;
 constexpr std::uint32_t FesComputerKeyboardModifierFirstUsage = 0xe0u;
+constexpr std::uint32_t FesComputerKeyboardEventRelease = 0x0u;
+constexpr std::uint32_t FesComputerKeyboardEventPress = 0x1u;
+constexpr std::uint32_t FesComputerKeyboardStatusAcceptedMask = 0x8000u;
+constexpr std::uint32_t FesComputerKeyboardStatusQueuedMask = 0x4000u;
+constexpr std::uint32_t FesComputerKeyboardStatusDeliveredMask = 0x3fu;
+constexpr std::uint32_t FesComputerKeyboardStatusDroppedShift = 0x8u;
+constexpr std::uint32_t FesComputerKeyboardStatusDroppedMask = 0x3f00u;
+constexpr std::uint32_t FesComputerKeyboardStatusCountModulus = 0x40u;
 constexpr std::uint32_t FesComputerControllerPortCount = 0x2u;
 constexpr std::uint32_t FesComputerControllerButtonMask = 0xffu;
 constexpr std::uint32_t FesComputerMediaUnitCount = 0x8u;
@@ -373,6 +383,10 @@ constexpr const char* FesComputerInterfacePcxtMachineID = "fes.pcxt.machine";
 constexpr std::uint16_t FesComputerInterfacePcxtMachineMajor = 1u;
 constexpr std::uint16_t FesComputerInterfacePcxtMachineMinor = 0u;
 constexpr std::uint32_t FesComputerCapabilityPcxtMachine = 0x800000u;
+constexpr const char* FesComputerInterfaceKeyboardEventsID = "fes.keyboard.events";
+constexpr std::uint16_t FesComputerInterfaceKeyboardEventsMajor = 1u;
+constexpr std::uint16_t FesComputerInterfaceKeyboardEventsMinor = 0u;
+constexpr std::uint32_t FesComputerCapabilityKeyboardEvents = 0x1000000u;
 
 } // namespace generated
 } // namespace native

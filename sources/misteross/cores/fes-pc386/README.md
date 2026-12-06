@@ -18,8 +18,7 @@ Quartus 17.0.2.
 | [`rtl/pc386_io.sv`](rtl/pc386_io.sv) | I/O decoder: AT bus sizing and the `isa8`, `isa16` and `vga` timing classes |
 | [`rtl/pc386_pic.sv`](rtl/pc386_pic.sv) | Two [KF8259](../fes-common/vendor/kf8259/README.md) in cascade, the slave on master IR2 |
 | [`rtl/pc386_sysctl.sv`](rtl/pc386_sysctl.sv) | Ports 61h, 92h and 80h |
-| [`rtl/pc386_kbc.sv`](rtl/pc386_kbc.sv) | 8042, PS/2 keyboard and PS/2 aux mouse |
-| [`rtl/pc386_hid_keyboard.sv`](rtl/pc386_hid_keyboard.sv) | The host keyboard model: `fes.keyboard.hid` rows to set 2 makes and breaks, the 1 ms rule, typematic repeat |
+| [`rtl/pc386_kbc.sv`](rtl/pc386_kbc.sv) | 8042, PS/2 keyboard and PS/2 aux mouse; the host's keys (`pc386_key_events`): `fes.keyboard.events` presses and releases to set 2 makes and breaks, typematic repeat |
 | [`rtl/pc386_rtc.sv`](rtl/pc386_rtc.sv) | MC146818A clock with 128 bytes of CMOS and the configuration bytes |
 | [`rtl/pc386_ata.sv`](rtl/pc386_ata.sv) | ATA disk with a two-sector buffer on a 64-bit image port, the dirty map and the save fence |
 | [`rtl/pc386_rate.sv`](rtl/pc386_rate.sv) | Rational clock enable for every guest time base |
@@ -56,7 +55,8 @@ Quartus 17.0.2.
 | [`sim/ems_tb.cpp`](sim/ems_tb.cpp) | The EMS board alone on the port 2 model: directed cases, DMA cycles and a random run against a reference board (`benches` suite) |
 | [`sim/fesems.asm`](sim/fesems.asm) | FESEMS.SYS, the EMS board's LIM 4.0 driver ([EMS driver](#ems-driver)) |
 | [`sim/ems_test.asm`](sim/ems_test.asm) | EMSTEST.COM, the `ems` suite's check of the board and driver through INT 67h on boot menu entry 3 |
-| [`sim/keyboard_tb.cpp`](sim/keyboard_tb.cpp) | The host keyboard model alone: every usage, the order of a change, the 1 ms rule, typematic timing |
+| [`sim/keyboard_tb.cpp`](sim/keyboard_tb.cpp), [`sim/key_events_host.h`](sim/key_events_host.h) | The 8042 alone with the bench as the host of `fes.keyboard.events`: every usage, the order of a difference, refused and dropped events, typematic timing |
+| [`sim/key_port_tb.cpp`](sim/key_port_tb.cpp), [`sim/key_port_top.sv`](sim/key_port_top.sv) | The same through the GP mailbox: what it refuses, and the status word |
 | [`sim/hid_set2_reference.py`](sim/hid_set2_reference.py), [`sim/hid_set2_reference.h`](sim/hid_set2_reference.h) | The keyboard bench's expected bytes, derived from a Linux tree's HID and AT keyboard tables |
 | [`sim/input_test.asm`](sim/input_test.asm) | INPUT.COM, the system suite's keyboard and mouse exercise through INT 15h C2xx and INT 16h |
 | [`sim/audio_tb.cpp`](sim/audio_tb.cpp) | Directed checks of the DSP, the OPL2's AdLib port and the mixer, through the AT core |
@@ -304,7 +304,7 @@ as wires would; the machine top level will instantiate both.
   device" and logs one "IDE time out" while waiting for BSY after SRST.
 - **KF8259 INT.** The import holds INT once raised until it is acknowledged, so
   a request that is masked before INTA is taken as a spurious IR7.
-- **Keyboard input** is `fes.keyboard.hid`'s nine rows, through the
+- **Keyboard input** is `fes.keyboard.events`' presses and releases, through the
   [keyboard model](../../docs/pc386-machine-design.md#keyboard-model) inside
   the 8042; its deviations are recorded there. The aux mouse takes a packet
   once the machine is out of reset.
@@ -435,7 +435,7 @@ reports map, invalidate and revoke costs separately from the copy.
 ## M5 system
 
 `fes.pc386` is a format-2 `fes.computer` 1.1 development package: fixed 720p60
-video, the HID keyboard, 48 kHz audio, the relative mouse, HPS DDR, the
+video, the key-event keyboard, 48 kHz audio, the relative mouse, HPS DDR, the
 session-display plane, the ATA hard disk, the `fes.pc386.machine` record and
 the wall clock, with
 [`pc386_system`](rtl/pc386_system.sv) below the board shell.
@@ -519,7 +519,7 @@ with its error flag, the right one with DiskInfo polled until ready, and
 release. It follows the POST codes, debug text and status words, and reads
 the screen from VRAM. The CPU must reach the prompt alone, with no oracle
 behind it, and every underflow counter must stay at zero. At the prompt it
-types `echo M5:Kb!` through KeyboardHid rows and requires the echo, then runs
+types `echo M5:Kb!` through KeyboardEvent requests and requires the echo, then runs
 the disk's INPUT.COM ([`sim/input_test.asm`](sim/input_test.asm)): ten
 MouseRelative packets must reach its INT 15h C2xx handler as the host's exact
 sums (Y counted up) with two left and one right click, and Up, F1, Delete and

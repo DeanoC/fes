@@ -114,7 +114,8 @@ module pcp5_boot_probe #(
     pc386_kbc keyboard (
         .clk,.reset,.access(kbc && access),.write(device_write),.a2(device_port[2]),
         .wdata(device_wdata[7:0]),.rdata(kbc_data),.irq1(),.irq12(),.a20,.cpu_reset,
-        .keyboard_rows(144'd0),.mouse_valid(1'b0),.mouse_dx(8'd0),.mouse_dy(8'd0),
+        .key_event_valid(1'b0),.key_event_code(8'd0),.key_event_press(1'b0),
+        .key_event_accept(),.key_event_queued(),.key_event_status(),.mouse_valid(1'b0),.mouse_dx(8'd0),.mouse_dy(8'd0),
         .mouse_buttons(2'd0),.mouse_ready()
     );
     pcp5_at_cpu cpu (

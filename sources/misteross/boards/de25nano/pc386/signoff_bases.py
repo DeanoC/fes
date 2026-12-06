@@ -47,11 +47,11 @@ TABLE = 'boards/de25nano/pc386/signoff_bases.py'
 # Each fit checks its reported crossings against the same constraints and bases.
 SOURCES = {
     'cores/fes-common/rtl/i386/fes_i386_cpu.sv': '87c3eebf2a8c3f69abe29f936cd75c340afe71ab1c139c4028b90efd579a13ef',
-    'cores/fes-pc386/rtl/pc386_at_core.sv': '8a435a9ae29614a5ffa1a4b58b714006f28b1b7e1b333ce5c8b673131d76c35a',
+    'cores/fes-pc386/rtl/pc386_at_core.sv': '201ff571b0f3b4e737841f4c4d59e9cba39df85103f193b0b2e60a8c0e57d5cd',
     'cores/fes-pc386/rtl/pc386_presenter.sv': 'aed6df2bcb71cf1d975d5591d20d3c35258a25839743f088f9a29bc028a251b3',
     'cores/fes-pc386/rtl/pc386_vga_scanout.sv': 'e7600d87e8fb8fa024dbec60ad64f59f910b3ccd096228aa00fc9839a819bf1a',
     'cores/fes-pc386/rtl/pc386_snapshot.sv': '795254ffa671badf5c158abdc4b660461ad239683030546f4c5a9fd7bc5237c4',
-    'cores/fes-pc386/rtl/pc386_machine.sv': '349c7651b9acc59db9d5d8ed48c40fa4d985b3cf87d09651c44ea95147a09289',
+    'cores/fes-pc386/rtl/pc386_machine.sv': '2a1a6c65b9ac93fb5ef5bce3fcaa75443c9e6e0dc0bbc7356101b7850d7adf65',
     'cores/fes-pc386/rtl/pc386_io.sv': '85405a7a1fea16fbe0259fc9c4cbfecc830458dff6d4659a66281cf84fed5f0f',
     'cores/fes-pc386/rtl/pc386_audio.sv': '3e3d1f4f7e872b9c8e99356099ed110f7040928c32c5ba91a981276cc2a4993a',
     'boards/de25nano/pc386/fes_de25_hps_window_control.v':

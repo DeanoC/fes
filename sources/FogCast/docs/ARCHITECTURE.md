@@ -1817,7 +1817,7 @@ Native SDL3 UI
 
 The input tap endpoint accepts `session_id` from the current input status and
 one HID keyboard press `event` only for an active session with a negotiated
-`fes.keyboard.hid` 1.0 interface. Native gamepad and legacy matrix sessions
+`fes.keyboard.hid` 1.0 or `fes.keyboard.events` 1.0 interface. Native gamepad and legacy matrix sessions
 are rejected instead of silently dropping or remapping physical keys. It
 also accepts an optional `modifiers` bitmask, where bits 0..7 denote HID
 usages `0xe0..0xe7`. A nonzero mask requires a non-modifier key. The target
@@ -1985,8 +1985,8 @@ an attached play session is live (`ForwardsPlayHID`), USB keyboard events go to
 `POST /api/v1/session/input/event` instead of the sofa focus graph and do not
 steal browse or ZX81/session affinity; pointer browse stays off that session.
 Escape stays in play after returning from a room, while Backspace remains session-stop chrome. Letter `s` stays a core key.
-A `fes.computer` session with `fes.keyboard.hid` 1.0 (`CoreKeyboardHID`)
-is the exception: `HandlePlayHIDScancode` forwards every SDL scancode that is a
+A `fes.computer` session with `fes.keyboard.hid` 1.0 or
+`fes.keyboard.events` 1.0 (`CoreKeyboardHID`) is the exception: `HandlePlayHIDScancode` forwards every SDL scancode that is a
 HID Keyboard/Keypad usage, including Esc, Backspace and `/`, with no chrome
 keys; Stop stays on the session chrome and the controller Select+Start chord.
 A `fes.keyboard` core maps those keys onto the ZX81 matrix. For exact
@@ -3833,7 +3833,11 @@ general keyboard/mouse support. Shared controller ports are described below.
 ### Keyboard HID for home computers
 
 An active `fes.computer` 1.0 or 1.1 generation with `fes.keyboard.hid` 1.0
-takes USB HID key state, not a machine-shaped matrix. Clients send physical keys as keyboard
+or `fes.keyboard.events` 1.0 takes USB HID key state, not a machine-shaped
+matrix. A core declares one of the two, and pc386 declares
+`fes.keyboard.events`. FogCast treats them alike (`KeyboardHIDCapable`): the
+path below, up to and including `set_keyboard_hid`, is the same for both, and
+what differs is inside libmister-runtime (see the end of this section). Clients send physical keys as keyboard
 events whose code is `0x1000 + usage` (`internal/hidkeys`; usages 0x04..0x7f and
 the modifiers 0xe0..0xe7): tenfoot uses
 SDL scancodes, and the kit maps evdev `KEY_*`. There is no per-core character
@@ -3881,6 +3885,17 @@ Source release posts the remaining holds; lease expiry, core replacement
 and Stop neutralize best-effort, and the runtime itself neutralizes on Hold and
 Stop. Controller frames of the same session still use `set_controller` ports 0/1
 with `keypad:0`.
+
+For a `fes.keyboard.events` generation the nine rows of `set_keyboard_hid` are
+the keys that are down, and the runtime does not write them to the core. It
+keeps them as the desired key set and its keyboard thread sends the core one
+`KeyboardEvent` (key press or release) per changed key until the keys the core
+has accepted match. A core that refuses an event (scanning off, a command reply
+in progress) is retried, and an event the guest's keyboard clear dropped is
+sent again. So `set_keyboard_hid` succeeding means the runtime holds the state,
+not that the guest has read the keys, which is the same "admitted, not
+consumed" rule as above. mister-packages `docs/computer-io.md` ("Key events")
+is the contract.
 
 ### Shared controller ports
 
@@ -4008,7 +4023,8 @@ Installed-core inventory uses a separate root-only HTTP socket at
 setup readiness. The host library remains authoritative for game launch
 readiness; inventory does not itself launch or stop a core. The rooms engine
 can list installed cores through the injected `kit.cores` client. A listed
-core names `keyboard` when its package requires `fes.keyboard.hid`, or plain
+core names `keyboard` when its package requires `fes.keyboard.hid` or
+`fes.keyboard.events`, or plain
 `fes.keyboard` 1.0 with `fes.video.session-display` 1.0 and no cartridge ROM.
 Master System, SG-1000 and earlier ColecoVision reuse that matrix as a
 joystick, so it is not a keyboard requirement.

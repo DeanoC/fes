@@ -48,9 +48,10 @@
 // equal one of them exactly. --frames writes the capture and the 720p frame. --until-debug ends the run when a debug line
 // contains the text.
 // --type-at types the --type text at that simulated time instead of at the
-// prompt (for a program that runs as the shell). Keys are fes.keyboard.hid
-// rows on the machine's keyboard_rows, a shifted character's Shift in the
-// same change: each --type character is held --key-gap (default 0.03 s) and
+// prompt (for a program that runs as the shell). Keys are fes.keyboard.events
+// events on the machine's key_event ports, sent by the host of
+// key_events_host.h, a shifted character's Shift pressed with it: each --type
+// character is held --key-gap (default 0.03 s) and
 // released for as long; each --keys character is held 0.2 s and released for
 // 0.1 s. In both, <up>, <down>, <left>, <right>, <f1>, <del> and <home> name
 // keys. --mouse sends one fes.mouse.relative packet at that time (dy
@@ -176,6 +177,7 @@
 #include "pc386_ddr_model.h"
 #include "pc386_presenter_model.h"
 #include "smc_stale.h"
+#include "key_events_host.h"
 #include "verilated.h"
 #include "cpu_profile_layout.h"
 #include "cpu_profile.h"
@@ -331,17 +333,12 @@ std::vector<std::pair<uint8_t, bool>> taps(const std::string &text) {
     return result;
 }
 
-// One change of the keyboard rows, held for `hold` clocks before the next.
+// One change of the host's keys, held for `hold` clocks before the next.
 struct KeyChange {
     uint8_t usage;
     bool shift, down;
     uint64_t hold;
 };
-void set_key(VlWide<5> &rows, uint8_t usage, bool down) {
-    unsigned bit = usage >= 0xe0 ? 128u + (usage - 0xe0) : usage;
-    if (down) rows[bit / 32] |= 1u << (bit % 32);
-    else rows[bit / 32] &= ~(1u << (bit % 32));
-}
 
 pc386::PortSignals port1(Vpc386_machine &top) {
     return {&top.p1_address, &top.p1_burstcount, &top.p1_read, &top.p1_write, &top.p1_writedata,
@@ -580,7 +577,32 @@ public:
         last_vs = vs;
     }
 
+    // The host of fes.keyboard.events takes a step every 64 clocks: an event
+    // in one clock, its answer from the next.
+    KeyEventsHost keys;
+    KeyEventsHost::Event key_event{};
+    bool key_sent = false, key_accepted = false;
+    void key_step() {
+        const uint16_t status = uint16_t((top.key_event_status & 0x3f) | ((top.key_event_status >> 6) & 0x3f) << 8);
+        if (key_sent) {
+            keys.finish(key_event, uint16_t((key_accepted ? KeyEventsHost::ACCEPTED : 0) |
+                                            (top.key_event_queued ? KeyEventsHost::QUEUED : 0) | status));
+            key_sent = false;
+            top.key_event_valid = 0;
+        } else if (cycles % 64 == 0 && !top.reset) {
+            if (keys.next(key_event)) {
+                top.key_event_valid = 1;
+                top.key_event_code = key_event.code;
+                top.key_event_press = key_event.press;
+                top.eval();
+                key_accepted = top.key_event_accept;
+                key_sent = true;
+            } else if (!keys.unsettled.empty()) keys.counts(status);
+        }
+    }
+
     void clock() {
+        key_step();
         // Inputs for this edge, from the outputs after the previous one.
         top.disk_rvalid = pending_read;
         if (pending_read) top.disk_rdata = word64(pending_read_address);
@@ -2096,11 +2118,11 @@ int main(int argc, char **argv) {
                 ++scheduled;
             }
 
-            // Keyboard: the next change of the rows once the last has been held.
+            // Keyboard: the next change of the keys once the last has been held.
             if (keys.size() && machine.cycles >= next_key) {
                 const KeyChange &change = keys.front();
-                set_key(machine.top.keyboard_rows, change.usage, change.down);
-                if (change.shift) set_key(machine.top.keyboard_rows, 0xe1, change.down);
+                machine.keys.desired[change.usage] = change.down;
+                if (change.shift) machine.keys.desired[0xe1] = change.down;
                 next_key = machine.cycles + change.hold;
                 keys.pop_front();
                 if (typing && keys.empty()) { keys_base = machine.cycles; typing = false; }

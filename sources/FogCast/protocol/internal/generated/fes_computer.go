@@ -64,6 +64,8 @@ const (
 	FesComputerOpcodeDataWrite                          uint32 = 0x1a
 	FesComputerOpcodeDataInfo                           uint32 = 0x1b
 	FesComputerOpcodeWallClock                          uint32 = 0x1c
+	FesComputerOpcodeKeyboardEvent                      uint32 = 0x21
+	FesComputerOpcodeKeyboardStatus                     uint32 = 0x22
 	FesComputerMouseButtonMask                          uint32 = 0x3
 	FesComputerMediaSnapshotInfoStride                  uint32 = 0x8
 	FesComputerMediaSnapshotFlagsField                  uint32 = 0x0
@@ -98,6 +100,14 @@ const (
 	FesComputerKeyboardReservedRow0Mask                 uint32 = 0xf
 	FesComputerKeyboardModifierMask                     uint32 = 0xff
 	FesComputerKeyboardModifierFirstUsage               uint32 = 0xe0
+	FesComputerKeyboardEventRelease                     uint32 = 0x0
+	FesComputerKeyboardEventPress                       uint32 = 0x1
+	FesComputerKeyboardStatusAcceptedMask               uint32 = 0x8000
+	FesComputerKeyboardStatusQueuedMask                 uint32 = 0x4000
+	FesComputerKeyboardStatusDeliveredMask              uint32 = 0x3f
+	FesComputerKeyboardStatusDroppedShift               uint32 = 0x8
+	FesComputerKeyboardStatusDroppedMask                uint32 = 0x3f00
+	FesComputerKeyboardStatusCountModulus               uint32 = 0x40
 	FesComputerControllerPortCount                      uint32 = 0x2
 	FesComputerControllerButtonMask                     uint32 = 0xff
 	FesComputerMediaUnitCount                           uint32 = 0x8
@@ -365,4 +375,8 @@ const (
 	FesComputerInterfacePcxtMachineMajor                uint16 = 1
 	FesComputerInterfacePcxtMachineMinor                uint16 = 0
 	FesComputerCapabilityPcxtMachine                    uint32 = 0x800000
+	FesComputerInterfaceKeyboardEventsID                       = "fes.keyboard.events"
+	FesComputerInterfaceKeyboardEventsMajor             uint16 = 1
+	FesComputerInterfaceKeyboardEventsMinor             uint16 = 0
+	FesComputerCapabilityKeyboardEvents                 uint32 = 0x1000000
 )

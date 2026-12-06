@@ -277,7 +277,6 @@ AT_RTL = (
     CORE / 'rtl/pc386_io.sv',
     CORE / 'rtl/pc386_pic.sv',
     CORE / 'rtl/pc386_sysctl.sv',
-    CORE / 'rtl/pc386_hid_keyboard.sv',
     CORE / 'rtl/pc386_kbc.sv',
     CORE / 'rtl/pc386_rtc.sv',
     CORE / 'rtl/pc386_ram.sv',
@@ -1455,9 +1454,10 @@ def run_cpu_profile(args, linked: list[Path]) -> dict:
     return {'run': run, 'window': window, 'failures': failures}
 
 
-def run_bench(args, name: str, top: str, rtl: tuple[Path, ...], testbench: Path) -> dict:
+def run_bench(args, name: str, top: str, rtl: tuple[Path, ...], testbench: Path,
+              parameters: dict[str, int] | None = None) -> dict:
     """A PASS/FAIL bench without the oracle."""
-    binary = verilate(args.verilator, name, top, rtl, testbench, [], args.jobs)
+    binary = verilate(args.verilator, name, top, rtl, testbench, [], args.jobs, parameters)
     result = subprocess.run([str(binary)], cwd=OUTPUT / name, capture_output=True, text=True)
     (OUTPUT / name / f'{name}.log').write_text(result.stdout + result.stderr)
     checks = [line for line in result.stdout.splitlines() if line.startswith(('PASS', 'FAIL'))]
@@ -2028,11 +2028,16 @@ def run_devices(args) -> dict:
     failures = [line for line in checks if line.startswith('FAIL')]
     if result.returncode and not failures:
         failures.append(f'devices_tb exited {result.returncode}: {result.stderr.strip()}')
-    # The host keyboard model alone, against the Linux-derived set 2 reference.
-    keyboard = run_bench(args, 'keyboard', 'pc386_hid_keyboard', (CORE / 'rtl/pc386_hid_keyboard.sv',),
-                         CORE / 'sim/keyboard_tb.cpp')
-    return {'checks': checks + keyboard['checks'], 'failures': failures + keyboard['failures'],
-            'exit': result.returncode}
+    # The 8042 alone with the bench as fes.keyboard.events' host, against the
+    # Linux-derived set 2 reference.
+    keyboard = run_bench(args, 'keyboard', 'pc386_kbc', (CORE / 'rtl/pc386_rate.sv', CORE / 'rtl/pc386_kbc.sv'),
+                         CORE / 'sim/keyboard_tb.cpp', {'US_N': 1, 'US_D': 10})
+    # The same through the GP mailbox: what it refuses, and the status word.
+    key_port = run_bench(args, 'key-port', 'key_port_top',
+                         (COMMON / 'rtl/fes_computer_mailbox.v', CORE / 'rtl/pc386_rate.sv', CORE / 'rtl/pc386_kbc.sv',
+                          CORE / 'sim/key_port_top.sv'), CORE / 'sim/key_port_tb.cpp')
+    return {'checks': checks + keyboard['checks'] + key_port['checks'],
+            'failures': failures + keyboard['failures'] + key_port['failures'], 'exit': result.returncode}
 
 
 def run_checks(command: list[str], cwd: Path, log: Path) -> tuple[list[str], list[str], str]:
