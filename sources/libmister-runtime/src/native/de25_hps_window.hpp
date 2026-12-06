@@ -43,6 +43,9 @@ public:
  virtual bool Available()=0;
  virtual Error Allocate(int* window)=0;
  virtual Error Info(int window,De25WindowGrant*)=0;
+ virtual Error DuplicateForCapture(int,int*) {
+  return {ErrorCode::unsupported_target,"DE25 capture window unavailable","capture"};
+ }
  virtual Error Grant(int window,std::uint64_t offset,std::uint64_t bytes,int* range)=0;
  virtual Error Map(int range,std::size_t bytes,void** mapping)=0;
  virtual void Unmap(void* mapping,std::size_t bytes)=0;
@@ -73,6 +76,9 @@ public:
  // Reads the kernel's report; a latched fault is returned as an
  // error naming the ports and the reason, and poisons the window.
  Error Check();
+ // Duplicates the checked owner descriptor for the trusted reader's mapping
+ // setup only. The reader closes it before accepting a network connection.
+ Error DuplicateForCapture(int* fd);
  // Every range must have been revoked and closed first.
  Error Release();
  // After execution hold is acknowledged, wait for this grant's ports to
@@ -152,6 +158,7 @@ public:
  bool Available() override;
  Error Allocate(int* window) override;
  Error Info(int window,De25WindowGrant*) override;
+ Error DuplicateForCapture(int window,int* fd) override;
  Error Grant(int window,std::uint64_t offset,std::uint64_t bytes,int* range) override;
  Error Map(int range,std::size_t bytes,void** mapping) override;
  void Unmap(void* mapping,std::size_t bytes) override;

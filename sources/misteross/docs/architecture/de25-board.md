@@ -354,6 +354,32 @@ it does not change the physical-DDR, firmware or package-admission boundaries.
 
 ## DE25-Nano board diagnostic
 
+The standalone [SH-4 diagnostic](../../cores/fes-common/rtl/sh4/README.md)
+uses a registered, little-endian memory interface. Its 8 KiB M20K instruction
+cache overlaps fetch with execution. The 16 KiB M20K operand cache supports
+write-through and copy-back modes. The pipelined MMU uses a 64-entry UTLB
+and four-entry ITLB. Exception vectors and the RTE delay slot let the guest
+populate the TLB and retry faulting accesses. The SH7091 wrapper adds
+interrupt arbitration, timers, RTC, bus-state and DMA registers, and bus
+ownership for CPU and DMA traffic. The DE25 virtual-pin diagnostic uses
+a 2 KiB unified M20K memory. The combined build selects the external-memory
+interface and attaches the Holly frame renderer.
+
+The [Dreamcast Holly tile diagnostic](../../cores/fes-common/rtl/holly/README.md)
+uses M20K for a 32×32 tile with color and reciprocal depth. The rasterizer
+uses DSP products to set up edge and depth planes, and walks the tile with
+incremental coverage and depth. The combined diagnostic takes TA words
+from channel-2 and Sort-DMA and stores opaque and textured translucent
+triangles in M20K. Its texture cache shares the external PVR port with
+CPU/DMA traffic and 640×480 RGB565 framebuffer writes. The frame-complete
+interrupt follows the last accepted write.
+The simulator supplies ROM, RAM and an 8 MiB shared VRAM pool. The
+[DE25 Dreamcast VRAM diagnostic](../../boards/de25nano/dreamcast/README.md)
+maps the same 8 MiB window to FPGA-side LPDDR4 bank B. SH-4 and DMA traffic,
+the texture cache and framebuffer writeback use the same 256-bit AXI adapter.
+Both Dreamcast apertures resolve to the interleaved physical layout. AXI
+functional simulation exercises this adapter with independent stalls.
+
 The standard DE25 pc386 build has separate 486SX and 486DX models. The SX
 disables x87; only the DX registers the derived `fes_i486dx_x87` source and
 enables it in the machine. Its production derivation selects a four-entry
@@ -364,6 +390,24 @@ queue for the single executor. Stores, synchronization and operations needing
 precise exception handling drain older work. This integrated stack queue is
 part of the 486DX lane and is separate from the standalone arithmetic backend
 described below.
+
+Both models' board builds select `response-fifo-memory-blocks-v1`
+(`RESPONSE_FIFO_STORAGE` in `boards/de25nano/pc386/build.py`; the other DE25
+machine boards do not). Platform Designer generates two FIFOs on the memory
+path with register storage: the F2SDRAM adapter's AXI agent holds each pending
+write's command packet (16 entries, with a 16-entry read FIFO beside it), and
+the agent in front of `fes_mem_cdc` holds one entry per pending read (193).
+After generation and the shared FIFO reset derivation, `machine/board.py` sets
+`USE_MEMORY_BLOCKS` on those two instances' parameter lists and changes nothing
+else, so the compiled project differs from Platform Designer's output in those
+two interconnect files. It refuses any other FIFO shape, keeps the generated
+files in `combined/hps/response-fifo-originals/`, records both digests of each
+in `combined/hps/response-fifo-storage.json`, and re-derives and compares the
+project's files before and after the compile; `generation.json` carries the
+same receipt. Depth, ports and latency are unchanged.
+`boards/de25nano/machine/response_fifo_sim.py` simulates a generated project's
+FIFO in both storages. That is host simulation and gives no hardware
+acceptance.
 
 The standalone [DE25 x87 arithmetic backend](../../boards/de25nano/x87/README.md)
 accepts decoded 80-bit add/subtract/multiply/compare requests at one per clock,
@@ -408,7 +452,8 @@ register path and allocated display RTL. Its diagnostic ROM/internal16K model
 checks real CPU writes and retained RAM across kernel-only display publication,
 drain, new grant bases and sequence restart. It reuses the allocated frame bench;
 `--bench all` includes it. These simulations do not qualify a package. The
-canonical `boards/de25nano/producers/build_zx81_package.py` selects the internal-16K board,
+canonical `boards/de25nano/producers/build_zx81_package.py` selects each model's stock internal
+RAM (1 KiB ZX81 and ZX80, 2 KiB TS1000, 16 KiB TS1500),
 and the explicit runtime profile uses the shared computer driver. The
 [dated native evidence](../../../../docs/validation/2026-11-04-de25-standard-zx81/README.md#native-lost-process-recovery)
 identifies its exact older sealed core; a rebuild with the new reset export

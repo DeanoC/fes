@@ -415,8 +415,11 @@ std::string row_text(Machine &m, int row) {
 // sets it, so no row may be drawn before the line runs. The code then
 // checks FRAMES counted one frame sync, and runs on through MEMBOT, SPARE2
 // and SPARE1/DF_SZ: bytes the Sinclair ROM leaves alone from LOAD to USR.
-// It shows OK and stops; any of those bytes rewritten, or another frame,
-// and it hangs or crashes before that.
+// In MEMBOT it copies "NK" to the display with the block move at $0A6E, as
+// 1K Tetris copies a new best score, and turns the N at the HL it returns
+// (the destination) into O. It shows OK and stops; any of those bytes
+// rewritten, another frame, or a different $0A6E, and it shows something
+// else, hangs or crashes before that.
 std::vector<uint8_t> sysvar_code_image() {
     constexpr uint16_t display = kProgram;            // collapsed: NL, " ", " ", NL, 23 NL
     constexpr uint16_t eline = display + 27;
@@ -439,10 +442,14 @@ std::vector<uint8_t> sysvar_code_image() {
                  0xfe, 0x4f,                            // CP $4F: one sync since LOAD
                  0x20, 0xfe,                            // JR NZ,$
                  0xc3, 0x5d, 0x40});                    // JP MEMBOT
-    put(0x405d, {0x2a, 0x0c, 0x40,                      // MEMBOT: LD HL,(D_FILE)
-                 0x23, 0x36, 0x34,                      // INC HL; LD (HL),"O"
-                 0x23, 0x36, 0x30,                      // INC HL; LD (HL),"K"
-                 0xc3, 0x7b, 0x40});                    // JP SPARE2
+    put(0x405d, {0xed, 0x5b, 0x0c, 0x40,                // MEMBOT: LD DE,(D_FILE)
+                 0x13,                                  // INC DE
+                 0x21, 0x6f, 0x40,                      // LD HL,$406F ("NK" below)
+                 0x01, 0x02, 0x00,                      // LD BC,2
+                 0xcd, 0x6e, 0x0a,                      // CALL $0A6E
+                 0x34,                                  // INC (HL): N -> O
+                 0xc3, 0x7b, 0x40,                      // JP SPARE2
+                 0x33, 0x30});                          // $406F: "N", "K"
     put(0x407b, {0x18, 0xa4});                          // SPARE2: JR SPARE1
     put(display, {0x76, 0x00, 0x00, 0x76});
     for (uint16_t a = display + 4; a != eline; ++a) put(a, {0x76});
@@ -458,7 +465,7 @@ void test_sysvar_code_autostart(Machine &m) {
                   << std::dec << '\n';
     require(row_text(m, 0) == "OK",
             "a program running code from its system variables did not autostart intact");
-    std::cout << "LOAD autostarts code kept in VERSN, PRBUFF, MEMBOT, SPARE2 and SPARE1\n";
+    std::cout << "LOAD autostarts code kept in VERSN, PRBUFF, MEMBOT, SPARE2 and SPARE1; $0A6E copies\n";
 }
 
 void test_low_memory_report(Machine &m) {

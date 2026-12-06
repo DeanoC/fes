@@ -274,14 +274,16 @@ func TestRealProgrammingRegistriesCoexist(t *testing.T) {
 #include "de25_nano.hpp"
 using namespace mister::native::generated;
 static_assert(kDe10NanoProgrammingProfilePairCount == 13, "DE10 profile rows");
-static_assert(kDe25NanoProgrammingProfilePairCount == 4, "DE25 BRAM, MENU, standard and gated static computer rows");
+static_assert(kDe25NanoProgrammingProfilePairCount == 5, "DE25 BRAM, MENU, Dreamcast, standard and gated static computer rows");
 static_assert(kDe25NanoProgrammingProfilePairs[0].major == 1, "ABI major");
 static_assert(!kDe25NanoProgrammingProfilePairs[0].diagnostic_only, "described core pair");
 static_assert(kDe25NanoProgrammingProfilePairs[1].major == 1, "MENU ABI major");
 static_assert(!kDe25NanoProgrammingProfilePairs[1].diagnostic_only, "described MENU pair");
-static_assert(!kDe25NanoProgrammingProfilePairs[2].diagnostic_only, "standard computer pair");
-static_assert(kDe25NanoProgrammingProfilePairs[3].major == 1, "static computer ABI major");
-static_assert(!kDe25NanoProgrammingProfilePairs[3].diagnostic_only, "static computer pair; runtime feature gate owns enablement");
+static_assert(kDe25NanoProgrammingProfilePairs[2].major == 1, "Dreamcast ABI major");
+static_assert(!kDe25NanoProgrammingProfilePairs[2].diagnostic_only, "explicit Dreamcast WIP pair");
+static_assert(!kDe25NanoProgrammingProfilePairs[3].diagnostic_only, "standard computer pair");
+static_assert(kDe25NanoProgrammingProfilePairs[4].major == 1, "static computer ABI major");
+static_assert(!kDe25NanoProgrammingProfilePairs[4].diagnostic_only, "static computer pair; runtime feature gate owns enablement");
 `
 	if err := os.WriteFile(filepath.Join(dir, "test.cpp"), []byte(source), 0600); err != nil {
 		t.Fatal(err)

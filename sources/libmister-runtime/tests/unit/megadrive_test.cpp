@@ -53,6 +53,10 @@ public:
 			direction = 2;
 			sector = 0;
 		}
+		if (words == std::vector<std::uint16_t>{0x1c, 1}) {
+			direction = 1;
+			sector = 0;
+		}
 		if (words[0] == 0x16) {
 			assert(response && sector < ram.size() / (narrow_backup ? 512 : 256));
 			*response = {std::uint16_t(0x8000 | direction), 0, std::uint16_t(sector + (sector == wrong_lba_sector)), 0};
@@ -346,6 +350,101 @@ void TestGbaFlash()
 	assert(wire.sector == 256 && read == backup);
 }
 
+void TestGbaFlashRtc()
+{
+	using Words = std::vector<std::uint16_t>;
+	class RtcClock final : public Clock {
+	public:
+		std::time_t seconds = 0x6932c8e5;
+		int year_since_1900 = 126;
+		std::uint64_t NowMs() const override { return 0; }
+		bool WallTime(std::time_t* now, std::tm* local) const override {
+			*now = seconds;
+			local->tm_year = year_since_1900;
+			local->tm_mon = 11;
+			local->tm_mday = 5;
+			local->tm_wday = 6;
+			local->tm_hour = 19;
+			local->tm_min = 31;
+			local->tm_sec = 17;
+			return true;
+		}
+	} clock;
+	Wire wire;
+	wire.core_name = "GBA;";
+	wire.ram.resize(kGbaFlashRtcBytes / 2);
+	MisterCartridgeDriver driver(wire, MisterCartridge::gba, &clock);
+	assert(driver.Identify({}, 100).error.ok());
+	wire.requests.clear();
+	std::vector<std::uint8_t> rom(kGbaFlashRomBytes);
+	std::copy_n("BPEE", 4, rom.begin() + 0xac);
+	rom[0xb2] = 0x96;
+	rom[0xbd] = 0xe7;
+	for (unsigned i = 0xa0; i < 0xbd; ++i) rom[0xbd] -= rom[i];
+	std::copy_n("FLASH1M_V103", 12, rom.begin() + 0x300);
+	std::copy_n("SIIRTC_V001", 11, rom.begin() + 0x400);
+	assert(GbaBackupSize(rom) == kGbaFlashRtcBytes);
+	const auto stage = [] { return Error{}; };
+	std::vector<std::uint8_t> backup(kGbaFlashBytes, 0xff);
+	assert(!driver.LoadGba(rom, stage, &backup, 100).ok());
+	backup.resize(kGbaFlashRtcBytes, 0xff);
+	backup[0] = 7;
+	assert(!driver.LoadGba(rom, stage, &backup, 100).ok());
+	assert(wire.requests.empty());
+	backup[0] = 0xff;
+	clock.seconds = 5;
+	clock.year_since_1900 = 70;
+	const auto unsynced_fresh_clock = driver.LoadGba(rom, stage, &backup, 100);
+	assert(unsynced_fresh_clock.code == ErrorCode::io_failed &&
+		unsynced_fresh_clock.message == "GBA RTC needs a synchronized kit wall clock");
+	assert(wire.requests.empty());
+	clock.seconds = 0x6932c8e5;
+	clock.year_since_1900 = 126;
+	assert(driver.LoadGba(rom, stage, &backup, 100).ok());
+	assert(wire.requests[5] == Words({0x24, 0xc8e5, 0x6932}));
+	assert(wire.requests[6] == Words({0x1d, 512, 2, 0, 0}));
+	assert(wire.requests[8][0] == 0x1e && (wire.requests[8][1] & 0x1001) == 0x1001);
+	assert(wire.sector == 257);
+	const Words rtc = {0x5254, 0x5897, 0x42e6, 0x949a, 0xcb23, 0x1a4};
+	assert(std::equal(rtc.begin(), rtc.end(), wire.ram.begin() + kGbaFlashBytes / 2));
+	wire.ram[100] = 0x4321;
+	std::vector<std::uint8_t> read;
+	assert(driver.ReadBackup(&read, 100).ok() && wire.sector == 257);
+	assert(HasGbaRtcFooter(read) && read[200] == 0x21);
+	wire.ram[kGbaFlashBytes / 2] = 0;
+	auto verified = read;
+	assert(!driver.ReadBackup(&read, 100).ok() && read == verified);
+
+	driver.BeginSession();
+	assert(driver.Identify({}, 100).error.ok());
+	wire.requests.clear();
+	clock.seconds = 5;
+	clock.year_since_1900 = 70;
+	const auto unsynced_saved_clock = driver.LoadGba(rom, stage, &read, 100);
+	assert(unsynced_saved_clock.code == ErrorCode::io_failed &&
+		unsynced_saved_clock.message == "GBA RTC needs a synchronized kit wall clock");
+	assert(wire.requests.empty());
+
+	driver.BeginSession();
+	assert(driver.Identify({}, 100).error.ok());
+	wire.requests.clear();
+	clock.year_since_1900 = 126;
+	clock.seconds = 0x6932c8e5;
+	clock.seconds += 300;
+	assert(driver.LoadGba(rom, stage, &read, 100).ok());
+	assert(wire.requests[5] == Words({0x24, 0xca11, 0x6932}));
+	assert(std::equal(rtc.begin(), rtc.end(), wire.ram.begin() + kGbaFlashBytes / 2));
+	assert(wire.ram[100] == 0x4321);
+
+	driver.BeginSession();
+	assert(driver.Identify({}, 100).error.ok());
+	wire.requests.clear();
+	wire.fail_command = 0x24;
+	assert(!driver.LoadGba(rom, stage, &read, 100).ok());
+	assert(wire.requests.back() == Words({0x24, 0xca11, 0x6932}));
+	assert(!driver.ReadBackup(&read, 100).ok());
+}
+
 void TestGbaEeprom()
 {
 	using Words = std::vector<std::uint16_t>;
@@ -584,6 +683,7 @@ int main()
 	TestGbaDdrDownload();
 	TestGbaSram();
 	TestGbaFlash();
+	TestGbaFlashRtc();
 	TestGbaEeprom();
 	Wire wire;
 	MisterCartridgeDriver driver(wire, MisterCartridge::megadrive);

@@ -60,7 +60,10 @@ Atari ST is still the only optional recipe (`FES_SKIP_OPTIONAL_CORES`). That fla
 | `cores/pong` simulation | Reference | — | — | — | [cores](../sources/misteross/docs/cores.md) |
 | PC/XT (FreeDOS) | Current | Quartus | Quartus | disk, keys, HDMI | [README](../sources/misteross/cores/fes-pcxt/README.md) |
 | pc386 | Bring-up | Quartus | Quartus | disk, keys, mouse, HDMI | [README](../sources/misteross/cores/fes-pc386/README.md) |
+| PCP5 (DE25 diagnostic) | Bring-up | — | — | U/V, x87, AT sim | [README](../sources/misteross/cores/fes-pcp5/README.md) |
 | `fes_i386_cpu` | Shared | — | — | — | [design](../sources/misteross/docs/i386-cpu-design.md) |
+| SH-4 / SH7091 | Shared | — | — | — | [README](../sources/misteross/cores/fes-common/rtl/sh4/README.md) |
+| Dreamcast Holly | Shared | — | — | — | [README](../sources/misteross/cores/fes-common/rtl/holly/README.md) |
 | `fes_z80_nmos` / `fes_z80_fast` | Shared | — | — | — | [README](../sources/misteross/cores/fes-common/rtl/z80/README.md) |
 | `cpu6502` | Shared | — | — | — | [README](../sources/misteross/cores/fes-common/rtl/cpu6502/README.md) |
 | `fx68k` | Shared | — | — | — | [README](../sources/misteross/cores/fes-common/rtl/fx68k/README.md) |
@@ -91,14 +94,14 @@ A cell is sealed only when its exact package SHA-256 is recorded with an in-repo
 
 | Machine | DE25 state | Issues |
 | --- | --- | --- |
-| ZX81 family | sealed: `fes.zx81`, `fes.ts1000`; kit-accepted: `fes.zx80`, `fes.ts1500` | #2262, #1568, #1875, #2527 |
+| ZX81 family | sealed: `fes.ts1000`; kit-accepted: `fes.zx81`, `fes.zx80`, `fes.ts1500` | #2262, #1568, #1875, #2527, #2659 |
 | Spectrum family | builds: `fes.spectrum`, `fes.spectrum128`, `fes.spectrum-plus3`, `fes.pentagon` | #2042, #2262 |
 | Atari ST | kit-accepted: `fes.atari-st` | #2042 |
 | C64 | builds: `fes.c64` | #2262 |
 | PC/XT | kit-accepted: `fes.pcxt-dos` | #2182 |
 | pc386 | kit-accepted: `fes.pc386` | #2029, #2245 |
 
-- **ZX81 family.** Proven on Kit D25: ZX80 and TS1500: the exact-main packages (sealed at `732fdf20`; no ZX81-family identity moved by main `80d394c2`; same RBF and BUILD_ID as the #2510 seal) passed smoke, conformance and the corpus on Kit D25 in claim K4 at main `80d394c2`: Z5 Quack! on the TS1500, two 800 s runs (about 738 s each outside the game's front end) with 59 games each, a new hiscore, GAME OVER and returns to the front end; Z6 on the ZX80, two runs of over 5 minutes with 19 and 18 sums, every response correct for the input received and the first two matching EightyOne, Stop, relaunch and LIST after reload; silent audio throughout, 60 fps cadence encodes during play, restore verified, no black frame in 210 stills and 7202 video frames (`docs/validation/2026-12-01-de25-zx81-game-acceptance/`). ZX81 and TS1000: exact-main (`ca42c480`) packages passed smoke and conformance on Kit D25 at main `13eff0c0`; the `732fdf20` packages with the same RBFs passed them again in K2, K3 and K4 (`docs/validation/2026-11-30-de25-zx81-family-hdmi-reseal/`, `docs/validation/2026-12-01-de25-zx81-game-acceptance/`). Earlier: MENU and ZX81 baseline promotion, F12 to the media selector (`docs/validation/2026-11-16-de25-kit-parity/`). Missing for tier 1: ZX81 and TS1000: corpus cases Z1–Z4 (1K Tetris, Slicer) are deferred on DE25 until the open-ROM fix for #2527 merges, then a reseal and a Z1–Z4 run (`docs/plans/zx81-game-corpus.md`). Zon X and 16K carts wait on expansions.
+- **ZX81 family.** Proven on Kit D25: the stock-RAM packages from #2610 (1 KiB ZX81 and ZX80, 2 KiB TS1000, 16 KiB TS1500; sealed at `b041c4ad`, same RBF and BUILD_ID as the #2610 reseal) in claim K12, 4–5 December 2026, run in short slices with the kit released between them (`docs/validation/2026-12-05-de25-zx81-family-k12/`). Smoke, conformance and restore pass on all four packages in each counted claim, except one TS1500 smoke `home_after_stop` black still in claim K12s7 (smoke passed in every other claim). ZX81: Z1 1K Tetris, two 335 s runs, 16 restarts after a loss and line clears in each; Z2 Slicer, 19 and 27 bar crossings reaching row 9, with a death on a bar in each. ZX80: Z6 Complex Maths… WITH DRAGONS!, runs of 304 s and 310 s with 17 sums each, right and wrong in turn; all 16 screen-checked sums judged correctly; the first two match EightyOne. TS1500: Z5 Quack!, two 805 s runs, 61 and 60 games, about 745 s each outside the front end, a new hiscore, GAME OVER and returns to the front end. Silent audio throughout; no black frame in 16800 cadence or 6600 in-play frames. Earlier: ZX80 and TS1500 corpus on the 16 KiB packages in K4 (`docs/validation/2026-12-01-de25-zx81-game-acceptance/`); MENU and ZX81 baseline promotion, F12 to the media selector (`docs/validation/2026-11-16-de25-kit-parity/`). Missing for tier 1: TS1000: corpus is inconclusive in K12. Z3 1K Tetris: r1 passes, r2 restarts after each loss but clears no line. Z4 Slicer: 1 of 3 runs crosses bars (8 crossings). The 2 KiB TS1000 drops typed keys (#2659); acceptance waits on that fix or two whole-objective Z3 and Z4 runs. TS1500: one smoke `home_after_stop` black still in K12s7 is open. Zon X and 16K carts wait on expansions.
 - **Spectrum family.** Proven on Kit D25: 48K and 128K exact-head HILQ smoke 9/9 with the screens checked (#2042); +2A/+3 `.dsk` and Pentagon `.trd` boots with restore verified (#2046). Missing for tier 1: keyboard input on the +3 and Pentagon; the Pentagon ROM in the HILQ firmware table; tape and snapshot media on the board; the audio-clock review; conformance; the Fuse corpus.
 - **Atari ST.** Proven on Kit D25: exact-main (`3f0965af`) Quartus Pro 26.3 `520st` package (`f3f45ca2...`, `.fcore` SHA-256 `f276c797...`) passed the lifecycle smoke and conformance on Kit D25 in two claims, and the DE10 Hatari corpus: Xenon, Gomoku with the mouse, The Lurking Horror disk save (the saved disk equals Hatari's on the same keystrokes except one directory time byte) and the Terramex disk swap, each restore verified, with no black frame during play (#2453) (`docs/validation/2026-11-30-de25-atari-st-reacceptance/`). Missing for tier 1: a long board SDRAM run, which waits on F6; the audio-clock review (F5).
 - **C64.** Proven on Kit D25: HDMI frame and D64 mount (#2234). Missing for tier 1: typed keyboard input; conformance; the corpus from `docs/validation/2026-11-07-c64-game-acceptance/`; the audio-clock review.
@@ -137,9 +140,9 @@ The levels never lower a gate on work being done to a core: a netlist that is no
 - **Tier 2 pending:** `fes.coleco`, `fes.sms`, `fes.sg1000`, `fes.apple2`
 - **Outside the ladder:** `fes.pong`, `fes.ramtest`, `fes.riscv`
 
-- **Full checks:** `fes.menu`, splash / idle, `fes.zx81`, `fes.zx80`, `fes.ts1000`, `fes.ts1500`, `fes.c64`, C64 early NTSC, C64 PAL-N, C64C PAL, C64C NTSC, `fes.spectrum`, `fes.spectrum128`, `fes.spectrum-plus3`, `fes.pentagon`, `fes.atari-st`, `fes.pcxt-dos`, `fes.pc386`
+- **Full checks:** `fes.menu`, splash / idle, `fes.zx81`, `fes.zx80`, `fes.ts1000`, `fes.ts1500`, `fes.c64`, C64 early NTSC, C64 PAL-N, C64C PAL, C64C NTSC, `fes.spectrum`, `fes.spectrum128`, `fes.spectrum-plus3`, `fes.pentagon`, `fes.atari-st`, `fes.pcxt-dos`, `fes.pc386`, PCP5 (DE25 diagnostic)
 - **Reduced checks:** `fes.pong`, `fes.ramtest`, `fes.coleco`, `fes.sms`, `fes.sg1000`, `fes.apple2`, `fes.riscv`
-- **Via consumer checks:** `fes_i386_cpu`, `fes_z80_nmos` / `fes_z80_fast`, `cpu6502`, `fx68k`, TV80, `fes_sdram`
+- **Via consumer checks:** `fes_i386_cpu`, SH-4 / SH7091, Dreamcast Holly, `fes_z80_nmos` / `fes_z80_fast`, `cpu6502`, `fx68k`, TV80, `fes_sdram`
 - **None checks:** C64 NTSC, Atari STE, `cores/pong` simulation
 
 ## Open

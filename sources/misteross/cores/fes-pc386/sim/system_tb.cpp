@@ -217,7 +217,12 @@ public:
         sys_ps = 1e12 / clock_hz;
         limit = uint64_t(limit_seconds * clock_hz);
         geometry();
+#ifdef FES_PCP5_QUAKE
+        settings[4] = 0x220;  // Match the guest BLASTER setting.
+        quake_open();
+#else
         write_test();
+#endif
     }
 
     std::string run() {
@@ -232,6 +237,9 @@ public:
             while (reason.empty()) {
                 clock();
                 if (cycles % 16 == 0) watch();
+#ifdef FES_PCP5_QUAKE
+                if (reason.empty() && cycles >= quake_next) quake_poll();
+#endif
                 if (cycles > limit) reason = "limit";
             }
             if (reason == "prompt" && do_input_exercise) exercise_input();
@@ -253,13 +261,20 @@ public:
             std::printf("MAILBOX %s\n", error.what());
             reason = "mailbox";
         }
+#ifdef FES_PCP5_QUAKE
+        quake_sync();
+        quake_frontier();
+#endif
         report_raster();
         std::printf("END %s cycles=%llu seconds=%.3f\n", reason.c_str(), (unsigned long long)cycles,
                     double(cycles) / clock_hz);
-        return reason == "prompt" ? (checks_failed == 0 ? "prompt" : "checks-failed") : reason;
+        return checks_failed && (reason == "prompt" || reason == "quake-finished") ? "checks-failed" : reason;
     }
 
 private:
+#ifdef FES_PCP5_QUAKE
+#include "quake_system.inc"
+#endif
     // The machine's 720p video word, as machine_tb reads it: complete rasters,
     // and the last one written when FES_PC386_FRAME_OUT names a PPM.
     std::vector<uint32_t> raster = std::vector<uint32_t>(1280 * 720, 0), last_raster;
@@ -288,7 +303,9 @@ private:
         std::printf("FRAME rasters=%llu prompt_rasters=%lld final_rasters=%lld vs_edges=%llu de_edges=%llu nonblack=%llu\n",
                     (unsigned long long)rasters, prompt_rasters, final_rasters, (unsigned long long)video_vs_edges,
                     (unsigned long long)video_de_edges, (unsigned long long)lit);
-        const char *out = std::getenv("FES_PC386_FRAME_OUT");
+        save_raster(std::getenv("FES_PC386_FRAME_OUT"));
+    }
+    void save_raster(const char *out) {
         if (!out || last_raster.empty()) return;
         std::ofstream f(out, std::ios::binary);
         if (!f) throw std::runtime_error(std::string("cannot open the frame output ") + out);
@@ -398,6 +415,9 @@ private:
 #endif
         for (unsigned n = 0; n < 6; ++n) history[cycles % HISTORY][n] = status(n);
         probe_status();
+#ifdef FES_PCP5_QUAKE
+        quake_audio();
+#endif
         top.clk = 1;
         top.eval();
         hold_sync[1] = hold_sync[0];
@@ -591,7 +611,7 @@ private:
             clock();
             if (cycles % 16 == 0) {
                 watch();
-                if (reason != "prompt") return false;
+                if (!reason.empty() && reason != "prompt") return false;
                 if (done && cycles % 4096 == 0 && done()) return true;
             }
         }
@@ -1066,7 +1086,8 @@ int main(int argc, char **argv) {
     }
     try {
         Bench bench(read_file(disk), clock_hz, limit_seconds, prompt, seed, governor, do_input_exercise);
-        return bench.run() == "prompt" ? 0 : 1;
+        const auto result = bench.run();
+        return result == "prompt" || result == "quake-finished" ? 0 : 1;
     } catch (const std::exception &error) {
         std::fprintf(stderr, "system_tb: %s\n", error.what());
         return 1;

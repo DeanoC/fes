@@ -103,7 +103,10 @@ class SimulationProcessTest(unittest.TestCase):
 signal.signal(signal.SIGTERM, signal.SIG_IGN)
 child=os.fork()
 if child:
-    open(sys.argv[1], 'w').write(str(os.getpid())+' '+str(child))
+    temporary = sys.argv[1] + '.tmp'
+    with open(temporary, 'w') as output:
+        output.write(f'{os.getpid()} {child}')
+    os.replace(temporary, sys.argv[1])
 while True:
     time.sleep(0.1)
 '''

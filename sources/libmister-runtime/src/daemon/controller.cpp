@@ -92,6 +92,9 @@ std::string Controller::Handle(const std::string& line, Deferred& deferred)
 		if (result.ok())
 			media_data = &media;
 		break;
+	case Operation::load_dreamcast_core:
+		result = runtime_.LoadDreamcastCore(request.package_path, request.package_id, request.dreamcast);
+		break;
 	case Operation::load_core:
 		result = runtime_.LoadCore(request.package_path, request.package_id,
 			request.has_initial_media ? &request.initial_media : nullptr);
@@ -216,6 +219,9 @@ std::string Controller::Handle(const std::string& line, Deferred& deferred)
 	case Operation::load_development_rbf:
 		result = runtime_.LoadContainedDevelopmentRBF(request.rbf);
 		EmitFifoConsume("load_development_rbf", result.ok());
+		break;
+	case Operation::stop_dreamcast:
+		result = runtime_.StopDreamcast();
 		break;
 	case Operation::stop:
 		result = runtime_.Stop();

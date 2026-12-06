@@ -42,6 +42,18 @@ CDC = ['From', 'To', 'From Clock', 'To Clock', 'Reason', 'Waived']
 TENSION = ['Register Name', 'Register Location', 'Number of Endpoints', 'Endpoint Centroid',
            'Average Distance of Endpoints to Centroid', 'Total Distance of Endpoints to Centroid (Tension)',
            'Waived']
+FLP = ['Physical RAM Location', 'Physical RAM Usage Bits', 'Physical RAM Usage Percentage',
+       'Logical RAM Name', 'Waived']
+F2SDRAM_WRITE_RSP_FIFO = (
+    'soc_inst|mm_interconnect_0|subsys_hps_f2sdram_adapter_axi4_sub_agent|write_rsp_fifo|'
+    'my_altera_avalon_sc_fifo_wr|infer_mem_rtl_0|auto_generated|altera_syncram_impl1|ALTERA_SYNCRAM')
+MEM_CDC_RSP_FIFO = (
+    'soc_inst|subsys_periph|mm_interconnect_1|fes_mem_cdc_s0_agent_rsp_fifo|infer_mem_rtl_0|'
+    'auto_generated|altera_syncram_impl1|ALTERA_SYNCRAM')
+SCANOUT_RAM = (
+    'soc_inst|subsys_periph|fes_scanout|fes_scanout|system|'
+    'audio_opl2_opl2_control_operators_ws_mem_genblk1_mem_bank_regs_ram_rtl_0|'
+    'auto_generated|altera_syncram_impl1|ALTERA_SYNCRAM')
 
 
 def cdc(source, sink, launch=MACHINE, latch=PIXEL):
@@ -50,6 +62,79 @@ def cdc(source, sink, launch=MACHINE, latch=PIXEL):
 
 def sdc_text():
     return '\n'.join({line for basis in TABLE.BASES for line in basis['sdc']}) + '\n'
+
+
+def generated_response_fifos(output):
+    project = output / 'combined/hps/project'
+    files = {
+        'qsys_top/altera_mm_interconnect_fixture/synth/qsys_fixture.v': (
+            'module fixture ();\n'
+            'qsys_top_axi_slave_ni #(\n'
+            '  .ST_DATA_W (294),\n'
+            '  .WRITE_ACCEPTANCE_CAPABILITY (16),\n'
+            '  .READ_ACCEPTANCE_CAPABILITY (16),\n'
+            '  .USE_MEMORY_BLOCKS (0),\n'
+            '  .SYNC_RESET (1)\n'
+            ') subsys_hps_f2sdram_adapter_axi4_sub_agent ();\n'
+            'endmodule\n'),
+        'peripheral_subsys/peripheral_subsys/altera_mm_interconnect_fixture/synth/peripheral_fixture.v': (
+            'module fixture ();\n'
+            'sc_fifo #(\n'
+            '  .SYMBOLS_PER_BEAT (1),\n'
+            '  .BITS_PER_SYMBOL (274),\n'
+            '  .FIFO_DEPTH (193),\n'
+            '  .USE_PACKETS (1),\n'
+            '  .EMPTY_LATENCY (1),\n'
+            '  .USE_MEMORY_BLOCKS (0),\n'
+            '  .USE_STORE_FORWARD (0),\n'
+            '  .SYNC_RESET (1)\n'
+            ') fes_mem_cdc_s0_agent_rsp_fifo ();\n'
+            'endmodule\n'),
+    }
+    files.update({
+        'qsys_top/altera_merlin_axi_slave_ni_19135/synth/'
+        'qsys_top_altera_merlin_axi_slave_ni_19135_4abusly.sv': (
+            'module qsys_top_altera_merlin_axi_slave_ni_19135_4abusly #(\n'
+            '    parameter EMPTY_LATENCY = 1\n'
+            ') ();\n'
+            'generate\n'
+            '   if (ENABLE_OOO == 0) begin\n'
+            '    //altera_avalon_sc_fifo #(\n'
+            '    qsys_top_altera_merlin_axi_slave_ni_altera_avalon_sc_fifo_19135_sn7i57q #(\n'
+            '        .SYMBOLS_PER_BEAT    (1),\n'
+            '        .BITS_PER_SYMBOL     (ST_DATA_W + 1),\n'
+            '        .FIFO_DEPTH          (WRITE_ACCEPTANCE_CAPABILITY),\n'
+            '        .CHANNEL_WIDTH       (0),\n'
+            '        .ERROR_WIDTH         (0),\n'
+            '        .USE_PACKETS         (0),\n'
+            '        .USE_FILL_LEVEL      (0),\n'
+            '        .EMPTY_LATENCY       (EMPTY_LATENCY),\n'
+            '        .USE_MEMORY_BLOCKS   (USE_MEMORY_BLOCKS),\n'
+            '        .USE_STORE_FORWARD   (0),\n'
+            '        .USE_ALMOST_FULL_IF  (0),\n'
+            '        .USE_ALMOST_EMPTY_IF (0),\n'
+            '        .MEM_TYPE            ("AUTO"),\n'
+            '        .SYNC_RESET          (SYNC_RESET)\n'
+            '    ) write_rsp_fifo (\n'
+            '        .clk               (aclk),\n'
+            '        .reset             (areset),\n'
+            '        .in_data           (write_rsp_fifo_indata),\n'
+            '        .in_valid          (write_rsp_fifo_invalid),\n'
+            '        .in_ready          (write_rsp_fifo_inready),\n'
+            '        .out_data          (write_rsp_fifo_outdata),\n'
+            '        .out_valid         (write_rsp_fifo_outvalid),\n'
+            '        .out_ready         (write_rsp_fifo_outready)\n'
+            '    );\n'
+            '   end\n'
+            'endgenerate\n'
+            'endmodule\n')
+    })
+    for name, text in files.items():
+        path = project / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+    generation = output / 'combined/hps/generation.json'
+    generation.write_text(json.dumps({'fixture': True}))
 
 
 class PerRuleCoverageTests(unittest.TestCase):
@@ -139,6 +224,9 @@ class RegisteredTensionTests(unittest.TestCase):
                 payload.write_bytes(b'fixture payload')
                 return payload
 
+            def generate_fixture(_, generated, *args):
+                generated_response_fifos(generated)
+
             def timing_fixture(*_, **__):
                 mf.review(report_path.read_text(), '', TABLE.BASES)
                 return {'package_timing_admission': not compile_only}
@@ -161,7 +249,8 @@ class RegisteredTensionTests(unittest.TestCase):
                 mock.patch.object(machine, 'spec', return_value=spec),
                 mock.patch.object(spec, 'authenticate_front_end', return_value=mock.Mock(identity='fixture')),
                 mock.patch.object(spec, 'load', side_effect=load_fixture),
-                mock.patch.multiple(spec.board.delegate, capture=mock.Mock(return_value={}), generate=mock.Mock(),
+                mock.patch.multiple(spec.board.delegate, capture=mock.Mock(return_value={}),
+                                    generate=mock.Mock(side_effect=generate_fixture),
                                     prepare=mock.Mock(side_effect=prepare_fixture)),
                 mock.patch.object(spec, 'quartus_lease', return_value=nullcontext()),
                 mock.patch.object(spec.board.delegate, 'compile_board', side_effect=fit_fixture) as fit,
@@ -458,6 +547,33 @@ class MachineFindingsTests(unittest.TestCase):
     def bases(self, *names):
         return [b for b in TABLE.BASES if b['name'] in names]
 
+    def test_flp_fifo_advisories_match_only_the_two_reviewed_logical_rams(self):
+        flp_bases = [basis for basis in TABLE.BASES if basis['rule'] == 'FLP-10000']
+        new_bases = [basis for basis in flp_bases if basis['name'] != 'small-rams']
+        self.assertEqual({basis['name'] for basis in new_bases},
+                         {'f2sdram-write-rsp-fifo', 'mem-cdc-rsp-fifo'})
+
+        def new_matches(logical_name):
+            return [basis['name'] for basis in new_bases
+                    if re.fullmatch(basis['match'][3], logical_name)]
+
+        self.assertEqual(new_matches(F2SDRAM_WRITE_RSP_FIFO), ['f2sdram-write-rsp-fifo'])
+        self.assertEqual(new_matches(MEM_CDC_RSP_FIFO), ['mem-cdc-rsp-fifo'])
+        self.assertEqual(new_matches(F2SDRAM_WRITE_RSP_FIFO.replace('write_rsp_fifo', 'read_rsp_fifo')), [])
+        self.assertEqual(new_matches(F2SDRAM_WRITE_RSP_FIFO.replace('mm_interconnect_0', 'mm_interconnect_1')), [])
+        self.assertEqual(new_matches(SCANOUT_RAM), [])
+
+        rows = [
+            ['M20K_X97_Y51_N0', '160', '0.8', F2SDRAM_WRITE_RSP_FIFO, ''],
+            ['M20K_X116_Y51_N0', '1552', '7.6', MEM_CDC_RSP_FIFO, ''],
+            ['M20K_X116_Y11_N0', '44', '0.2', SCANOUT_RAM, ''],
+        ]
+        drc = report({'FLP-10000': (FLP, rows)}, severity='Low')
+        [entry] = mf.review(drc, '', flp_bases)
+        self.assertEqual(entry['violations'], 3)
+        self.assertEqual({group['name']: group['rows'] for group in entry['groups']},
+                         {'small-rams': 1, 'f2sdram-write-rsp-fifo': 1, 'mem-cdc-rsp-fifo': 1})
+
     def test_every_row_matches_exactly_one_basis_with_its_constraint(self):
         drc = report({'CDC-50001': (CDC, self.capture())})
         [entry] = mf.review(drc, sdc_text(), self.bases('presenter-capture'))
@@ -629,6 +745,26 @@ class MachineFindingsTests(unittest.TestCase):
                 self.assertEqual(retimed_tension.reviewed_targets(drc, *bases), (target,))
                 with self.assertRaisesRegex(mf.BuildError, 'matches 0 bases'):
                     mf.review(drc, '', bases[:1])
+
+    def test_x87_retimed_duplicate_matches_only_the_live_proof_basis(self):
+        target = S + 'cpu_x87_started~DUPLICATE.rtm_bwd_1'
+        row = [target, '(23, 28)', '4290', '(28, 28)', '23', '101426', '']
+        bases = TABLE.CPU_CONTROL_TENSION, TABLE.RETIMED_CONTROL_TENSION
+        drc = report({'TMC-20602': (TENSION, [row])}, severity='Low')
+
+        [entry] = mf.review(drc, '', bases)
+        self.assertEqual({group['name']: group['rows'] for group in entry['groups']},
+                         {'cpu-control-tension': 0, 'retimed-machine-control-tension': 1})
+        self.assertEqual(retimed_tension.reviewed_targets(drc, *bases), (target,))
+
+        for name in ('machine_presenter_loaded_flag~DUPLICATE.rtm_bwd_1',
+                     'cpu_x87_started~DUPLICATE.rtm_fwd_1',
+                     'cpu_x87_started~DUPLICATE.rtm_bwd_x'):
+            with self.subTest(name=name):
+                candidate = [[S + name, *row[1:]]]
+                rejected = report({'TMC-20602': (TENSION, candidate)}, severity='Low')
+                with self.assertRaisesRegex(mf.BuildError, 'matches 0 bases'):
+                    mf.review(rejected, '', bases)
 
     def test_retimed_tension_rejects_names_without_verified_placement_shapes(self):
         names = (

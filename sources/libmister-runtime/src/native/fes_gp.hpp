@@ -28,7 +28,15 @@ enum class FesGpTransport { de10_gp, de25_computer };
 constexpr int kWallClockSyncedFloorYear = 2026, kWallClockSyncedFloorMonth = 1,
 	kWallClockSyncedFloorDay = 1, kWallClockSyncedFloorWeekday = 4,
 	kWallClockSyncedFloorHour = 12;
-bool WallClockSynced(const std::tm& local);
+inline bool WallClockSynced(const std::tm& local)
+{
+	const int year = local.tm_year + 1900;
+	const int month = local.tm_mon + 1;
+	return year > kWallClockSyncedFloorYear ||
+		(year == kWallClockSyncedFloorYear &&
+			(month > kWallClockSyncedFloorMonth ||
+				(month == kWallClockSyncedFloorMonth && local.tm_mday >= kWallClockSyncedFloorDay)));
+}
 std::tm WallClockSyncedFloor();
 
 struct MediaStreamInfo {

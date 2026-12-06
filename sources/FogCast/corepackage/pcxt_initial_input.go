@@ -29,22 +29,12 @@ func inspectPcxtInitialInput(in PcxtInitialInput) (Inspection, pcxtInitialReceip
 	if err != nil {
 		return Inspection{}, pcxtInitialReceipt{}, err
 	}
-	if d.Format != 2 || d.Core.ID != "fes.pcxt-dos" || !SupportedComputerABI(d.ABI) || d.ABI.Minor < 1 {
-		return Inspection{}, pcxtInitialReceipt{}, errors.New("initial PC/XT disk requires format-2 PC/XT ABI 1.1")
+	if d.Format != 2 || !SupportedComputerABI(d.ABI) || d.ABI.Minor < 1 {
+		return Inspection{}, pcxtInitialReceipt{}, errors.New("initial PC/XT disk requires format-2 computer ABI 1.1")
 	}
-	base, writable := false, false
-	for _, i := range d.Interfaces {
-		if i.Required && i.Major == 1 && i.Minor == 0 {
-			if i.ID == "fes.media.pcxt-floppy" {
-				base = true
-			}
-			if i.ID == "fes.media.pcxt-floppy-write" {
-				writable = true
-			}
-		}
-	}
+	writable := DeclaresWritablePcxtFloppy(d)
 	m := in.Media
-	if !base || !writable || len(m.Bytes) != 368640 || m.Unit != 0 || len(m.GameID) > 256 || !initialMediaGameID.MatchString(m.GameID) || !hex64RE.MatchString(m.BaseMediaID) || romDigest(m.Bytes) != m.BaseMediaID {
+	if !writable || len(m.Bytes) != pcxtFloppyBytes || m.Unit != 0 || len(m.GameID) > 256 || !initialMediaGameID.MatchString(m.GameID) || !hex64RE.MatchString(m.BaseMediaID) || romDigest(m.Bytes) != m.BaseMediaID {
 		return Inspection{}, pcxtInitialReceipt{}, errors.New("invalid PC/XT initial disk or immutable identity")
 	}
 	inspection := Inspection{PackageID: packageIdentity(manifest, payload, mapping), Descriptor: d}

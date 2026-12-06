@@ -280,10 +280,13 @@ _NEEDS_VENDOR_ENV = "FES_QUARTUS_NEEDS_VENDOR"
 _VENDOR_NAME = "de25"
 _VENDOR_DECL = re.compile(r"""(?m)^QUARTUS_NEEDS_VENDOR\s*=\s*["']de25["']\s*(?:#.*)?$""")
 _VENDOR_ENTRYPOINTS = {
-    # These builders are hash-bound by audio and link-proof review records.
+    # These builders are hash-bound by build and proof records.
     "boards/de25nano/display/build.py": "de25",
+    "boards/de25nano/dreamcast/build.py": "de25",
     "boards/de25nano/hps/build.py": "de25",
     "boards/de25nano/link-proof/build.py": "de25",
+    "boards/de25nano/pcp5/fit_boot.py": "de25",
+    "boards/de25nano/pcp5/fit_shell.py": "de25",
     "boards/de25nano/scanout/build.py": "de25",
     "boards/de25nano/zx81-hps/build.py": "de25",
     "boards/de25nano/zx81/build.py": "de25",
